@@ -18,6 +18,9 @@ import { useOsmAuthStore } from '../../src/stores/osmAuthStore';
 import { useSettingsStore } from '../../src/stores/settingsStore';
 import { getPlaceById } from '../../src/services/poi/poiService';
 import { getReviewsForPlace } from '../../src/services/poi/reviewService';
+import { placeOsmIdFromUuid } from '../../src/services/mangrove/mangroveSubject';
+import type { Place } from '../../src/models/poi';
+import type { PlaceReviewContext } from '../../src/models/review';
 import { getPendingEdits } from '../../src/services/poi/editService';
 import { attestPOI } from '../../src/services/poi/attestationService';
 import { getImageryNearby } from '../../src/services/imagery/browseService';
@@ -42,6 +45,33 @@ import {
 import { openInAppBrowser } from '../../src/utils/inAppBrowser';
 
 const SAFE_URL_SCHEMES = ['https:', 'http:'];
+
+/**
+ * Mangrove addresses places by coordinates, so the review screen needs the
+ * place's position (and its name, which forms part of the subject URI) — the
+ * route only carries the id.
+ */
+function reviewRouteParams(place: Place) {
+  const osmId = placeOsmIdFromUuid(place.uuid);
+  return {
+    id: place.uuid,
+    name: place.name,
+    lat: String(place.lat),
+    lng: String(place.lng),
+    ...(osmId ? { osmId } : {}),
+  };
+}
+
+function buildReviewContext(placeUuid: string, place: Place | null): PlaceReviewContext {
+  return {
+    poiUuid: placeUuid,
+    source: placeUuid.startsWith('osm:') ? 'osm' : 'polaris',
+    osmId: placeOsmIdFromUuid(placeUuid),
+    name: place?.name,
+    lat: place?.lat,
+    lng: place?.lng,
+  };
+}
 
 function safeOpenURL(raw: string): void {
   try {
@@ -72,8 +102,8 @@ export default function POIDetailScreen() {
   // Keyed on the place so navigating between places can seed each once, while
   // a React Strict Mode double-mount only seeds the current place once.
   const autoSeedKeyRef = useRef<string | null>(null);
-  // Tracks the place currently loaded so a late background ATProto review merge
-  // cannot overwrite the reviews state with a previous place's results.
+  // Tracks the place currently loaded so a late background Mangrove review
+  // merge cannot overwrite the reviews state with a previous place's results.
   const activeIdRef = useRef<string | null>(null);
   const {
     selectedPlace,
@@ -95,11 +125,17 @@ export default function POIDetailScreen() {
     setIsLoadingPlace(true);
     activeIdRef.current = id;
     try {
-      const [place, reviews, edits] = await Promise.all([
-        getPlaceById(id),
-        getReviewsForPlace(id, 50, (nextReviews) => {
-          if (activeIdRef.current === id) setSelectedPlaceReviews(nextReviews);
-        }),
+      const place = await getPlaceById(id);
+      // Reviews are addressed by coordinates, so the place is read first.
+      const [reviews, edits] = await Promise.all([
+        getReviewsForPlace(
+          id,
+          50,
+          (nextReviews) => {
+            if (activeIdRef.current === id) setSelectedPlaceReviews(nextReviews);
+          },
+          buildReviewContext(id, place),
+        ),
         getPendingEdits(id),
       ]);
       setSelectedPlace(place);
@@ -422,7 +458,7 @@ export default function POIDetailScreen() {
           <Button
             title="Write Review"
             onPress={() =>
-              router.push({ pathname: '/poi/reviews', params: { id: selectedPlace.uuid } })
+              router.push({ pathname: '/poi/reviews', params: reviewRouteParams(selectedPlace) })
             }
             variant="primary"
           />
@@ -524,7 +560,10 @@ export default function POIDetailScreen() {
               <Text style={styles.sectionTitle}>Reviews</Text>
               <Pressable
                 onPress={() =>
-                  router.push({ pathname: '/poi/reviews', params: { id: selectedPlace.uuid } })
+                  router.push({
+                    pathname: '/poi/reviews',
+                    params: reviewRouteParams(selectedPlace),
+                  })
                 }
               >
                 <Text style={styles.link}>See all</Text>

@@ -1,12 +1,10 @@
 import React, { useCallback, useState } from 'react';
 import { View, Text, StyleSheet, Alert } from 'react-native';
-import { useRouter } from 'expo-router';
 import * as DocumentPicker from 'expo-document-picker';
 import * as FileSystem from 'expo-file-system/legacy';
 import { Button } from '../common';
 import { spacing, typography } from '../../constants/theme';
 import { useTheme } from '../../contexts/ThemeContext';
-import { useAtprotoAuthStore } from '../../stores/atprotoAuthStore';
 import { useReviewImportStore } from '../../stores/reviewImportStore';
 import { parseGoogleReviewsJson } from '../../services/reviews/googleReviewsImport';
 import { REVIEWS_FILE_STEPS, TAKEOUT_REQUEST_STEPS } from './takeoutCopy';
@@ -14,17 +12,14 @@ import { REVIEWS_FILE_STEPS, TAKEOUT_REQUEST_STEPS } from './takeoutCopy';
 /**
  * Google-reviews import panel, shown inside a modal.
  *
- * Gated on Bluesky login: imported reviews are published to the user's PDS,
- * so logged-out users see an explanation plus a sign-in nudge instead of the
- * picker. Logged-in users get concise file-location instructions, a picker,
- * and a one-by-one background import with live progress.
+ * No account is needed: each imported review is signed with the device's
+ * Mangrove key and published to the public review service, so the picker is
+ * always available.
  */
 export function GoogleReviewsImport() {
   const { colors } = useTheme();
   const styles = React.useMemo(() => createStyles(), [colors]);
-  const router = useRouter();
 
-  const session = useAtprotoAuthStore((s) => s.session);
   const pending = useReviewImportStore((s) => s.pending);
   const setPending = useReviewImportStore((s) => s.setPending);
   const start = useReviewImportStore((s) => s.start);
@@ -67,24 +62,6 @@ export function GoogleReviewsImport() {
     }
   }, [start, clearTakeoutReminder]);
 
-  if (!session) {
-    return (
-      <View style={styles.container}>
-        <Text style={[styles.title, { color: colors.text }]}>Bring your Google reviews</Text>
-        <Text style={[styles.body, { color: colors.textSecondary }]}>
-          Imported reviews are published to your Bluesky account, so they need a login first. Once
-          signed in, your Takeout Reviews.json is matched place-by-place and each star rating is
-          re-posted as your own Polaris review.
-        </Text>
-        <Button title="Sign in with Bluesky in Settings" onPress={() => router.push('/settings')} />
-        <Text style={[styles.hint, { color: colors.textSecondary }]}>
-          No Takeout yet? Request it at takeout.google.com (Deselect all → Maps → Create export) —
-          it usually takes a few hours.
-        </Text>
-      </View>
-    );
-  }
-
   const running = status === 'running';
   const finished = status === 'done' || status === 'cancelled';
 
@@ -113,8 +90,8 @@ export function GoogleReviewsImport() {
         <>
           <Text style={[styles.body, { color: colors.text }]}>
             {pending.length} review{pending.length !== 1 ? 's' : ''} ready. They import one by one
-            in the background (a few seconds apart to stay friendly with Bluesky). You can leave
-            this screen — unmatched places are skipped and reported at the end.
+            in the background (a few at a time, paced so the public review service stays happy). You
+            can leave this screen — unmatched places are skipped and reported at the end.
           </Text>
           <Button
             title={starting ? 'Starting…' : `Import ${pending.length} reviews`}

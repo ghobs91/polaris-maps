@@ -23,18 +23,36 @@ export const ReviewCard = memo(function ReviewCard({
     day: 'numeric',
   });
 
+  const isMangrove = review.source === 'mangrove';
   const isAtproto = review.source === 'atproto';
-  const authorLabel = isAtproto ? (review.authorHandle ?? review.authorPubkey) : 'Anonymous';
-  const authorIcon = isAtproto ? 'butterfly' : 'incognito';
+  const authorLabel = isMangrove
+    ? shortenReviewerId(review.authorHandle ?? review.authorPubkey)
+    : isAtproto
+      ? (review.authorHandle ?? review.authorPubkey)
+      : 'Anonymous';
+  const authorIcon = isMangrove ? 'fingerprint' : isAtproto ? 'butterfly' : 'incognito';
   const authorColor = isAtproto ? '#0085FF' : colors.textSecondary;
+  const rating = Math.min(Math.max(Math.round(review.rating), 0), 5);
+  // A Mangrove review may carry only an opinion; it has no stars to show.
+  const provenance = review.pendingPublish
+    ? ' · only on this device'
+    : isMangrove
+      ? ' · Mangrove Reviews'
+      : isAtproto
+        ? ' · Bluesky'
+        : ' · local';
 
   return (
     <View style={styles.card}>
       <View style={styles.header}>
-        <Text style={styles.stars}>
-          {'★'.repeat(review.rating)}
-          {'☆'.repeat(5 - review.rating)}
-        </Text>
+        {rating > 0 ? (
+          <Text style={styles.stars}>
+            {'★'.repeat(rating)}
+            {'☆'.repeat(5 - rating)}
+          </Text>
+        ) : (
+          <Text style={styles.noRating}>No rating</Text>
+        )}
         <Text style={styles.date}>{dateStr}</Text>
       </View>
 
@@ -51,11 +69,17 @@ export const ReviewCard = memo(function ReviewCard({
       <View style={styles.authorRow}>
         <MaterialCommunityIcons name={authorIcon} size={14} color={authorColor} />
         <Text style={[styles.author, { color: authorColor }]}>{authorLabel}</Text>
-        <Text style={styles.signed}> · Schnorr-signed</Text>
+        <Text style={styles.signed}>{provenance}</Text>
       </View>
     </View>
   );
 });
+
+function shortenReviewerId(reviewerId: string): string {
+  const prefix = 'did:key:';
+  const body = reviewerId.startsWith(prefix) ? reviewerId.slice(prefix.length) : reviewerId;
+  return body.length > 14 ? `${body.slice(0, 8)}…${body.slice(-4)}` : body;
+}
 
 const styles = StyleSheet.create({
   card: {
@@ -75,6 +99,10 @@ const styles = StyleSheet.create({
   stars: {
     fontSize: 16,
     color: colors.warning,
+  },
+  noRating: {
+    ...typography.caption,
+    color: colors.textSecondary,
   },
   date: {
     ...typography.caption,

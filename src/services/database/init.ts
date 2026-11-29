@@ -21,7 +21,8 @@ const REVIEWS_TABLE_COLUMNS = `
   updated_at INTEGER NOT NULL,
   source TEXT NOT NULL DEFAULT 'anonymous',
   atproto_uri TEXT,
-  author_handle TEXT
+  author_handle TEXT,
+  publish_pending INTEGER NOT NULL DEFAULT 0
 `;
 
 export async function getDatabase(): Promise<SQLite.SQLiteDatabase> {
@@ -434,11 +435,12 @@ async function initializeSchema(database: SQLite.SQLiteDatabase): Promise<void> 
     .execAsync(`ALTER TABLE regions ADD COLUMN places_size_bytes INTEGER;`)
     .catch(() => {});
 
-  // ATProto review columns
+  // Review columns: ATProto provenance (legacy read-only) and the Mangrove outbox flag
   for (const ddl of [
     `ALTER TABLE reviews ADD COLUMN source TEXT NOT NULL DEFAULT 'anonymous'`,
     `ALTER TABLE reviews ADD COLUMN atproto_uri TEXT`,
     `ALTER TABLE reviews ADD COLUMN author_handle TEXT`,
+    `ALTER TABLE reviews ADD COLUMN publish_pending INTEGER NOT NULL DEFAULT 0`,
   ]) {
     try {
       await database.execAsync(ddl);

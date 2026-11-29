@@ -1,12 +1,9 @@
 /**
  * Tests for the background reviews import queue.
- * Resolver, Bluesky session, and review writer are mocked; pacing is set to
- * ~0 so the sequential loop runs fast while still exercising ordering.
+ * Resolver and review writer are mocked; pacing is set to ~0 so the sequential
+ * loop runs fast while still exercising ordering. No account is involved, so
+ * there is no sign-in gate to satisfy.
  */
-
-jest.mock('../../src/services/atproto/atprotoAuthService', () => ({
-  getBlueskySession: jest.fn(),
-}));
 
 jest.mock('../../src/services/poi/reviewService', () => ({
   createOrUpdateReview: jest.fn(),
@@ -16,7 +13,6 @@ jest.mock('../../src/services/reviews/reviewPlaceResolver', () => ({
   resolvePlaceForReview: jest.fn(),
 }));
 
-import { getBlueskySession } from '../../src/services/atproto/atprotoAuthService';
 import { createOrUpdateReview } from '../../src/services/poi/reviewService';
 import { resolvePlaceForReview } from '../../src/services/reviews/reviewPlaceResolver';
 import {
@@ -25,7 +21,6 @@ import {
 } from '../../src/services/reviews/reviewImportQueue';
 import type { ParsedGoogleReview } from '../../src/services/reviews/googleReviewsImport';
 
-const mockSession = getBlueskySession as jest.Mock;
 const mockCreate = createOrUpdateReview as jest.Mock;
 const mockResolve = resolvePlaceForReview as jest.Mock;
 
@@ -43,16 +38,17 @@ function resolved(uuid: string) {
 beforeEach(() => {
   jest.clearAllMocks();
   cancelReviewImport();
-  mockSession.mockResolvedValue({ did: 'did:plc:test', handle: 'test.bsky.social' });
 });
 
 describe('startReviewImport', () => {
-  it('refuses to run without a Bluesky session', async () => {
-    mockSession.mockResolvedValue(null);
-    await expect(startReviewImport([review('A')], { pacingMs: 0 })).rejects.toThrow(
-      /Sign in to Bluesky/,
-    );
-    expect(mockCreate).not.toHaveBeenCalled();
+  it('imports without any account, since reviews are self-signed', async () => {
+    mockResolve.mockResolvedValueOnce(resolved('uuid-a'));
+    mockCreate.mockResolvedValue({});
+
+    const progress = await startReviewImport([review('A')], { pacingMs: 0 });
+
+    expect(progress.imported).toBe(1);
+    expect(mockCreate).toHaveBeenCalledTimes(1);
   });
 
   it('imports matched reviews one by one, preserving original timestamps', async () => {
@@ -86,6 +82,45 @@ describe('startReviewImport', () => {
       undefined,
       undefined,
     );
+  });
+
+  it('records the Google review URL so the import is attributable', async () => {
+    mockResolve.mockResolvedValueOnce(resolved('uuid-a'));
+    mockCreate.mockResolvedValue({});
+
+    await startReviewImport(
+      [{ ...review('A'), googleMapsUrl: 'https://www.google.com/maps/place//data=!4m2' }],
+      { pacingMs: 0 },
+    );
+
+    expect(mockCreate).toHaveBeenCalledWith(
+      'uuid-a',
+      5,
+      'Great',
+      expect.objectContaining({ poiUuid: 'uuid-a' }),
+      undefined,
+      { originalUrl: 'https://www.google.com/maps/place//data=!4m2' },
+    );
+  });
+
+  it('collapses duplicate reviews that share a Google review URL', async () => {
+    mockResolve.mockResolvedValue(resolved('uuid-a'));
+    mockCreate.mockResolvedValue({});
+    const url = 'https://www.google.com/maps/place//data=!4m2';
+
+    const progress = await startReviewImport(
+      [
+        { ...review('A'), googleMapsUrl: url },
+        { ...review('A'), googleMapsUrl: url },
+        { ...review('B'), googleMapsUrl: 'https://www.google.com/maps/place//data=!9z9' },
+      ],
+      { pacingMs: 0 },
+    );
+
+    expect(progress.total).toBe(3);
+    expect(progress.completed).toBe(3);
+    expect(progress.imported).toBe(2);
+    expect(mockCreate).toHaveBeenCalledTimes(2);
   });
 
   it('skips unmatched places and keeps going after failures', async () => {

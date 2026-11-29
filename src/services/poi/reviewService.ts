@@ -1,74 +1,120 @@
 import { getGun } from '../gun/init';
 import { getDatabase } from '../database/init';
-import { sign, createSigningPayload } from '../identity/signing';
 import { getOrCreateKeypair } from '../identity/keypair';
-import { getBlueskySession } from '../atproto/atprotoAuthService';
-import {
-  publishReviewToAtproto,
-  fetchReviewsFromAtproto,
-  deleteReviewFromAtproto,
-} from '../atproto/atprotoReviewService';
 import { assertPoiContributionEnabled } from './contributionGate';
 import {
   publishReviewMedia as publishReviewMediaToPeers,
   removeReviewMediaFiles,
   tombstoneReviewMedia,
 } from './reviewMediaService';
+import { getMangroveIdentity } from '../mangrove/mangroveIdentity';
+import {
+  buildMangroveEditPayload,
+  buildMangroveNewReviewPayload,
+  deleteMangroveReview,
+  fetchMangroveReviewsForPlace,
+  findOwnClaimSignature,
+  isDuplicateClaimError,
+  maresiUri,
+  publishMangroveReview,
+  type MangroveReviewDraft,
+} from '../mangrove/mangroveReviewService';
+import {
+  mangroveSubjectForContext,
+  normalizeMangroveOsmId,
+  placeOsmIdFromUuid,
+} from '../mangrove/mangroveSubject';
 import type { Review, ReviewMedia, PlaceReviewContext } from '../../models/review';
 
+/**
+ * Reviews are public Mangrove claims; the local table holds the reviews written
+ * on this device (so they survive offline and can be edited or deleted) plus
+ * legacy rows from the earlier anonymous/ATProto schemes. Reviews by other
+ * people are read straight from the Mangrove network and merged in memory —
+ * nothing else is cached, so there is no staleness to prune.
+ */
 export async function getReviewsForPlace(
   placeUuid: string,
   limit: number = 50,
   onUpdate?: (reviews: Review[]) => void,
+  context?: PlaceReviewContext,
 ): Promise<Review[]> {
-  const db = await getDatabase();
-  const rows = await db.getAllAsync<ReviewRow>(
-    'SELECT * FROM reviews WHERE poi_uuid = ? ORDER BY created_at DESC LIMIT ?',
-    [placeUuid, limit],
-  );
-  const localReviews = rows.map(rowToReview);
-  await attachMediaToReviews(localReviews);
+  const localReviews = await loadLocalReviews(placeUuid, limit);
 
-  // Local reviews render immediately. ATProto reviews live in the user's PDS
-  // and can only be listed collection-wide (there is no server-side filter by
-  // POI), so that sync runs in the background and reports back through
-  // `onUpdate` instead of blocking the first paint. `fetchReviewsFromAtproto`
-  // swallows and logs its own errors, so this never rejects.
-  fetchReviewsFromAtproto(placeUuid)
-    .then((atprotoReviews) => onUpdate?.(mergeReviews(localReviews, atprotoReviews, limit)))
-    .catch(() => {});
+  // Local reviews paint immediately; the network round-trip reports back
+  // through `onUpdate`. A place without coordinates has no Mangrove subject,
+  // so there is nothing to fetch.
+  if (!onUpdate || !context) return localReviews;
+  void syncWithMangrove(placeUuid, limit, context, onUpdate);
+  return localReviews;
+}
 
-  return mergeReviews(localReviews, [], limit);
+async function syncWithMangrove(
+  placeUuid: string,
+  limit: number,
+  context: PlaceReviewContext,
+  onUpdate: (reviews: Review[]) => void,
+): Promise<void> {
+  let localReviews = await loadLocalReviews(placeUuid, limit);
+  try {
+    // Retry anything that could not be published earlier (offline writes).
+    const published = await publishPendingReviews(context);
+    if (published > 0) localReviews = await loadLocalReviews(placeUuid, limit);
+
+    const remoteReviews = await fetchMangroveReviewsForPlace(context, limit);
+    onUpdate(mergeReviews(localReviews, remoteReviews, limit));
+  } catch (err) {
+    console.warn('Mangrove review sync failed:', err);
+    onUpdate(localReviews);
+  }
 }
 
 /**
- * Merge local and ATProto reviews into one newest-first list, dropping ATProto
- * rows already cached locally (matched by `atprotoUri`).
+ * Merge local and Mangrove reviews into one newest-first list, one entry per
+ * reviewer and place. When both sides know a review, the newer claim wins but
+ * the local copy keeps its photos.
  */
-function mergeReviews(
+export function mergeReviews(
   localReviews: readonly Review[],
-  atprotoReviews: readonly Review[],
+  remoteReviews: readonly Review[],
   limit: number,
 ): Review[] {
   const merged = new Map<string, Review>();
-  for (const review of localReviews) {
-    merged.set(review.id, review);
-  }
+  for (const review of localReviews) merged.set(reviewKey(review), review);
 
-  const localAtprotoUris = new Set(
-    localReviews.map((review) => review.atprotoUri).filter((uri): uri is string => Boolean(uri)),
-  );
-
-  for (const review of atprotoReviews) {
-    if (review.atprotoUri && localAtprotoUris.has(review.atprotoUri)) continue;
-    if (!merged.has(review.id)) {
-      merged.set(review.id, review);
+  for (const review of remoteReviews) {
+    const key = reviewKey(review);
+    const existing = merged.get(key);
+    if (!existing) {
+      merged.set(key, review);
+      continue;
     }
+    const newer = review.updatedAt > existing.updatedAt ? review : existing;
+    merged.set(key, {
+      ...newer,
+      media: existing.media ?? newer.media,
+      text: newer.text ?? existing.text,
+    });
   }
 
   return Array.from(merged.values())
     .sort((a, b) => b.createdAt - a.createdAt)
     .slice(0, limit);
+}
+
+function reviewKey(review: Review): string {
+  return `${review.poiUuid}:${review.authorPubkey}`;
+}
+
+async function loadLocalReviews(placeUuid: string, limit: number): Promise<Review[]> {
+  const db = await getDatabase();
+  const rows = await db.getAllAsync<ReviewRow>(
+    'SELECT * FROM reviews WHERE poi_uuid = ? ORDER BY created_at DESC LIMIT ?',
+    [placeUuid, limit],
+  );
+  const reviews = rows.map(rowToReview);
+  await attachMediaToReviews(reviews);
+  return reviews;
 }
 
 export async function getReviewByAuthor(
@@ -185,139 +231,225 @@ async function attachMediaToReviews(reviews: Review[]): Promise<void> {
   }
 }
 
+/**
+ * Create or replace this device's review for a place.
+ *
+ * A review is published as a Mangrove claim whenever the place can be
+ * addressed (coordinates are required). If the network is unreachable the
+ * review is kept locally with `pendingPublish` set, and the next read retries
+ * it. Editing an existing review submits an `edit` claim against the original
+ * signature, so the public record keeps one canonical identity per place.
+ */
 export async function createOrUpdateReview(
   placeUuid: string,
   rating: number,
   text?: string,
   placeContext?: PlaceReviewContext,
   media?: ReviewMedia[],
-  options?: { createdAt?: number },
+  options?: { createdAt?: number; originalUrl?: string },
 ): Promise<Review> {
   assertPoiContributionEnabled();
   if (rating < 1 || rating > 5 || !Number.isInteger(rating)) {
     throw new Error('Rating must be an integer between 1 and 5');
   }
 
-  const session = await getBlueskySession();
+  const identity = await getMangroveIdentity();
+  const context: PlaceReviewContext = placeContext ?? { poiUuid: placeUuid, source: 'polaris' };
+  const existing = await getReviewByAuthor(placeUuid, identity.reviewerId);
   // Imported (e.g. Google Takeout) reviews keep their original timestamp so
   // timelines stay honest; freshly written reviews use the current time.
   const now = options?.createdAt ?? Math.floor(Date.now() / 1000);
-  const db = await getDatabase();
-  const gun = getGun();
-
-  if (session) {
-    // ── Bluesky mode ──
-    const review: Review = {
-      id: `${placeUuid}:${session.did}`,
-      poiUuid: placeUuid,
-      authorPubkey: session.did,
-      authorHandle: session.handle,
-      rating,
-      text: text ?? undefined,
-      signature: '',
-      createdAt: now,
-      updatedAt: now,
-      source: 'atproto',
-      media: media && media.length > 0 ? media : undefined,
-    };
-
-    const context: PlaceReviewContext = placeContext ?? {
-      poiUuid: placeUuid,
-      source: 'polaris',
-    };
-
-    try {
-      const uri = await publishReviewToAtproto(review, context);
-      review.atprotoUri = uri;
-      review.id = uri;
-    } catch (err) {
-      console.warn('ATProto publish failed, continuing with local-only:', err);
-    }
-
-    (gun as any)
-      .get('polaris')
-      .get('reviews')
-      .get(placeUuid)
-      .get(session.did)
-      .put({
-        place_uuid: review.poiUuid,
-        author_pubkey: review.authorPubkey,
-        rating: review.rating,
-        text: review.text ?? null,
-        signature: review.signature,
-        created_at: review.createdAt,
-        updated_at: review.updatedAt,
-        media: review.media ?? null,
-      });
-
-    await db.runAsync(
-      `INSERT OR REPLACE INTO reviews (
-        id, poi_uuid, author_pubkey, rating, text, signature, created_at, updated_at,
-        source, atproto_uri, author_handle
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-      [
-        review.id,
-        review.poiUuid,
-        review.authorPubkey,
-        review.rating,
-        review.text ?? null,
-        review.signature,
-        review.createdAt,
-        review.updatedAt,
-        review.source,
-        review.atprotoUri ?? null,
-        review.authorHandle ?? null,
-      ],
-    );
-
-    if (media) await saveReviewMedia(review.id, media);
-
-    await recomputeAvgRating(placeUuid);
-    return review;
-  }
-
-  // ── Anonymous mode (unchanged logic) ──
-  const keypair = await getOrCreateKeypair();
-  const existing = await getReviewByAuthor(placeUuid, keypair.publicKey);
-
-  const payload = createSigningPayload(placeUuid, keypair.publicKey, String(rating), String(now));
-  const signature = await sign(payload, keypair.privateKey);
-
+  const opinion = text?.trim() ? text.trim() : existing?.text;
+  const osmId = normalizeMangroveOsmId(context.osmId) ?? placeOsmIdFromUuid(placeUuid);
   const resolvedMedia = media ?? existing?.media;
+
+  const draft: MangroveReviewDraft = { rating, opinion, osmId, originalUrl: options?.originalUrl };
+  const subject = mangroveSubjectForContext(context);
   const review: Review = {
-    id: `${placeUuid}:${keypair.publicKey}`,
+    id: existing?.signature ? maresiUri(existing.signature) : `${placeUuid}:${identity.reviewerId}`,
     poiUuid: placeUuid,
-    authorPubkey: keypair.publicKey,
+    authorPubkey: identity.reviewerId,
+    authorHandle: identity.reviewerId,
     rating,
-    text: text ?? existing?.text,
-    signature,
+    text: opinion,
+    signature: existing?.signature ?? '',
     createdAt: existing?.createdAt ?? now,
     updatedAt: now,
-    source: 'anonymous',
+    source: 'mangrove',
+    pendingPublish: true,
     media: resolvedMedia && resolvedMedia.length > 0 ? resolvedMedia : undefined,
   };
 
-  (gun as any)
-    .get('polaris')
-    .get('reviews')
-    .get(placeUuid)
-    .get(keypair.publicKey)
-    .put({
-      place_uuid: review.poiUuid,
-      author_pubkey: review.authorPubkey,
-      rating: review.rating,
-      text: review.text ?? null,
-      signature: review.signature,
-      created_at: review.createdAt,
-      updated_at: review.updatedAt,
-      media: review.media ?? null,
-    });
+  const payload = existing?.signature
+    ? buildMangroveEditPayload(existing.signature, draft)
+    : subject
+      ? buildMangroveNewReviewPayload(subject, { ...draft, createdAt: now })
+      : null;
 
+  if (payload) {
+    try {
+      const signature = await publishMangroveReview(payload, identity);
+      review.pendingPublish = false;
+      if (!existing?.signature) review.signature = signature;
+      review.id = maresiUri(review.signature);
+    } catch (err) {
+      console.warn('Mangrove publish failed, keeping the review on this device:', err);
+    }
+  }
+
+  await storeOwnReview(review, existing);
+  if (media && media.length > 0) await saveReviewMedia(review.id, media);
+
+  await recomputeAvgRating(placeUuid);
+  return review;
+}
+
+/**
+ * Retry every local review whose claim was never accepted by Mangrove.
+ * Called from the background sync; returns how many made it through.
+ */
+export async function publishPendingReviews(context: PlaceReviewContext): Promise<number> {
+  const db = await getDatabase();
+  const identity = await getMangroveIdentity();
+  const rows = await db.getAllAsync<ReviewRow>(
+    'SELECT * FROM reviews WHERE poi_uuid = ? AND author_pubkey = ? AND publish_pending = 1',
+    [context.poiUuid, identity.reviewerId],
+  );
+  if (rows.length === 0) return 0;
+
+  const subject = mangroveSubjectForContext(context);
+  const osmId = normalizeMangroveOsmId(context.osmId) ?? placeOsmIdFromUuid(context.poiUuid);
+  let published = 0;
+
+  for (const row of rows) {
+    const review = rowToReview(row);
+    const draft: MangroveReviewDraft = {
+      // A 0-star row means "opinion only"; `starsToMangroveRating` clamps it to
+      // a 0 rating, which is exactly how Mangrove stores an unrated opinion.
+      rating: review.rating,
+      opinion: review.text,
+      osmId,
+    };
+    const payload = review.signature
+      ? buildMangroveEditPayload(review.signature, draft)
+      : subject
+        ? buildMangroveNewReviewPayload(subject, { ...draft, createdAt: review.createdAt })
+        : null;
+    if (!payload) continue;
+
+    try {
+      const signature = await publishMangroveReview(payload, identity);
+      const nextSignature = review.signature || signature;
+      await storeOwnReview(
+        {
+          ...review,
+          signature: nextSignature,
+          id: maresiUri(nextSignature),
+          pendingPublish: false,
+        },
+        review,
+      );
+      published++;
+    } catch (err) {
+      // The claim may already be stored even though the response was lost.
+      // Recover its signature instead of retrying forever.
+      if (isDuplicateClaimError(err) && subject) {
+        const recovered = await findOwnClaimSignature(subject, identity, draft).catch(() => null);
+        if (recovered) {
+          await storeOwnReview(
+            {
+              ...review,
+              signature: review.signature || recovered,
+              id: maresiUri(review.signature || recovered),
+              pendingPublish: false,
+            },
+            review,
+          );
+          published++;
+          continue;
+        }
+      }
+      console.warn('Mangrove retry failed, keeping the review on this device:', err);
+    }
+  }
+
+  return published;
+}
+
+/**
+ * Delete this device's review for a place, retracting it from Mangrove first.
+ * If the retraction cannot be delivered the local row is kept, so what the user
+ * sees always matches what is public.
+ */
+export async function deleteReview(placeUuid: string): Promise<void> {
+  assertPoiContributionEnabled();
+  const db = await getDatabase();
+  const identity = await getMangroveIdentity();
+
+  const own = await db.getFirstAsync<{ id: string; signature: string }>(
+    'SELECT id, signature FROM reviews WHERE poi_uuid = ? AND author_pubkey = ?',
+    [placeUuid, identity.reviewerId],
+  );
+  if (own) {
+    if (own.signature) {
+      try {
+        await deleteMangroveReview(own.signature, identity);
+      } catch (err) {
+        console.warn('Mangrove delete failed:', err);
+        throw new Error(
+          'Could not remove the review from Mangrove. Check your connection and try again.',
+        );
+      }
+    }
+    await removeOwnReview(placeUuid, identity.reviewerId, own.id);
+  }
+
+  // Legacy rows signed with the old anonymous key.
+  const keypair = await getOrCreateKeypair();
+  const legacy = await db.getFirstAsync<{ id: string }>(
+    'SELECT id FROM reviews WHERE poi_uuid = ? AND author_pubkey = ?',
+    [placeUuid, keypair.publicKey],
+  );
+  if (legacy) await removeOwnReview(placeUuid, keypair.publicKey, legacy.id);
+
+  // Legacy ATProto rows live in the reviewer's PDS; only the local mirror goes.
+  const atprotoRows = await db.getAllAsync<{ id: string }>(
+    "SELECT id FROM reviews WHERE poi_uuid = ? AND source = 'atproto'",
+    [placeUuid],
+  );
+  for (const row of atprotoRows) {
+    await db.runAsync('DELETE FROM reviews WHERE id = ?', [row.id]);
+  }
+
+  await recomputeAvgRating(placeUuid);
+}
+
+async function removeOwnReview(
+  placeUuid: string,
+  authorPubkey: string,
+  reviewId: string,
+): Promise<void> {
+  const db = await getDatabase();
+  await deleteReviewMediaRows([reviewId]);
+  await db.runAsync('DELETE FROM review_helpful WHERE review_id = ?', [reviewId]);
+  await db.runAsync('DELETE FROM reviews WHERE id = ?', [reviewId]);
+  const gun = getGun();
+  (gun as any).get('polaris').get('reviews').get(placeUuid).get(authorPubkey).put(null);
+}
+
+/**
+ * Write the local row, re-keying its children when the id changes (a review
+ * moves from a temporary id to `urn:maresi:<signature>` once Mangrove accepts
+ * it). `review_media`/`review_helpful` reference the id, so the parent row is
+ * replaced rather than updated in place.
+ */
+async function storeOwnReview(review: Review, previous: Review | null): Promise<void> {
+  const db = await getDatabase();
   await db.runAsync(
     `INSERT OR REPLACE INTO reviews (
       id, poi_uuid, author_pubkey, rating, text, signature, created_at, updated_at,
-      source, atproto_uri, author_handle
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      source, atproto_uri, author_handle, publish_pending
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     [
       review.id,
       review.poiUuid,
@@ -329,58 +461,34 @@ export async function createOrUpdateReview(
       review.updatedAt,
       review.source,
       null,
-      null,
+      review.authorHandle ?? null,
+      review.pendingPublish ? 1 : 0,
     ],
   );
 
-  if (media) await saveReviewMedia(review.id, media);
-
-  await recomputeAvgRating(placeUuid);
-  return review;
-}
-
-export async function deleteReview(placeUuid: string): Promise<void> {
-  assertPoiContributionEnabled();
-  const session = await getBlueskySession();
-  const gun = getGun();
-  const db = await getDatabase();
-
-  if (session) {
-    // Check for ATProto URI on the local record
-    const existing = await db.getFirstAsync<{ id: string; atproto_uri: string | null }>(
-      'SELECT id, atproto_uri FROM reviews WHERE poi_uuid = ? AND author_pubkey = ?',
-      [placeUuid, session.did],
+  if (previous && previous.id !== review.id) {
+    await db.runAsync(
+      `INSERT OR REPLACE INTO review_media (review_id, hash, width, height, mime, status, created_at)
+       SELECT ?, hash, width, height, mime, status, created_at
+       FROM review_media WHERE review_id = ?`,
+      [review.id, previous.id],
     );
-    if (existing?.atproto_uri) {
-      try {
-        await deleteReviewFromAtproto(existing.atproto_uri);
-      } catch (err) {
-        console.warn('ATProto delete failed:', err);
-      }
-    }
-    if (existing) await deleteReviewMediaRows([existing.id]);
-    (gun as any).get('polaris').get('reviews').get(placeUuid).get(session.did).put(null);
-    await db.runAsync('DELETE FROM reviews WHERE poi_uuid = ? AND author_pubkey = ?', [
-      placeUuid,
-      session.did,
-    ]);
-  } else {
-    const keypair = await getOrCreateKeypair();
-    await deleteReviewMediaRows([`${placeUuid}:${keypair.publicKey}`]);
-    (gun as any).get('polaris').get('reviews').get(placeUuid).get(keypair.publicKey).put(null);
-    await db.runAsync('DELETE FROM reviews WHERE poi_uuid = ? AND author_pubkey = ?', [
-      placeUuid,
-      keypair.publicKey,
-    ]);
+    await db.runAsync('DELETE FROM review_media WHERE review_id = ?', [previous.id]);
+    await db.runAsync(
+      `INSERT OR REPLACE INTO review_helpful (review_id, voter_id, created_at)
+       SELECT ?, voter_id, created_at FROM review_helpful WHERE review_id = ?`,
+      [review.id, previous.id],
+    );
+    await db.runAsync('DELETE FROM review_helpful WHERE review_id = ?', [previous.id]);
+    await db.runAsync('DELETE FROM reviews WHERE id = ?', [previous.id]);
   }
-
-  await recomputeAvgRating(placeUuid);
 }
 
 async function recomputeAvgRating(placeUuid: string): Promise<void> {
   const db = await getDatabase();
+  // Opinion-only reviews (rating 0) must not drag the average down.
   const result = await db.getFirstAsync<{ avg_r: number | null; cnt: number }>(
-    'SELECT AVG(rating) as avg_r, COUNT(*) as cnt FROM reviews WHERE poi_uuid = ?',
+    'SELECT AVG(NULLIF(rating, 0)) as avg_r, COUNT(*) as cnt FROM reviews WHERE poi_uuid = ?',
     [placeUuid],
   );
 
@@ -410,6 +518,7 @@ interface ReviewRow {
   source: string | null;
   atproto_uri: string | null;
   author_handle: string | null;
+  publish_pending: number | null;
 }
 
 function rowToReview(row: ReviewRow): Review {
@@ -422,7 +531,8 @@ function rowToReview(row: ReviewRow): Review {
     signature: row.signature,
     createdAt: row.created_at,
     updatedAt: row.updated_at,
-    source: (row.source as Review['source']) ?? 'anonymous',
+    source: (row.source as Review['source']) ?? 'mangrove',
+    pendingPublish: row.publish_pending === 1,
     atprotoUri: row.atproto_uri ?? undefined,
     authorHandle: row.author_handle ?? undefined,
   };

@@ -7,10 +7,9 @@ import {
   Alert,
   KeyboardAvoidingView,
   Platform,
-  TouchableOpacity,
 } from 'react-native';
 import { FlashList } from '@shopify/flash-list';
-import { useLocalSearchParams, useRouter } from 'expo-router';
+import { useLocalSearchParams } from 'expo-router';
 import { MaterialCommunityIcons } from '@expo/vector-icons';
 import {
   getReviewsForPlace,
@@ -18,11 +17,12 @@ import {
   reportReviewMedia,
   hideReviewMedia,
 } from '../../src/services/poi/reviewService';
+import { getMangroveIdentity } from '../../src/services/mangrove/mangroveIdentity';
+import { MANGROVE_OPINION_MAX_LENGTH } from '../../src/services/mangrove/mangroveReviewService';
 import { ReviewCard } from '../../src/components/poi/ReviewCard';
 import { RatingWidget } from '../../src/components/poi/RatingWidget';
 import { Button, LoadingSpinner, ErrorBoundary } from '../../src/components/common';
 import { colors, spacing, typography, borderRadius } from '../../src/constants/theme';
-import { useAtprotoAuthStore } from '../../src/stores/atprotoAuthStore';
 import type { Review } from '../../src/models/review';
 import type { PlaceReviewContext } from '../../src/models/review';
 
@@ -34,15 +34,14 @@ export default function ReviewsScreen() {
     lat?: string;
     lng?: string;
   }>();
-  const router = useRouter();
-  const session = useAtprotoAuthStore((s) => s.session);
   const [reviews, setReviews] = useState<Review[]>([]);
   const [loading, setLoading] = useState(true);
   const [submitting, setSubmitting] = useState(false);
   const [rating, setRating] = useState(0);
   const [body, setBody] = useState('');
-  // Guards a late background ATProto review merge from overwriting the list
-  // after the user has navigated to a different place.
+  const [reviewerId, setReviewerId] = useState<string | null>(null);
+  // Guards a late background Mangrove merge from overwriting the list after
+  // the user has navigated to a different place.
   const activeIdRef = useRef(id);
 
   const placeContext = useMemo((): PlaceReviewContext | undefined => {
@@ -57,19 +56,32 @@ export default function ReviewsScreen() {
     };
   }, [id, osmId, name, lat, lng]);
 
+  const canPublish = placeContext?.lat !== undefined && placeContext?.lng !== undefined;
+
+  useEffect(() => {
+    getMangroveIdentity()
+      .then((identity) => setReviewerId(identity.reviewerId))
+      .catch((error) => console.warn('Could not load the review identity:', error));
+  }, []);
+
   const loadReviews = useCallback(async () => {
     if (!id) return;
     activeIdRef.current = id;
     setLoading(true);
     try {
-      const data = await getReviewsForPlace(id, 50, (nextReviews) => {
-        if (activeIdRef.current === id) setReviews(nextReviews);
-      });
+      const data = await getReviewsForPlace(
+        id,
+        50,
+        (nextReviews) => {
+          if (activeIdRef.current === id) setReviews(nextReviews);
+        },
+        placeContext,
+      );
       setReviews(data);
     } finally {
       setLoading(false);
     }
-  }, [id]);
+  }, [id, placeContext]);
 
   useEffect(() => {
     loadReviews();
@@ -84,17 +96,24 @@ export default function ReviewsScreen() {
 
     setSubmitting(true);
     try {
-      await createOrUpdateReview(id, rating, body.trim() || undefined, placeContext);
+      const review = await createOrUpdateReview(id, rating, body.trim() || undefined, placeContext);
       setRating(0);
       setBody('');
       await loadReviews();
-      Alert.alert('Success', 'Your review has been submitted');
+      if (review.pendingPublish) {
+        Alert.alert(
+          'Saved on this device',
+          'Mangrove Reviews is unreachable right now, so the review is kept here and will be published automatically.',
+        );
+      } else {
+        Alert.alert('Review posted', 'Your review is now public on Mangrove Reviews.');
+      }
     } catch (e) {
       Alert.alert('Error', (e as Error).message);
     } finally {
       setSubmitting(false);
     }
-  }, [id, rating, body, loadReviews]);
+  }, [id, rating, body, placeContext, loadReviews]);
 
   const handleReportPhoto = useCallback(
     async (reviewId: string, hash: string) => {
@@ -137,23 +156,19 @@ export default function ReviewsScreen() {
         <View style={styles.composeSection}>
           <Text style={styles.composeTitle}>Write a Review</Text>
 
-          {session ? (
+          {reviewerId ? (
             <View style={styles.identityBanner}>
-              <MaterialCommunityIcons name="butterfly" size={14} color="#0085FF" />
-              <Text style={[styles.identityText, { color: '#0085FF' }]}>
-                Posting as @{session.handle}
-              </Text>
-            </View>
-          ) : (
-            <View style={styles.identityBanner}>
-              <MaterialCommunityIcons name="incognito" size={14} color={colors.textSecondary} />
+              <MaterialCommunityIcons name="fingerprint" size={14} color={colors.textSecondary} />
               <Text style={[styles.identityText, { color: colors.textSecondary }]}>
-                Posting anonymously
+                Signing as {shortenReviewerId(reviewerId)}
               </Text>
-              <TouchableOpacity onPress={() => router.push('/settings')}>
-                <Text style={styles.connectLink}>Connect Bluesky →</Text>
-              </TouchableOpacity>
             </View>
+          ) : null}
+
+          {canPublish ? null : (
+            <Text style={[styles.identityText, { color: colors.textSecondary }]}>
+              This place has no coordinates yet, so the review stays on this device.
+            </Text>
           )}
 
           <RatingWidget value={rating} onChange={setRating} size={36} />
@@ -165,6 +180,7 @@ export default function ReviewsScreen() {
             placeholderTextColor={colors.textSecondary}
             multiline
             numberOfLines={3}
+            maxLength={MANGROVE_OPINION_MAX_LENGTH}
           />
           <Button
             title={submitting ? 'Submitting…' : 'Submit Review'}
@@ -198,6 +214,12 @@ export default function ReviewsScreen() {
   );
 }
 
+function shortenReviewerId(reviewerId: string): string {
+  const prefix = 'did:key:';
+  const body = reviewerId.startsWith(prefix) ? reviewerId.slice(prefix.length) : reviewerId;
+  return body.length > 14 ? `${body.slice(0, 8)}…${body.slice(-4)}` : body;
+}
+
 const styles = StyleSheet.create({
   container: { flex: 1, backgroundColor: colors.background },
   composeSection: { padding: spacing.lg, gap: spacing.sm },
@@ -224,11 +246,5 @@ const styles = StyleSheet.create({
   },
   identityText: {
     ...typography.caption,
-  },
-  connectLink: {
-    ...typography.caption,
-    color: colors.primary,
-    fontWeight: '500',
-    marginLeft: spacing.xs,
   },
 });

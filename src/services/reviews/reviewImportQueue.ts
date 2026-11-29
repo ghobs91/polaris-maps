@@ -1,4 +1,3 @@
-import { getBlueskySession } from '../atproto/atprotoAuthService';
 import { createOrUpdateReview } from '../poi/reviewService';
 import type { ParsedGoogleReview } from './googleReviewsImport';
 import { resolvePlaceForReview } from './reviewPlaceResolver';
@@ -6,9 +5,8 @@ import { resolvePlaceForReview } from './reviewPlaceResolver';
 /**
  * Background Google-reviews importer.
  *
- * Processes reviews strictly one at a time with a conservative pause between
- * Bluesky publishes (PDS `createRecord` calls are rate-limited per account;
- * bursting dozens of backdated reviews in parallel would earn 429s). The loop
+ * Processes reviews strictly one at a time with a pause between Mangrove
+ * publishes, so a bulk import does not hammer a community-run service. The loop
  * is a plain sequential async task — no native background module — so it
  * keeps working while the app is foregrounded and resumes trivially: every
  * write is an idempotent per-author upsert, so re-running after the app was
@@ -16,7 +14,7 @@ import { resolvePlaceForReview } from './reviewPlaceResolver';
  * overwritten with identical content).
  */
 
-export const REVIEW_IMPORT_PACING_MS = 3000;
+export const REVIEW_IMPORT_PACING_MS = 500;
 
 export interface ReviewImportProgress {
   total: number;
@@ -80,27 +78,37 @@ export function cancelReviewImport(): void {
 /**
  * Import parsed Google reviews in the background, one by one.
  *
- * Requires an active Bluesky session (reviews are published to the user's
- * PDS). Reviews whose place cannot be matched locally are skipped and
- * reported as unmatched — never fabricated. Individual failures never abort
- * the run; they are collected into `progress.failed`.
+ * Reviews are published to Mangrove Reviews, which needs no account: the
+ * device key signs them. Reviews whose place cannot be matched locally are
+ * skipped and reported as unmatched — never fabricated. Individual failures
+ * never abort the run; they are collected into `progress.failed`.
+ *
+ * A Takeout file can list the same review twice (edited or cross-listed
+ * places). Those are collapsed by `google_maps_url` before publishing, so one
+ * run never posts the same claim twice.
  */
 export async function startReviewImport(
   reviews: ParsedGoogleReview[],
   options?: { pacingMs?: number },
 ): Promise<ReviewImportProgress> {
-  const session = await getBlueskySession();
-  if (!session) {
-    throw new Error('Sign in to Bluesky first — imported reviews are published to your account.');
-  }
-
   const token = ++runToken;
   status = 'running';
   progress = emptyProgress(reviews.length);
   emit();
 
+  const seenUrls = new Set<string>();
+
   for (const review of reviews) {
     if (token !== runToken) break;
+
+    if (review.googleMapsUrl) {
+      if (seenUrls.has(review.googleMapsUrl)) {
+        progress.completed++;
+        emit();
+        continue;
+      }
+      seenUrls.add(review.googleMapsUrl);
+    }
 
     try {
       const resolved = await resolvePlaceForReview(review.lat, review.lng, review.name);
@@ -108,13 +116,19 @@ export async function startReviewImport(
       if (!resolved) {
         progress.unmatched.push(review.name);
       } else {
+        const importOptions = {
+          ...(review.createdAt ? { createdAt: review.createdAt } : {}),
+          // Mangrove records the source URL so imported content stays
+          // attributable and recognisable as an import.
+          ...(review.googleMapsUrl ? { originalUrl: review.googleMapsUrl } : {}),
+        };
         await createOrUpdateReview(
           resolved.place.uuid,
           review.rating,
           review.text,
           resolved.context,
           undefined,
-          review.createdAt ? { createdAt: review.createdAt } : undefined,
+          Object.keys(importOptions).length > 0 ? importOptions : undefined,
         );
         progress.imported++;
       }
@@ -126,7 +140,7 @@ export async function startReviewImport(
     progress.completed++;
     emit();
 
-    // Pace Bluesky writes: fixed delay plus small jitter so retries across
+    // Pace publishes: fixed delay plus small jitter so retries across
     // users don't thunder back in lockstep. Skipped between items only —
     // never before the first, never after the last.
     if (progress.completed < progress.total && token === runToken) {

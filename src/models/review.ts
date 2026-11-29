@@ -9,17 +9,28 @@ export interface ReviewMedia {
 }
 
 export interface Review {
-  id: string; // {poi_uuid}:{author_pubkey} for anonymous; at:// URI for ATProto
+  /** `urn:maresi:<signature>` for Mangrove reviews; `{poi_uuid}:{id}` for legacy rows. */
+  id: string;
   poiUuid: string;
-  authorPubkey: string; // Nostr hex pubkey (anonymous) OR ATProto DID (Bluesky)
-  rating: number; // 1-5
-  text?: string; // max 2000 chars
-  signature: string; // Schnorr sig (anonymous) OR '' (ATProto — PDS-signed)
+  /** Reviewer identity: `did:key:z…` (Mangrove), hex pubkey (legacy anonymous) or DID (legacy ATProto). */
+  authorPubkey: string;
+  /** 1-5 stars, or 0 for a Mangrove review that only carries an opinion. */
+  rating: number;
+  text?: string;
+  /** Mangrove review signature; '' while a review is still only on this device. */
+  signature: string;
   createdAt: number;
   updatedAt: number;
-  source: 'anonymous' | 'atproto';
-  atprotoUri?: string; // at:// record URI, only set for ATProto reviews
-  authorHandle?: string; // e.g. 'alice.bsky.social', only for ATProto reviews
+  source: 'mangrove' | 'anonymous' | 'atproto';
+  /**
+   * True when the review exists locally but its Mangrove claim has not been
+   * accepted yet; the sync retries it on the next review read.
+   */
+  pendingPublish?: boolean;
+  /** Legacy ATProto record URI. Read-only here; no longer written. */
+  atprotoUri?: string;
+  /** Public handle (`did:plc…` for Mangrove reviews without a bound identity). */
+  authorHandle?: string;
   /** Attached photos (metadata only; blobs resolved separately). */
   media?: ReviewMedia[];
   /** Aggregated helpful votes (one per identity). */
@@ -39,6 +50,6 @@ export interface PlaceReviewContext {
 export function normalizeReview(r: Omit<Review, 'source'> & { source?: Review['source'] }): Review {
   return {
     ...r,
-    source: r.source ?? 'anonymous',
+    source: r.source ?? 'mangrove',
   };
 }

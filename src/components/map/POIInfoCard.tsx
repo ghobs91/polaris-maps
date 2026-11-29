@@ -869,7 +869,8 @@ export function POIInfoCard() {
       pathname: '/poi/reviews',
       params: {
         id: `osm:${poi.type}/${poi.id}`,
-        osmId: String(poi.id),
+        // Mangrove metadata wants the typed OSM ref (node/way/relation + id).
+        osmId: `${poi.type}/${poi.id}`,
         name: poi.name,
         lat: String(poi.lat),
         lng: String(poi.lng),
@@ -889,7 +890,8 @@ export function POIInfoCard() {
       pathname: '/poi/reviews',
       params: {
         id: placeId ?? `osm:${poi.type}/${poi.id}`,
-        osmId: String(poi.id),
+        // Mangrove metadata wants the typed OSM ref (node/way/relation + id).
+        osmId: `${poi.type}/${poi.id}`,
         name: poi.name,
         lat: String(poi.lat),
         lng: String(poi.lng),
