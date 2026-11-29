@@ -45,8 +45,12 @@ cloud in the middle. This policy explains what leaves your device and why.
 
 ### Content you create
 
-- **Place reviews** are published to the AT Protocol (Bluesky) under your
-  Bluesky account when you sign in to leave a review.
+- **Place reviews** are published publicly to Mangrove Reviews
+  ([mangrove.reviews](https://mangrove.reviews/)), a community-run review
+  service, signed with a key generated on your device. These reviews are public
+  and are not tied to a Polaris account (there is none) or to your Bluesky
+  account; a person who can see your review also sees that the same key wrote
+  your other reviews.
 - **Map edits** are submitted to OpenStreetMap under your OpenStreetMap account
   when you sign in to edit.
 - **Incident reports** (e.g. accidents, hazards) are shared over the peer mesh;
@@ -56,15 +60,16 @@ cloud in the middle. This policy explains what leaves your device and why.
 
 Depending on how you use the app, requests may be sent to:
 
-| Service                              | Purpose                            | Data involved                       |
-| ------------------------------------ | ---------------------------------- | ----------------------------------- |
-| TomTom                               | Traffic flow / ETA seed (optional) | Map coordinates                     |
-| OpenStreetMap / Overpass / Nominatim | Place + address data               | Bounding box / coordinates          |
-| Photon / Overture Maps               | Geocoding / place data             | Search query / coordinates          |
-| AT Protocol relays                   | Reviews                            | Review content, account handle      |
-| OpenStreetMap API                    | Map edits                          | Edit content, account               |
-| Nostr relays                         | Traffic fallback                   | Anonymised probes, signed incidents |
-| Transit agencies                     | Transit schedules / departures     | Stop/route IDs                      |
+| Service                              | Purpose                            | Data involved                           |
+| ------------------------------------ | ---------------------------------- | --------------------------------------- |
+| TomTom                               | Traffic flow / ETA seed (optional) | Map coordinates                         |
+| OpenStreetMap / Overpass / Nominatim | Place + address data               | Bounding box / coordinates              |
+| Photon / Overture Maps               | Geocoding / place data             | Search query / coordinates              |
+| Mangrove Reviews                     | Place reviews                      | Review content, coordinates, review key |
+| AT Protocol relays                   | Bluesky sign-in (optional)         | Account handle                          |
+| OpenStreetMap API                    | Map edits                          | Edit content, account                   |
+| Nostr relays                         | Traffic fallback                   | Anonymised probes, signed incidents     |
+| Transit agencies                     | Transit schedules / departures     | Stop/route IDs                          |
 
 ## What we do not do
 

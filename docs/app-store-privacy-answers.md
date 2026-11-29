@@ -37,10 +37,12 @@ Notes:
   onboarding and can be turned off in Settings → Privacy. Review photos are
   uploaded only when Review Photo Sharing is enabled. Uploads are attributed to
   the signed-in account when applicable.
-- **Other User Content — linked.** Place reviews (AT Protocol), OpenStreetMap
+- **Other User Content — linked.** Place reviews (public Mangrove Reviews), OpenStreetMap
   edits, and incident reports.
 - **User ID — linked.** Bluesky handle/DID and OpenStreetMap username, only when
-  the user signs in.
+  the user signs in. Reviews are signed with an on-device key and carry no
+  account identifier; the key is stable per install, so reviews by the same
+  install are linked to each other.
 
 ### Possibly required (reviewer judgement)
 
