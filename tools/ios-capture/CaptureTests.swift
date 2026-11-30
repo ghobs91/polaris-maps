@@ -307,6 +307,53 @@ final class CaptureTests: XCTestCase {
     /// Before the OCM fix this scenario showed a handful of pins — every OCM
     /// request came back 403 because the API key was not inlined into the
     /// bundle — and the card had no connector data at all.
+    /// Opens a charger card and dumps the "Connectors & power" block, which must
+    /// read like OCM's own panel: plug name, current type, kW, connector count,
+    /// amps/volts — not the old local-table labels.
+    ///
+    /// With the EV pill active the map holds chargers only, so a street-level tap
+    /// lands on one even though MapLibre pins are absent from the a11y tree.
+    func testChargerConnectors() {
+        allowSystemAlerts()
+        walkOnboardingIfNeeded()
+        allowSystemAlerts()
+        if element("Close place details").exists { tap("Close place details") }
+
+        tap("Locate me", wait: 10)
+        sleep(8)
+        app.buttons["EV Charging"].tap()
+        sleep(20)
+        tap("Locate me", wait: 10)
+        sleep(12)
+        save("conn-pins")
+
+        let close = element("Close place details")
+        let connectors = element("Connectors & power")
+        var grid: [(Double, Double)] = []
+        for row in 0..<3 {
+            for col in 0..<4 {
+                grid.append((0.18 + Double(col) * 0.22, 0.20 + Double(row) * 0.09))
+            }
+        }
+        for (x, y) in grid {
+            app.coordinate(withNormalizedOffset: CGVector(dx: x, dy: y)).tap()
+            sleep(5)
+            let texts = app.staticTexts.allElementsBoundByIndex.prefix(6).map { $0.label }
+            print("TAP \(x),\(y) -> \(texts.joined(separator: " | "))")
+            if connectors.exists {
+                print("CONNECTORS-PRESENT at \(x),\(y)")
+                save("conn-card")
+                dump("conn-card")
+                break
+            }
+            if close.exists {
+                tap("Close place details", wait: 5)
+                sleep(2)
+            }
+        }
+        print("FINAL-CONNECTORS \(connectors.exists)")
+    }
+
     func testCaptureEvCharging() {
         allowSystemAlerts()
         walkOnboardingIfNeeded()

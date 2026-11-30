@@ -42,6 +42,7 @@ import {
   findChargingStationNear,
   type ChargingStation,
 } from '../../src/services/poi/openChargeMapService';
+import { groupChargingConnections } from '../../src/utils/chargingPoi';
 import { openInAppBrowser } from '../../src/utils/inAppBrowser';
 
 const SAFE_URL_SCHEMES = ['https:', 'http:'];
@@ -401,32 +402,36 @@ export default function POIDetailScreen() {
         {chargingData && chargingData.connections.length > 0 && (
           <View style={styles.section}>
             <Text style={styles.sectionTitle}>Connectors &amp; power</Text>
-            {chargingData.connections.map((conn, i) => {
-              const bays = conn.quantity > 1 ? ` · ${conn.quantity} connectors` : '';
+            {groupChargingConnections(chargingData.connections).map((group, i) => {
+              const amps = group.amps !== null ? ` · ${group.amps} A` : '';
+              const volts = group.volts !== null ? ` · ${group.volts} V` : '';
+              const power = (kw: number) => (Number.isInteger(kw) ? String(kw) : kw.toFixed(1));
               return (
-                <View key={i} style={styles.chargeConnector}>
+                <View key={`${group.type}-${i}`} style={styles.chargeConnector}>
                   <Ionicons
-                    name={conn.isFastCharge ? 'flash' : 'flash-outline'}
+                    name={group.isFastCharge ? 'flash' : 'flash-outline'}
                     size={18}
-                    color={conn.isFastCharge ? '#34C759' : colors.textSecondary}
+                    color={group.isFastCharge ? '#34C759' : colors.textSecondary}
                   />
                   <View style={{ flex: 1 }}>
-                    <Text style={styles.sectionBody}>{conn.type}</Text>
+                    <Text style={styles.sectionBody}>{group.type}</Text>
                     <Text
                       style={[styles.sectionBody, { color: colors.textSecondary, fontSize: 13 }]}
                     >
-                      {conn.isFastCharge ? 'DC fast' : 'AC'}
-                      {bays}
+                      {group.currentType ?? (group.isFastCharge ? 'DC' : 'AC')}
+                      {` · ${group.quantity} connector${group.quantity === 1 ? '' : 's'}`}
+                      {amps}
+                      {volts}
                     </Text>
                   </View>
-                  {conn.powerKW ? (
+                  {group.powerKW ? (
                     <Text
                       style={[
                         styles.sectionBody,
                         { fontSize: 18, fontWeight: '700' as const, color: '#34C759' },
                       ]}
                     >
-                      {Math.round(conn.powerKW)} kW
+                      {power(group.powerKW)} kW
                     </Text>
                   ) : null}
                 </View>
@@ -435,11 +440,7 @@ export default function POIDetailScreen() {
             <Text
               style={[styles.sectionBody, { marginTop: spacing.xs, color: colors.textSecondary }]}
             >
-              {chargingData.connectorCount > 0
-                ? `Connectors: ${chargingData.connectorCount}`
-                : `${chargingData.connections.length} connection type${
-                    chargingData.connections.length === 1 ? '' : 's'
-                  }`}
+              {`Connectors: ${chargingData.connectorCount}`}
               {chargingData.isOperational === null
                 ? ''
                 : ` · ${chargingData.isOperational ? 'Operational' : 'Out of service'}`}

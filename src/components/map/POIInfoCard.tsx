@@ -39,7 +39,7 @@ import { markPlaceHandled, seedPlaceToOsm } from '../../services/osm/placeSeedSe
 import { syncOsmWebsiteFromRedirect } from '../../services/osm/websiteRedirectService';
 import { findOsmPlaceMatch } from '../../services/poi/osmFetcher';
 import { isOsmNodePoi, osmTagsFromPoi, placeToOsmTags } from '../../utils/placeToOsmPoi';
-import { isChargingPoi } from '../../utils/chargingPoi';
+import { groupChargingConnections, isChargingPoi } from '../../utils/chargingPoi';
 import { resolveOsmEditAction } from '../../utils/osmEditAction';
 import { type MergedRating } from '../../services/poi/reviewRanking';
 import { buildPlaceLink } from '../../services/places/shareService';
@@ -470,14 +470,19 @@ const pillStyles = StyleSheet.create({
  */
 function ChargingSection({ data }: { data: ChargingStation }) {
   const { colors } = useTheme();
-  if (data.connections.length === 0) return null;
+  const groups = groupChargingConnections(data.connections);
+  if (groups.length === 0) return null;
 
   const textColor = colors.text;
   const subtextColor = colors.textSecondary;
   const borderColor = colors.border;
-  const maxPower = data.connections.reduce((max, conn) => Math.max(max, conn.powerKW ?? 0), 0);
+  const maxPower = groups.reduce((max, group) => Math.max(max, group.powerKW ?? 0), 0);
+  const connectorCount =
+    data.connectorCount > 0 ? data.connectorCount : groups.reduce((n, g) => n + g.quantity, 0);
   const statusLabel =
     data.isOperational === null ? null : data.isOperational ? 'Operational' : 'Out of service';
+  // OCM prints whole kilowatts bare and fractional ones to one decimal ("3.7").
+  const formatPower = (kw: number) => (Number.isInteger(kw) ? String(kw) : kw.toFixed(1));
 
   return (
     <GlassView
@@ -488,15 +493,20 @@ function ChargingSection({ data }: { data: ChargingStation }) {
         <Ionicons name="flash" size={18} color={colors.success} />
         <Text style={[styles.chargeTitle, { color: textColor }]}>Connectors &amp; power</Text>
         {maxPower > 0 && (
-          <Text style={[styles.chargeMaxPower, { color: subtextColor }]}>Up to {maxPower} kW</Text>
+          <Text style={[styles.chargeMaxPower, { color: subtextColor }]}>
+            Up to {formatPower(maxPower)} kW
+          </Text>
         )}
       </View>
 
-      {data.connections.map((conn, index) => {
-        const isLast = index === data.connections.length - 1;
+      {groups.map((group, index) => {
+        const isLast = index === groups.length - 1;
+        // OCM's own subtitle line: the current type ("AC (Single-Phase)") when the
+        // API sends one, otherwise the coarse AC/DC split we can infer.
+        const subtitle = group.currentType ?? (group.isFastCharge ? 'DC' : 'AC');
         return (
           <View
-            key={`${conn.type}-${index}`}
+            key={`${group.type}-${index}`}
             style={[
               styles.chargeRow,
               !isLast && {
@@ -508,28 +518,25 @@ function ChargingSection({ data }: { data: ChargingStation }) {
             <View
               style={[
                 styles.chargeIconWrap,
-                { borderColor: conn.isFastCharge ? colors.success : borderColor },
+                { borderColor: group.isFastCharge ? colors.success : borderColor },
               ]}
             >
               <Ionicons
-                name={conn.isFastCharge ? 'flash' : 'flash-outline'}
+                name={group.isFastCharge ? 'flash' : 'flash-outline'}
                 size={18}
-                color={conn.isFastCharge ? colors.success : subtextColor}
+                color={group.isFastCharge ? colors.success : subtextColor}
               />
             </View>
             <View style={styles.chargeConnectorInfo}>
               <Text style={[styles.chargeConnectorName, { color: textColor }]} numberOfLines={2}>
-                {conn.type}
+                {group.type}
               </Text>
-              <Text style={[styles.chargeConnectorMeta, { color: subtextColor }]}>
-                {conn.isFastCharge ? 'DC fast' : 'AC'}
-                {conn.quantity > 1 ? ` · ${conn.quantity} connectors` : ''}
-              </Text>
+              <Text style={[styles.chargeConnectorMeta, { color: subtextColor }]}>{subtitle}</Text>
             </View>
-            {conn.powerKW ? (
+            {group.powerKW ? (
               <View style={styles.chargePower}>
                 <Text style={[styles.chargePowerValue, { color: colors.success }]}>
-                  {Math.round(conn.powerKW)}
+                  {formatPower(group.powerKW)}
                 </Text>
                 <Text style={[styles.chargePowerUnit, { color: subtextColor }]}>kW</Text>
               </View>
@@ -541,10 +548,16 @@ function ChargingSection({ data }: { data: ChargingStation }) {
       <View style={[styles.chargeFooter, { borderTopColor: borderColor }]}>
         <Ionicons name="layers-outline" size={14} color={subtextColor} />
         <Text style={[styles.chargeFooterText, { color: subtextColor }]}>
-          {data.connectorCount > 0
-            ? `Connectors: ${data.connectorCount}`
-            : `${data.connections.length} connection type${data.connections.length === 1 ? '' : 's'}`}
+          {`Connector${connectorCount === 1 ? '' : 's'}: ${connectorCount}`}
         </Text>
+        {groups.length === 1 && groups[0].amps !== null && (
+          <Text style={[styles.chargeFooterText, { color: subtextColor }]}>{groups[0].amps} A</Text>
+        )}
+        {groups.length === 1 && groups[0].volts !== null && (
+          <Text style={[styles.chargeFooterText, { color: subtextColor }]}>
+            {groups[0].volts} V
+          </Text>
+        )}
         {statusLabel && (
           <Text
             style={[
@@ -556,6 +569,12 @@ function ChargingSection({ data }: { data: ChargingStation }) {
           </Text>
         )}
       </View>
+
+      {groups.some((group) => group.powerEstimated) && (
+        <Text style={[styles.chargeNote, { color: subtextColor }]}>
+          kW power is an estimate based on the connection type
+        </Text>
+      )}
     </GlassView>
   );
 }
@@ -1945,6 +1964,12 @@ const styles = StyleSheet.create({
   },
   chargePowerUnit: {
     ...typography.caption,
+  },
+  chargeNote: {
+    paddingHorizontal: 14,
+    paddingBottom: 12,
+    fontSize: 11,
+    lineHeight: 15,
   },
   chargeFooter: {
     flexDirection: 'row',

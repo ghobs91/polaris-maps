@@ -34,11 +34,21 @@ export function hasOpenChargeMapKey(): boolean {
 }
 
 export interface ChargingConnection {
+  /** OCM `ConnectionType.Title` — the plug name OCM itself prints, e.g. "Type 1 (J1772)". */
   type: string;
   powerKW: number | null;
   isFastCharge: boolean;
   /** Physical connectors of this type at the site (OCM `Quantity`). */
   quantity: number;
+  /** OCM `CurrentType.Title`, e.g. "AC (Single-Phase)". */
+  currentType: string | null;
+  amps: number | null;
+  volts: number | null;
+  /**
+   * True when OCM reported no `PowerKW` and the value came from the level's
+   * ceiling — the number OCM labels "an estimate based on the connection type".
+   */
+  powerEstimated: boolean;
 }
 
 export interface ChargingStation {
@@ -66,6 +76,12 @@ interface OCMConnection {
   LevelID: number | null;
   PowerKW: number | null;
   Quantity: number | null;
+  Amps: number | null;
+  Voltage: number | null;
+  /** Populated only when the request is not `compact` — see `fetchChargingStationById`. */
+  ConnectionType: { ID: number | null; Title: string | null; FormalName: string | null } | null;
+  CurrentType: { ID: number | null; Title: string | null } | null;
+  Level: { ID: number | null; Title: string | null; IsFastChargeCapable: boolean | null } | null;
 }
 
 interface OCMAddress {
@@ -100,31 +116,6 @@ interface OCMPoi {
   UsageTypeID: number | null;
 }
 
-/** Map Open Charge Map connection type IDs to human-readable names */
-const CONNECTION_TYPES: Record<number, string> = {
-  1: 'NEMA 5-15 (Standard)',
-  2: 'NEMA 5-20',
-  3: 'NEMA 14-50',
-  4: 'NEMA 6-50',
-  5: 'NEMA 14-30',
-  6: 'NEMA 10-50',
-  7: 'NEMA 10-30',
-  8: 'J1772 (Level 2)',
-  9: 'CCS/SAE Combo',
-  10: 'CHAdeMO',
-  11: 'Tesla (NACS)',
-  12: 'Tesla Supercharger',
-  13: 'Tesla Destination',
-  14: 'Type 2 (Mennekes)',
-  15: 'Type 2 Tethered',
-  16: 'Blue Commando (IEC 60309)',
-  17: 'Schuko (Domestic)',
-  18: 'Type 1 (J1772)',
-  19: 'Type 1 Tethered',
-  20: 'CCS2',
-  25: 'Wireless',
-};
-
 /** Map Open Charge Map level IDs to power ranges */
 const LEVEL_POWER: Record<number, { min: number; max: number; isFast: boolean }> = {
   1: { min: 1, max: 3.7, isFast: false }, // Level 1
@@ -138,12 +129,16 @@ const LEVEL_POWER: Record<number, { min: number; max: number; isFast: boolean }>
  * @param lng Longitude
  * @param radiusKm Search radius in kilometers (default: 5)
  * @param maxResults Maximum number of results (default: 20)
+ * @param detailed Ask OCM for reference data (plug names, current type, amps).
+ *   `compact=true` strips the nested `ConnectionType`/`CurrentType` objects, and
+ *   the map layer fetches 500 stations, so only single-site lookups pay for them.
  */
 export async function fetchChargingStations(
   lat: number,
   lng: number,
   radiusKm: number = 5,
   maxResults: number = 20,
+  detailed: boolean = false,
 ): Promise<ChargingStation[]> {
   const params = new URLSearchParams({
     output: 'json',
@@ -152,7 +147,7 @@ export async function fetchChargingStations(
     distance: String(radiusKm),
     distanceunit: 'KM',
     maxresults: String(maxResults),
-    compact: 'true',
+    compact: detailed ? 'false' : 'true',
     verbose: 'false',
   });
 
@@ -216,7 +211,7 @@ export async function findChargingStationNear(
   lng: number,
   maxDistanceKm: number = 0.15,
 ): Promise<ChargingStation | null> {
-  const stations = await fetchChargingStations(lat, lng, 0.5, 1);
+  const stations = await fetchChargingStations(lat, lng, 0.5, 1, true);
   const nearest = stations[0];
   if (!nearest) return null;
   const distance = distanceKmBetween(lat, lng, nearest.lat, nearest.lng);
@@ -232,8 +227,11 @@ export async function findChargingStationNear(
 export async function fetchChargingStationById(id: number): Promise<ChargingStation | null> {
   const params = new URLSearchParams({
     output: 'json',
-    chargepointids: String(id),
-    compact: 'true',
+    // `chargepointid` (singular) is the id filter. `chargepointids` is silently
+    // ignored: the API then answers with the default first page of the whole
+    // database, which looked like a successful lookup of a random station.
+    chargepointid: String(id),
+    compact: 'false',
     verbose: 'false',
   });
 
@@ -277,15 +275,24 @@ function parseOCMStation(poi: OCMPoi): ChargingStation {
   ].filter(Boolean);
 
   const connections: ChargingConnection[] = (poi.Connections ?? []).map((conn) => {
-    const typeName = CONNECTION_TYPES[conn.ConnectionTypeID ?? 0] ?? 'Unknown';
     const levelInfo = LEVEL_POWER[conn.LevelID ?? 0] ?? { min: 0, max: 0, isFast: false };
-    const powerKW = conn.PowerKW ?? levelInfo.max;
+    const powerEstimated = conn.PowerKW === null || conn.PowerKW === undefined;
+    const powerKW = powerEstimated ? levelInfo.max || null : conn.PowerKW;
 
     return {
-      type: typeName,
+      // Prefer OCM's own wording so the card reads like openchargemap.org:
+      // "Type 1 (J1772)", then its formal name, then the raw id.
+      type:
+        conn.ConnectionType?.Title ??
+        conn.ConnectionType?.FormalName ??
+        (conn.ConnectionTypeID ? `Connector type ${conn.ConnectionTypeID}` : 'Unknown connector'),
       powerKW,
-      isFastCharge: levelInfo.isFast,
+      isFastCharge: conn.Level?.IsFastChargeCapable ?? levelInfo.isFast,
       quantity: Math.max(1, conn.Quantity ?? 1),
+      currentType: conn.CurrentType?.Title ?? null,
+      amps: conn.Amps ?? null,
+      volts: conn.Voltage ?? null,
+      powerEstimated: powerEstimated && powerKW !== null,
     };
   });
   const connectorCount = connections.reduce((sum, conn) => sum + conn.quantity, 0);

@@ -30,21 +30,43 @@ function loadService(): ServiceModule {
 
 const OCM_RESPONSE = [
   {
-    ID: 226983,
+    ID: 246320,
     AddressInfo: {
-      Title: 'Roslyn Heights, NY - Willis Avenue Supercharger',
-      AddressLine1: '373 Willis Avenue',
-      Town: 'Roslyn Heights',
+      Title: '4 W 21st St.',
+      AddressLine1: '4 W 21st St.',
+      Town: 'New York',
       StateOrProvince: 'NY',
-      Postcode: '11577',
+      Postcode: '10010',
       Latitude: 40.7871,
       Longitude: -73.6481,
     },
-    OperatorInfo: { Title: 'Tesla' },
+    OperatorInfo: { Title: 'Icon Parking' },
     StatusType: { IsOperational: true },
     Connections: [
-      { ConnectionTypeID: 12, LevelID: 3, PowerKW: 250, Quantity: 8 },
-      { ConnectionTypeID: 8, LevelID: 2, Quantity: 2 },
+      {
+        ConnectionTypeID: 1,
+        ConnectionType: { ID: 1, Title: 'Type 1 (J1772)', FormalName: 'SAE J1772-2009' },
+        CurrentTypeID: 10,
+        CurrentType: { ID: 10, Title: 'AC (Single-Phase)' },
+        LevelID: 2,
+        Level: { ID: 2, Title: 'Level 2 : Medium (Over 2kW)', IsFastChargeCapable: false },
+        PowerKW: 3.7,
+        Quantity: 4,
+        Amps: 16,
+        Voltage: 230,
+      },
+      {
+        ConnectionTypeID: 33,
+        ConnectionType: { ID: 33, Title: 'CCS (Type 2)', FormalName: 'IEC 62196-3' },
+        CurrentTypeID: 30,
+        CurrentType: { ID: 30, Title: 'DC (Three-Phase)' },
+        LevelID: 3,
+        Level: { ID: 3, Title: 'Level 3 : High', IsFastChargeCapable: true },
+        PowerKW: null,
+        Quantity: 2,
+        Amps: null,
+        Voltage: null,
+      },
     ],
   },
 ];
@@ -87,6 +109,8 @@ describe('openChargeMapService', () => {
     const url = new URL(String(fetchMock.mock.calls[0][0]));
     expect(url.searchParams.has('key')).toBe(false);
     expect(url.searchParams.get('maxresults')).toBe('500');
+    // The map layer asks for compact rows: 500 stations, no reference data.
+    expect(url.searchParams.get('compact')).toBe('true');
   });
 
   it('sends the EXPO_PUBLIC_-inlined key when configured', async () => {
@@ -116,30 +140,38 @@ describe('openChargeMapService', () => {
     expect(warnSpy).toHaveBeenCalledWith(expect.stringContaining('key=MISSING'));
   });
 
-  it('parses connector bays, per-connection quantity and operational status', async () => {
+  it('parses the connector rows OCM itself prints: plug name, current type, kW, amps', async () => {
     const service = loadService();
     fetchMock.mockResolvedValue({ ok: true, json: async () => OCM_RESPONSE });
 
     const [station] = await service.fetchChargingStations(40.7871, -73.6481);
 
-    expect(station.name).toBe('Roslyn Heights, NY - Willis Avenue Supercharger');
-    expect(station.operator).toBe('Tesla');
+    expect(station.name).toBe('4 W 21st St.');
+    expect(station.operator).toBe('Icon Parking');
     expect(station.isOperational).toBe(true);
-    // 8 Tesla Supercharger + 2 J1772 = 10 physical connectors.
-    expect(station.connectorCount).toBe(10);
+    // 4 J1772 + 2 CCS = 6 physical connectors.
+    expect(station.connectorCount).toBe(6);
     expect(station.connections).toHaveLength(2);
     expect(station.connections[0]).toEqual({
-      type: 'Tesla Supercharger',
-      powerKW: 250,
-      isFastCharge: true,
-      quantity: 8,
-    });
-    // No PowerKW on the wire → the AC level's max is used.
-    expect(station.connections[1]).toEqual({
-      type: 'J1772 (Level 2)',
-      powerKW: 22,
+      type: 'Type 1 (J1772)',
+      powerKW: 3.7,
       isFastCharge: false,
+      quantity: 4,
+      currentType: 'AC (Single-Phase)',
+      amps: 16,
+      volts: 230,
+      powerEstimated: false,
+    });
+    // No PowerKW on the wire → the DC level's ceiling, flagged as an estimate.
+    expect(station.connections[1]).toEqual({
+      type: 'CCS (Type 2)',
+      powerKW: 350,
+      isFastCharge: true,
       quantity: 2,
+      currentType: 'DC (Three-Phase)',
+      amps: null,
+      volts: null,
+      powerEstimated: true,
     });
   });
 
@@ -161,17 +193,26 @@ describe('openChargeMapService', () => {
     expect(station.connections[0].quantity).toBe(1);
     expect(station.connectorCount).toBe(1);
     expect(station.isOperational).toBeNull();
+    // Compact responses carry no reference data: name the raw id rather than lie.
+    expect(station.connections[0].type).toBe('Connector type 999');
+    expect(station.connections[0].powerKW).toBeNull();
+    expect(station.connections[0].powerEstimated).toBe(false);
   });
 
   it('fetches a single station by its Open Charge Map id', async () => {
     const service = loadService();
     fetchMock.mockResolvedValue({ ok: true, json: async () => OCM_RESPONSE });
 
-    const station = await service.fetchChargingStationById(226983);
+    const station = await service.fetchChargingStationById(246320);
 
     const url = new URL(String(fetchMock.mock.calls[0][0]));
-    expect(url.searchParams.get('chargepointids')).toBe('226983');
-    expect(station?.id).toBe(226983);
+    // Singular: `chargepointids` is ignored by OCM and returns random stations.
+    expect(url.searchParams.get('chargepointid')).toBe('246320');
+    expect(url.searchParams.has('chargepointids')).toBe(false);
+    // A detail lookup needs `compact=false`, otherwise OCM strips the plug names.
+    expect(url.searchParams.get('compact')).toBe('false');
+    expect(station?.id).toBe(246320);
+    expect(station?.connections[0].type).toBe('Type 1 (J1772)');
   });
 
   it('returns null for an unknown station id and on a rejected lookup', async () => {
@@ -192,7 +233,8 @@ describe('openChargeMapService', () => {
 
     const url = new URL(String(fetchMock.mock.calls[0][0]));
     expect(url.searchParams.get('distance')).toBe('0.5');
-    expect(station?.id).toBe(226983);
+    expect(url.searchParams.get('compact')).toBe('false');
+    expect(station?.id).toBe(246320);
   });
 
   it('rejects a station that is further away than the match threshold', async () => {
