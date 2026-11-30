@@ -31,6 +31,7 @@ import { applyNavigationFocus } from '../map/navFocusStyle';
 import { getDeviceLanguage } from '../map/labelLanguage';
 import {
   averageRouteTrafficColor,
+  ETA_COLOR_GREEN,
   ETA_COLOR_ORANGE,
   ETA_COLOR_RED,
 } from '../traffic/routeTrafficService';
@@ -54,6 +55,17 @@ import type {
 } from '../../native/carplay';
 import type { UnifiedSearchResult } from '../search/unifiedSearch';
 import type { EmitterSubscription } from 'react-native';
+import type { NormalizedTrafficSegment } from '../../models/traffic';
+import type { ValhallaRoute } from '../../models/route';
+import {
+  recordEtaColorMemoHit,
+  recordEtaColorRescan,
+  recordException,
+  recordRejectedPayload,
+  recordSync,
+  recordTrafficRebuild,
+  recordTrafficSkip,
+} from './carPlayDiag';
 
 let initialized = false;
 let connected = false;
@@ -67,12 +79,38 @@ let favoritesUnsubscribe: (() => void) | null = null;
 let appearanceSubscription: { remove: () => void } | null = null;
 let lastMapStyleKey: string | null = null;
 let carPlayDark: boolean | null = null;
-let carPlayRouteKey: string | null = null;
+/**
+ * Route identity of the session the native side was started for, compared by
+ * object reference. The previous code built a key by concatenating the whole
+ * 20–100 KB encoded geometry on every store write; a reference compare is O(1)
+ * and a new route object (reroute, waypoint change) still starts a new session.
+ */
+let carPlayRouteRef: ValhallaRoute | null = null;
+/** Destination of that session (`lat:lng`), so a retarget starts a new one. */
+let carPlayRouteDestKey = '';
 let previewKey: string | null = null;
 let rerouteAlertShown = false;
 let fasterRouteAlertShown = false;
 let lastDistanceBucket: number | null = null;
 let lastTrafficSignature = '';
+/** Inputs of the last route-traffic rebuild, compared by identity. */
+let lastTrafficGeometry: string | null = null;
+let lastTrafficSegments: NormalizedTrafficSegment[] | null = null;
+/**
+ * Cheap view key of the navigation state CarPlay actually renders. The store
+ * subscription skipped the whole sync when this is unchanged, so unrelated
+ * writes (and repeated ETA writes that round to the same second) are free.
+ */
+let lastNavViewKey = '';
+let lastNavRoute: ValhallaRoute | null = null;
+let lastNavPreview: ValhallaRoute | null = null;
+let lastNavAlternates: ValhallaRoute[] | null = null;
+/**
+ * Token for CarPlay-initiated async routing. Bumped when a new request starts
+ * and when the session ends, so a route that resolves late cannot restart (or
+ * retarget) a trip the driver has already changed.
+ */
+let requestGeneration = 0;
 let searchSession: SearchSession | null = null;
 /** Query of the last batch pushed to CarPlay, and whether it had rows. */
 let lastPushedSearchQuery = '';
@@ -86,6 +124,8 @@ let pendingMapCenter: {
 } | null = null;
 /** Fix id + position of the last pushed map center, for duplicate-fix skips. */
 let lastMapCenterFixTime = -1;
+// Internal never-match sentinel (NaN ≠ any fix position). It is never forwarded
+// to native: every send path validates with `isValidLatLng` first.
 let lastMapCenterLat = Number.NaN;
 let lastMapCenterLng = Number.NaN;
 let arrivalShown = false;
@@ -101,6 +141,122 @@ let idleLocationStarting = false;
 /** Throttle for the incident look-ahead, matching the phone's banner. */
 const INCIDENT_CHECK_INTERVAL_MS = 10_000;
 
+/** Monotonic-enough clock; falls back to `Date.now` where `performance` is absent. */
+function nowMs(): number {
+  return typeof performance !== 'undefined' && typeof performance.now === 'function'
+    ? performance.now()
+    : Date.now();
+}
+
+/** Valid WGS-84 coordinate (rejects NaN/Infinity and out-of-range values). */
+function isValidLatLng(lat: unknown, lng: unknown): boolean {
+  return (
+    typeof lat === 'number' &&
+    typeof lng === 'number' &&
+    Number.isFinite(lat) &&
+    Number.isFinite(lng) &&
+    Math.abs(lat) <= 90 &&
+    Math.abs(lng) <= 180
+  );
+}
+
+/** Validated coordinate pair, or null when the input cannot reach native. */
+function toLatLng(lat: unknown, lng: unknown): { lat: number; lng: number } | null {
+  return isValidLatLng(lat, lng) ? { lat: lat as number, lng: lng as number } : null;
+}
+
+/** Total formatter so a partial marker can never throw inside the sync. */
+function coordinateText(value: number): string {
+  return Number.isFinite(value) ? value.toFixed(5) : '0';
+}
+
+/** Fallback for a number the native side formats with `Int(...)`/`String(...)`. */
+function finiteOr(value: number | undefined | null, fallback: number): number {
+  return Number.isFinite(value) ? (value as number) : fallback;
+}
+
+/**
+ * A route is usable for CarPlay only when its geometry is a non-empty encoded
+ * string and its legs are an array. Providers are not runtime-validated
+ * (OSRM may answer `geometry: ''`), so a malformed route must read as "no
+ * route" instead of throwing in `flatMap` / the native call.
+ */
+function isUsableRoute(route: ValhallaRoute | null | undefined): route is ValhallaRoute {
+  return (
+    route != null &&
+    typeof route.geometry === 'string' &&
+    route.geometry.length > 0 &&
+    Array.isArray(route.legs) &&
+    route.summary != null &&
+    Number.isFinite(route.summary.distanceMeters) &&
+    Number.isFinite(route.summary.durationSeconds)
+  );
+}
+
+/**
+ * `averageRouteTrafficColor` decodes the route and rescans every traffic
+ * segment (O(N·M·K)). Called on the per-fix sync that was 7–136 ms each. The
+ * inputs only change when the route object or the traffic array identity
+ * changes, so a tiny identity LRU makes the repeated calls free while keeping
+ * the exact same thresholds and output.
+ */
+const ETA_COLOR_MEMO_SIZE = 4;
+const etaColorMemo: { geometry: string; segments: NormalizedTrafficSegment[]; color: string }[] =
+  [];
+
+function clearEtaColorMemo(): void {
+  etaColorMemo.length = 0;
+}
+
+function memoizedAverageRouteTrafficColor(
+  geometry: string,
+  segments: NormalizedTrafficSegment[],
+): string {
+  const usableGeometry = typeof geometry === 'string' ? geometry : '';
+  const usableSegments = Array.isArray(segments) ? segments : [];
+  if (usableGeometry.length === 0 || usableSegments.length === 0) {
+    recordEtaColorMemoHit();
+    return ETA_COLOR_GREEN;
+  }
+  for (const entry of etaColorMemo) {
+    if (entry.geometry === usableGeometry && entry.segments === usableSegments) {
+      recordEtaColorMemoHit();
+      return entry.color;
+    }
+  }
+  const started = nowMs();
+  const color = averageRouteTrafficColor(decodePolyline(usableGeometry), usableSegments);
+  recordEtaColorRescan(nowMs() - started);
+  etaColorMemo.unshift({
+    geometry: usableGeometry,
+    segments: usableSegments,
+    color,
+  });
+  if (etaColorMemo.length > ETA_COLOR_MEMO_SIZE) etaColorMemo.pop();
+  return color;
+}
+
+/**
+ * Wrap a native-event handler so an exception can never escape into a native
+ * callback (which terminates a release build). Sync throws and rejected
+ * promises are both counted and logged; nothing is rethrown.
+ */
+function guardCarPlay<A extends unknown[]>(
+  label: string,
+  fn: (...args: A) => unknown,
+): (...args: A) => void {
+  return (...args: A): void => {
+    try {
+      const result = fn(...args) as unknown;
+      if (result instanceof Promise) {
+        result.catch((error: unknown) => recordException(label, error));
+      }
+    } catch (error) {
+      recordException(label, error);
+    }
+  };
+}
+
 /**
  * Initialise the CarPlay manager. Safe to call multiple times — subsequent
  * calls are no-ops. Call this once at app startup.
@@ -110,24 +266,57 @@ export function initCarPlay(): void {
   initialized = true;
 
   subscriptions = [
-    CarPlay.emitter.addListener('carPlayConnected', onConnected),
-    CarPlay.emitter.addListener('carPlayDisconnected', onDisconnected),
-    CarPlay.emitter.addListener('searchQuery', onSearchQuery),
-    CarPlay.emitter.addListener('searchResultSelected', onSearchResultSelected),
-    CarPlay.emitter.addListener('searchResultAddStop', onSearchResultAddStop),
-    CarPlay.emitter.addListener('carPlayRouteStart', onRouteStart),
-    CarPlay.emitter.addListener('carPlayContentStyleChanged', onContentStyleChanged),
-    CarPlay.emitter.addListener('carPlayToggleMute', onToggleMute),
-    CarPlay.emitter.addListener('carPlayArrivalDismiss', onArrivalDismiss),
-    CarPlay.emitter.addListener('carPlayFasterRouteAccept', onFasterRouteAccept),
-    CarPlay.emitter.addListener('carPlayFasterRouteDismiss', onFasterRouteDismiss),
-    CarPlay.emitter.addListener('carPlayDashboardFavorite', onDashboardFavorite),
-    CarPlay.emitter.addListener('carPlayNavigationCancelled', onNavigationCancelled),
-    CarPlay.emitter.addListener('carPlayLocateRequest', onLocateRequest),
-    CarPlay.emitter.addListener('carPlayReportIncident', onReportIncident),
+    CarPlay.emitter.addListener('carPlayConnected', guardCarPlay('onConnected', onConnected)),
+    CarPlay.emitter.addListener(
+      'carPlayDisconnected',
+      guardCarPlay('onDisconnected', onDisconnected),
+    ),
+    CarPlay.emitter.addListener('searchQuery', guardCarPlay('onSearchQuery', onSearchQuery)),
+    CarPlay.emitter.addListener(
+      'searchResultSelected',
+      guardCarPlay('onSearchResultSelected', onSearchResultSelected),
+    ),
+    CarPlay.emitter.addListener(
+      'searchResultAddStop',
+      guardCarPlay('onSearchResultAddStop', onSearchResultAddStop),
+    ),
+    CarPlay.emitter.addListener('carPlayRouteStart', guardCarPlay('onRouteStart', onRouteStart)),
+    CarPlay.emitter.addListener(
+      'carPlayContentStyleChanged',
+      guardCarPlay('onContentStyleChanged', onContentStyleChanged),
+    ),
+    CarPlay.emitter.addListener('carPlayToggleMute', guardCarPlay('onToggleMute', onToggleMute)),
+    CarPlay.emitter.addListener(
+      'carPlayArrivalDismiss',
+      guardCarPlay('onArrivalDismiss', onArrivalDismiss),
+    ),
+    CarPlay.emitter.addListener(
+      'carPlayFasterRouteAccept',
+      guardCarPlay('onFasterRouteAccept', onFasterRouteAccept),
+    ),
+    CarPlay.emitter.addListener(
+      'carPlayFasterRouteDismiss',
+      guardCarPlay('onFasterRouteDismiss', onFasterRouteDismiss),
+    ),
+    CarPlay.emitter.addListener(
+      'carPlayDashboardFavorite',
+      guardCarPlay('onDashboardFavorite', onDashboardFavorite),
+    ),
+    CarPlay.emitter.addListener(
+      'carPlayNavigationCancelled',
+      guardCarPlay('onNavigationCancelled', onNavigationCancelled),
+    ),
+    CarPlay.emitter.addListener(
+      'carPlayLocateRequest',
+      guardCarPlay('onLocateRequest', onLocateRequest),
+    ),
+    CarPlay.emitter.addListener(
+      'carPlayReportIncident',
+      guardCarPlay('onReportIncident', onReportIncident),
+    ),
   ];
   appearanceSubscription?.remove();
-  appearanceSubscription = Appearance.addChangeListener(syncMapStyle);
+  appearanceSubscription = Appearance.addChangeListener(guardCarPlay('syncMapStyle', syncMapStyle));
 
   void CarPlay.isConnected()
     .then((isConnected) => {
@@ -135,6 +324,20 @@ export function initCarPlay(): void {
       onConnected();
     })
     .catch(() => {});
+
+  // Dev-only harness. A simulator never attaches a CarPlay scene — the head
+  // unit is a separate vehicle runtime — so every code path below `onConnected`
+  // (navigation sync, traffic ranges, incidents, map-center pushes) is
+  // otherwise unreachable off a real car. With EXPO_PUBLIC_CARPLAY_SIMULATE=1
+  // the manager behaves as if a unit had connected: real store writes, real
+  // polylines, real payload building, and native bridge calls that the module
+  // accepts and drops because no scene is attached. This is how the hot path is
+  // exercised on a simulator; it cannot run in a release build.
+  if (__DEV__ && process.env.EXPO_PUBLIC_CARPLAY_SIMULATE === '1') {
+    console.warn('[CarPlayDiag] EXPO_PUBLIC_CARPLAY_SIMULATE=1: simulating a head unit');
+    onConnected();
+    void startSimulatedDrive();
+  }
 }
 
 /** Tear down all listeners. Primarily for tests. */
@@ -169,7 +372,8 @@ export function teardownCarPlay(): void {
   initialized = false;
   connected = false;
   useCarPlayStore.getState().setConnected(false);
-  carPlayRouteKey = null;
+  carPlayRouteRef = null;
+  carPlayRouteDestKey = '';
   previewKey = null;
   rerouteAlertShown = false;
   arrivalShown = false;
@@ -178,6 +382,14 @@ export function teardownCarPlay(): void {
   lastIncidentSignature = '';
   lastDistanceBucket = null;
   lastTrafficSignature = '';
+  lastTrafficGeometry = null;
+  lastTrafficSegments = null;
+  lastNavViewKey = '';
+  lastNavRoute = null;
+  lastNavPreview = null;
+  lastNavAlternates = null;
+  clearEtaColorMemo();
+  requestGeneration += 1;
   carPlayUserLocation = null;
   stopIdleLocationUpdates();
   idleLocationStarting = false;
@@ -199,22 +411,33 @@ function onConnected() {
   connected = true;
   useCarPlayStore.getState().setConnected(true);
 
-  // Sync current navigation state whenever it changes
+  // Sync navigation state when anything CarPlay renders actually changes.
+  // The store fires this on every write (including the per-GPS-fix ETA
+  // update); `onNavigationStoreChange` drops the no-ops with a cheap view key
+  // instead of re-running the whole sync.
   navUnsubscribe?.();
-  navUnsubscribe = useNavigationStore.subscribe(syncNavigationState);
+  lastNavViewKey = '';
+  lastNavRoute = null;
+  lastNavPreview = null;
+  lastNavAlternates = null;
+  navUnsubscribe = useNavigationStore.subscribe(onNavigationStoreChange);
   trackingUnsubscribe?.();
-  trackingUnsubscribe = useNavigationTrackingStore.subscribe(onTrackingUpdate);
+  trackingUnsubscribe = useNavigationTrackingStore.subscribe(
+    guardCarPlay('onTrackingUpdate', onTrackingUpdate),
+  );
   trafficUnsubscribe?.();
-  trafficUnsubscribe = useTrafficStore.subscribe(() => {
-    syncRouteTraffic();
-    syncIncidents();
-  });
+  trafficUnsubscribe = useTrafficStore.subscribe(
+    guardCarPlay('onTrafficUpdate', () => {
+      syncRouteTraffic();
+      syncIncidents();
+    }),
+  );
   settingsUnsubscribe?.();
-  settingsUnsubscribe = useSettingsStore.subscribe(syncMapStyle);
+  settingsUnsubscribe = useSettingsStore.subscribe(guardCarPlay('syncMapStyle', syncMapStyle));
   mapStyleUnsubscribe?.();
-  mapStyleUnsubscribe = useMapStore.subscribe(syncMapStyle);
+  mapStyleUnsubscribe = useMapStore.subscribe(guardCarPlay('syncMapStyle', syncMapStyle));
   favoritesUnsubscribe?.();
-  favoritesUnsubscribe = subscribeFavorites(syncSavedPlaces);
+  favoritesUnsubscribe = subscribeFavorites(guardCarPlay('syncSavedPlaces', syncSavedPlaces));
 
   // Push the phone's current map style (dark/light, satellite) so the
   // CarPlay map matches the phone map.
@@ -312,7 +535,8 @@ function onDisconnected() {
   carPlayDark = null;
   clearMapCenterUpdate();
   searchSession?.cancel();
-  carPlayRouteKey = null;
+  carPlayRouteRef = null;
+  carPlayRouteDestKey = '';
   previewKey = null;
   rerouteAlertShown = false;
   arrivalShown = false;
@@ -321,6 +545,15 @@ function onDisconnected() {
   lastIncidentSignature = '';
   lastDistanceBucket = null;
   lastTrafficSignature = '';
+  lastTrafficGeometry = null;
+  lastTrafficSegments = null;
+  lastNavViewKey = '';
+  lastNavRoute = null;
+  lastNavPreview = null;
+  lastNavAlternates = null;
+  clearEtaColorMemo();
+  // A route that resolves after the head unit went away must not start a trip.
+  requestGeneration += 1;
   // Drop the cached fix so a reconnect re-reads the driver's live position
   // instead of reusing a stale one for search ranking / route origin.
   carPlayUserLocation = null;
@@ -331,7 +564,98 @@ function onDisconnected() {
   fasterRouteAlertShown = false;
 }
 
+/**
+ * Cheap view key of the fields CarPlay renders. Two consecutive store states
+ * with the same key (and the same route object) produce identical native
+ * payloads, so the sync can be skipped entirely. Never includes geometry.
+ */
+function navigationViewKey(state: ReturnType<typeof useNavigationStore.getState>): string {
+  const destination = state.destination;
+  const suggestion = state.fasterRouteSuggestion;
+  const previewDestination = state.routePreviewDestination;
+  return [
+    state.isNavigating ? '1' : '0',
+    state.muted ? '1' : '0',
+    state.isRerouting ? '1' : '0',
+    state.hasDeviated ? '1' : '0',
+    state.hasArrived ? '1' : '0',
+    state.currentStepIndex,
+    state.etaSeconds ?? 'x',
+    state.remainingDistanceMeters ?? 'x',
+    state.trafficEtaSeconds ?? 'x',
+    state.freeFlowEtaSeconds ?? 'x',
+    state.currentManeuver?.beginShapeIndex ?? 'x',
+    state.currentManeuver?.type ?? '',
+    destination ? `${destination.lat},${destination.lng},${destination.name ?? ''}` : '',
+    suggestion ? suggestion.savingSeconds : '',
+    state.routePreviewCosting,
+    state.routePreviewTrafficEta ?? 'x',
+    previewDestination ? `${previewDestination.lat},${previewDestination.lng}` : '',
+    state.isNavigating ? state.currentLegIndex : 0,
+  ].join('|');
+}
+
+/**
+ * Navigation-store subscriber. The store fires on every write — including the
+ * per-GPS-fix `updateEta` — so a cheap view key (route identity by reference,
+ * no geometry string) decides whether the real sync has anything to do.
+ */
+function onNavigationStoreChange(state: ReturnType<typeof useNavigationStore.getState>): void {
+  try {
+    const key = navigationViewKey(state);
+    const changed =
+      key !== lastNavViewKey ||
+      state.activeRoute !== lastNavRoute ||
+      state.routePreview !== lastNavPreview ||
+      state.routePreviewAlternates !== lastNavAlternates;
+    lastNavViewKey = key;
+    lastNavRoute = state.activeRoute;
+    lastNavPreview = state.routePreview;
+    lastNavAlternates = state.routePreviewAlternates;
+    if (!changed) return;
+    syncNavigationState(state);
+  } catch (error) {
+    recordException('onNavigationStoreChange', error);
+  }
+}
+
+/**
+ * Guarded entry point: a throw here runs inside a native-event / store
+ * callback, where an uncaught exception terminates a release build.
+ */
 function syncNavigationState(state: ReturnType<typeof useNavigationStore.getState>) {
+  const started = nowMs();
+  try {
+    applyNavigationState(state);
+  } catch (error) {
+    recordException('syncNavigationState', error);
+  } finally {
+    recordSync(nowMs() - started);
+  }
+}
+
+/** Tears the native guidance session down (idempotent, unlike `endNavigation`). */
+function endCarPlayNavigationSession(state: ReturnType<typeof useNavigationStore.getState>): void {
+  clearMapCenterUpdate();
+  // Only tear down a session we actually started. Repeating finishTrip while
+  // idle can flicker a stale guidance card on some head units.
+  if (carPlayRouteRef !== null) {
+    CarPlay.updateNavigation({ isNavigating: false } as any);
+    CarPlay.endNavigation();
+    carPlayRouteRef = null;
+    carPlayRouteDestKey = '';
+  }
+  lastDistanceBucket = null;
+  lastTrafficSignature = '';
+  lastTrafficGeometry = null;
+  lastTrafficSegments = null;
+  hideRerouteAlert();
+  syncFasterRouteAlert(null);
+  syncIncidents();
+  syncRoutePreview(state);
+}
+
+function applyNavigationState(state: ReturnType<typeof useNavigationStore.getState>) {
   if (!connected) return;
 
   // Starting or ending a trip swaps the basemap between browse and navigation
@@ -347,24 +671,22 @@ function syncNavigationState(state: ReturnType<typeof useNavigationStore.getStat
     void ensureIdleLocationUpdates();
   }
 
-  if (!state.isNavigating || !state.activeRoute || !state.currentManeuver || !state.destination) {
-    clearMapCenterUpdate();
-    // Only tear down a session we actually started. This subscriber fires on
-    // every store change, and repeating finishTrip while idle can flicker a
-    // stale guidance card on some head units.
-    if (carPlayRouteKey !== null) {
-      CarPlay.updateNavigation({ isNavigating: false } as any);
-      CarPlay.endNavigation();
-      carPlayRouteKey = null;
-    }
-    lastDistanceBucket = null;
-    lastTrafficSignature = '';
-    hideRerouteAlert();
-    syncFasterRouteAlert(null);
-    syncIncidents();
-    syncRoutePreview(state);
+  // A route without a usable geometry / legs is treated as "no route": the
+  // providers are not runtime-validated (OSRM can answer `geometry: ''`).
+  if (
+    !state.isNavigating ||
+    !isUsableRoute(state.activeRoute) ||
+    !state.currentManeuver ||
+    !isValidLatLng(state.destination?.lat, state.destination?.lng)
+  ) {
+    endCarPlayNavigationSession(state);
     return;
   }
+
+  const route = state.activeRoute;
+  const destination = state.destination;
+  // `destination` was validated above; the cast narrows the nullable field.
+  const validDestination = destination as NonNullable<typeof destination>;
 
   // Navigation won the race with a preview the driver was still comparing.
   if (previewKey !== null) {
@@ -372,12 +694,23 @@ function syncNavigationState(state: ReturnType<typeof useNavigationStore.getStat
     CarPlay.hideTripPreview();
   }
 
-  const routeKey = `${state.activeRoute.geometry}:${state.destination.lat}:${state.destination.lng}`;
-  if (carPlayRouteKey !== routeKey) {
-    CarPlay.startNavigation(toCarPlayNavigationData(state));
-    carPlayRouteKey = routeKey;
+  // Route identity by reference — never by concatenating the geometry.
+  const destinationKey = `${validDestination.lat}:${validDestination.lng}`;
+  if (carPlayRouteRef !== route || carPlayRouteDestKey !== destinationKey) {
+    const payload = toCarPlayNavigationData(state);
+    if (!payload) {
+      // Missing / truncated geometry: treat as no route instead of crashing.
+      recordRejectedPayload('startNavigation.geometry');
+      endCarPlayNavigationSession(state);
+      return;
+    }
+    CarPlay.startNavigation(payload);
+    carPlayRouteRef = route;
+    carPlayRouteDestKey = destinationKey;
     // Fresh route — re-evaluate traffic colors even if the store didn't change.
     lastTrafficSignature = '';
+    lastTrafficGeometry = null;
+    lastTrafficSegments = null;
     arrivalShown = false;
     lastIncidentCheckAt = 0;
     warnedIncidentIds = new Set();
@@ -386,7 +719,9 @@ function syncNavigationState(state: ReturnType<typeof useNavigationStore.getStat
     syncIncidents();
   }
 
-  const allManeuvers = state.activeRoute.legs.flatMap((l) => l.maneuvers);
+  const allManeuvers = route.legs.flatMap((leg) =>
+    Array.isArray(leg.maneuvers) ? leg.maneuvers : [],
+  );
   // Guidance is the next maneuver (the live distance counts down to its begin);
   // the store's step index is the segment already reached.
   const guidanceIdx = guidanceManeuverIndex(state.currentStepIndex, allManeuvers);
@@ -396,7 +731,7 @@ function syncNavigationState(state: ReturnType<typeof useNavigationStore.getStat
   const rerouting = state.isRerouting || state.hasDeviated;
   syncRerouteAlert(rerouting);
   syncFasterRouteAlert(state.fasterRouteSuggestion);
-  const liveDistance = tracking.distanceToTurn ?? maneuver.distanceMeters;
+  const liveDistance = finiteOr(tracking.distanceToTurn ?? maneuver.distanceMeters, 0);
   lastDistanceBucket = distanceBucket(liveDistance);
 
   CarPlay.updateNavigation({
@@ -420,8 +755,10 @@ function syncNavigationState(state: ReturnType<typeof useNavigationStore.getStat
     remainingDistanceMeters: state.remainingDistanceMeters ?? 0,
     nextInstruction: nextManeuver?.instruction,
     nextManeuverType: nextManeuver?.type,
-    nextDistanceMeters: nextManeuver?.distanceMeters,
-    nextDurationSeconds: nextManeuver?.durationSeconds,
+    nextDistanceMeters:
+      nextManeuver?.distanceMeters != null ? finiteOr(nextManeuver.distanceMeters, 0) : undefined,
+    nextDurationSeconds:
+      nextManeuver?.durationSeconds != null ? finiteOr(nextManeuver.durationSeconds, 0) : undefined,
     nextStreetNames: nextManeuver?.streetNames,
     // The limit for the road under the car, resolved the same way as the
     // phone's sign so both screens hold the same value across untagged gaps.
@@ -442,7 +779,7 @@ function syncNavigationState(state: ReturnType<typeof useNavigationStore.getStat
 
   if (state.hasArrived && !arrivalShown) {
     arrivalShown = true;
-    CarPlay.showArrival({ destinationName: state.destination.name ?? 'your destination' });
+    CarPlay.showArrival({ destinationName: validDestination.name ?? 'your destination' });
   } else if (!state.hasArrived) {
     arrivalShown = false;
   }
@@ -457,26 +794,34 @@ function syncNavigationState(state: ReturnType<typeof useNavigationStore.getStat
 function checkIncidentsAhead(
   tracking: ReturnType<typeof useNavigationTrackingStore.getState>,
 ): void {
-  if (!tracking.navPosition) return;
+  if (!isValidLatLng(tracking.navPosition?.[1], tracking.navPosition?.[0])) return;
   const now = Date.now();
   if (now - lastIncidentCheckAt < INCIDENT_CHECK_INTERVAL_MS) return;
   lastIncidentCheckAt = now;
 
   const nav = useNavigationStore.getState();
-  if (!nav.activeRoute) return;
+  if (!isUsableRoute(nav.activeRoute)) return;
   const routeCoords = decodePolyline(nav.activeRoute.geometry);
-  const ahead = findIncidentsAhead(
-    routeCoords,
-    tracking.navPosition,
-    useTrafficStore.getState().incidents,
+  // A missing/short geometry reads as "no route" — never as an alert at (0,0).
+  if (routeCoords.length < 2) return;
+  const navPosition = tracking.navPosition as [number, number];
+  const ahead = findIncidentsAhead(routeCoords, navPosition, useTrafficStore.getState().incidents);
+  const next = ahead.find(
+    (incident) => !warnedIncidentIds.has(incident.id) && isValidLatLng(incident.lat, incident.lng),
   );
-  const next = ahead.find((incident) => !warnedIncidentIds.has(incident.id));
   if (!next) return;
+
+  // The native formatter does `Int(distance)`: a NaN would trap it.
+  const distanceMeters = haversineMeters(navPosition, [next.lng, next.lat]);
+  if (!Number.isFinite(distanceMeters)) {
+    recordRejectedPayload('showIncidentAlert.distance');
+    return;
+  }
 
   warnedIncidentIds.add(next.id);
   CarPlay.showIncidentAlert({
     label: INCIDENT_TYPE_LABELS[next.type],
-    distanceMeters: haversineMeters(tracking.navPosition, [next.lng, next.lat]),
+    distanceMeters,
   });
 }
 
@@ -484,9 +829,11 @@ function checkIncidentsAhead(
 export function selectCarPlayEtaColor(
   state: Pick<ReturnType<typeof useNavigationStore.getState>, 'activeRoute'>,
 ): 'green' | 'orange' | 'red' {
-  if (!state.activeRoute) return 'green';
-  const color = averageRouteTrafficColor(
-    decodePolyline(state.activeRoute.geometry),
+  if (!state.activeRoute || typeof state.activeRoute.geometry !== 'string') return 'green';
+  // Memoized on (geometry identity, segments identity): the per-fix sync calls
+  // this ~1 Hz with unchanged inputs and must not decode + rescan every time.
+  const color = memoizedAverageRouteTrafficColor(
+    state.activeRoute.geometry,
     useTrafficStore.getState().normalizedSegments,
   );
   if (color === ETA_COLOR_ORANGE) return 'orange';
@@ -500,7 +847,10 @@ export function selectCarPlayEtaColor(
  * starts one by tapping Go (native then emits `carPlayRouteStart`).
  */
 function syncRoutePreview(state: ReturnType<typeof useNavigationStore.getState>): void {
-  if (!state.routePreview || !state.routePreviewDestination) {
+  if (
+    !isUsableRoute(state.routePreview) ||
+    !isValidLatLng(state.routePreviewDestination?.lat, state.routePreviewDestination?.lng)
+  ) {
     if (previewKey !== null) {
       previewKey = null;
       CarPlay.hideTripPreview();
@@ -508,8 +858,17 @@ function syncRoutePreview(state: ReturnType<typeof useNavigationStore.getState>)
     return;
   }
 
-  const destination = state.routePreviewDestination;
-  const routes = [state.routePreview, ...state.routePreviewAlternates];
+  const destination = state.routePreviewDestination as { lat: number; lng: number; name?: string };
+  // Alternates come from the same unvalidated providers; drop unusable ones
+  // instead of forwarding an empty polyline the native side cannot draw.
+  const routes = [state.routePreview, ...state.routePreviewAlternates].filter(isUsableRoute);
+  if (routes.length === 0) {
+    if (previewKey !== null) {
+      previewKey = null;
+      CarPlay.hideTripPreview();
+    }
+    return;
+  }
   // The TomTom traffic ETA resolves asynchronously after the preview appears and
   // is car-only, matching the phone's route-preview header
   // (`routePreviewTrafficEta ?? summary.durationSeconds` when costing is auto).
@@ -670,13 +1029,21 @@ async function onDashboardFavorite({ id, kind }: { id?: string; kind?: string })
     ? favorites.find((entry) => entry.id === id)
     : favorites.find((entry) => entry.kind === kind);
   if (!favorite) return;
+  // Generation token: a route that lands after a disconnect / trip end / newer
+  // pick must not (re)start a trip the driver already left. `connected` is
+  // deliberately not re-checked here (see above) — disconnect bumps the
+  // generation, which invalidates in-flight work just the same.
+  const generation = ++requestGeneration;
+  const stale = () => generation !== requestGeneration;
   const origin = await resolveRouteOrigin();
+  if (stale()) return;
   const prefs = useSettingsStore.getState().routePreferences;
   try {
     await ensureOfflineRoutingForPoints([
       origin,
       { lat: favorite.entry.lat, lng: favorite.entry.lng },
     ]).catch(() => false);
+    if (stale()) return;
     const routes = await computeRoute(
       [origin, { lat: favorite.entry.lat, lng: favorite.entry.lng }],
       'auto',
@@ -689,7 +1056,7 @@ async function onDashboardFavorite({ id, kind }: { id?: string; kind?: string })
     );
     const rankedRoutes = await preferTurnManagedRoute(routes, 'auto');
     const route = rankedRoutes[0];
-    if (!route) return;
+    if (!route || stale()) return;
     useNavigationStore
       .getState()
       .startNavigation(
@@ -722,12 +1089,17 @@ function hideRerouteAlert(): void {
 }
 
 /** Shows/dismisses the CarPlay faster-route suggestion only on transitions. */
-function syncFasterRouteAlert(suggestion: { savingSeconds: number } | null): void {
+function syncFasterRouteAlert(suggestion: { savingSeconds?: number } | null): void {
   const want = suggestion != null;
   if (want === fasterRouteAlertShown) return;
   fasterRouteAlertShown = want;
   if (want) {
-    CarPlay.showFasterRouteAlert({ savingSeconds: suggestion!.savingSeconds });
+    // The payload can be partial (an adopted/queued suggestion); never assert
+    // it away — the native card formats this number.
+    const savingSeconds = suggestion?.savingSeconds;
+    CarPlay.showFasterRouteAlert({
+      savingSeconds: Number.isFinite(savingSeconds) ? (savingSeconds as number) : 0,
+    });
   } else if (!rerouteAlertShown) {
     CarPlay.hideNavigationAlert();
   }
@@ -863,13 +1235,21 @@ export function syncMapStyle(): void {
  * and no-ops unless the colors actually changed.
  */
 function syncRouteTraffic(): void {
-  if (!connected || carPlayRouteKey === null) return;
+  if (!connected || carPlayRouteRef === null) return;
   const nav = useNavigationStore.getState();
-  if (!nav.isNavigating || !nav.activeRoute) return;
-  const ranges = buildCarPlayTrafficRanges(
-    nav.activeRoute.geometry,
-    useTrafficStore.getState().normalizedSegments,
-  );
+  const route = nav.activeRoute;
+  if (!nav.isNavigating || !isUsableRoute(route)) return;
+  const segments = useTrafficStore.getState().normalizedSegments;
+  // Cheap identity check FIRST: the traffic refresh issues three store writes
+  // per pass and this subscriber runs for each of them.
+  if (route.geometry === lastTrafficGeometry && segments === lastTrafficSegments) {
+    recordTrafficSkip();
+    return;
+  }
+  lastTrafficGeometry = route.geometry;
+  lastTrafficSegments = segments;
+  recordTrafficRebuild();
+  const ranges = buildCarPlayTrafficRanges(route.geometry, segments);
   const signature = trafficRangesSignature(ranges);
   if (signature === lastTrafficSignature) return;
   lastTrafficSignature = signature;
@@ -893,10 +1273,19 @@ function syncIncidents(): void {
   }
   const markers: CarPlayIncidentMarker[] = useTrafficStore
     .getState()
-    .incidents.filter((incident) => incident.expiresAt > Date.now())
+    .incidents.filter(
+      (incident) => incident.expiresAt > Date.now() && isValidLatLng(incident.lat, incident.lng),
+    )
     .map((incident) => ({ type: incident.type, lat: incident.lat, lng: incident.lng }));
+  if (markers.length === 0) {
+    if (lastIncidentSignature !== '') {
+      lastIncidentSignature = '';
+      CarPlay.updateIncidents([]);
+    }
+    return;
+  }
   const signature = markers
-    .map((marker) => `${marker.type}:${marker.lat.toFixed(5)},${marker.lng.toFixed(5)}`)
+    .map((marker) => `${marker.type}:${coordinateText(marker.lat)},${coordinateText(marker.lng)}`)
     .join(';');
   if (signature === lastIncidentSignature) return;
   lastIncidentSignature = signature;
@@ -979,7 +1368,18 @@ function flushMapCenter() {
   const center = pendingMapCenter;
   pendingMapCenter = null;
   if (!center || !connected || !useNavigationStore.getState().isNavigating) return;
-  CarPlay.updateMapCenter(center.lat, center.lng, center.heading, center.speedMps);
+  // `pushLocationFix` already guards; this is the second door into the native
+  // follow glide and must stay total as well.
+  if (!isValidLatLng(center.lat, center.lng)) {
+    recordRejectedPayload('updateMapCenter');
+    return;
+  }
+  CarPlay.updateMapCenter(
+    center.lat,
+    center.lng,
+    Number.isFinite(center.heading) ? center.heading : -1,
+    Number.isFinite(center.speedMps) && center.speedMps > 0 ? center.speedMps : 0,
+  );
 }
 
 function clearMapCenterUpdate() {
@@ -1013,6 +1413,10 @@ function pushLocationFix(coords: {
 }): void {
   const heading = coords.heading != null && coords.heading >= 0 ? coords.heading : -1;
   const speed = coords.speed != null && coords.speed > 0 ? coords.speed : 0;
+  if (!isValidLatLng(coords.latitude, coords.longitude)) {
+    recordRejectedPayload('pushLocationFix');
+    return;
+  }
   CarPlay.updateMapCenter(coords.latitude, coords.longitude, heading, speed);
 }
 
@@ -1070,6 +1474,11 @@ function locationPushAllowed(): boolean {
 function syncFallbackCenter(): void {
   const { viewport } = useMapStore.getState();
   if (!viewport || (viewport.lat === 0 && viewport.lng === 0)) return;
+  // The viewport is an unvalidated store value; never forward a NaN centre.
+  if (!isValidLatLng(viewport.lat, viewport.lng)) {
+    recordRejectedPayload('syncFallbackCenter');
+    return;
+  }
   CarPlay.updateMapCenter(viewport.lat, viewport.lng, -1);
 }
 
@@ -1121,11 +1530,13 @@ function getSearchSession(): SearchSession {
         if (!connected) return;
         lastPushedSearchQuery = meta.query;
         lastPushedSearchHadRows = results.length > 0;
-        CarPlay.pushSearchResults(
-          results.slice(0, 12).map(toCarPlaySearchResult),
-          meta.query,
-          meta.final,
-        );
+        // `toCarPlaySearchResult` returns null for an unplaceable row (NaN
+        // latitude/longitude), which `pushSearchResults` cannot format.
+        const rows = results
+          .slice(0, 12)
+          .map(toCarPlaySearchResult)
+          .filter((row): row is NonNullable<typeof row> => row !== null);
+        CarPlay.pushSearchResults(rows, meta.query, meta.final);
       },
       onError: () => {
         if (!connected) return;
@@ -1142,7 +1553,12 @@ function getSearchSession(): SearchSession {
 }
 
 /** Maps a ranked unified result to a CarPlay row (rich subtitle + icon kind). */
-function toCarPlaySearchResult(result: UnifiedSearchResult): CarPlaySearchResult {
+function toCarPlaySearchResult(result: UnifiedSearchResult): CarPlaySearchResult | null {
+  // Unplaceable rows would reach the native list formatter as NaN.
+  if (!isValidLatLng(result.lat, result.lng)) {
+    recordRejectedPayload('pushSearchResults');
+    return null;
+  }
   const subtitleParts: string[] = [];
   if (result.distanceKm > 0) subtitleParts.push(formatDistance(result.distanceKm * 1000));
   if (result.brand && result.brand !== result.name) subtitleParts.push(result.brand);
@@ -1375,16 +1791,25 @@ async function resolveRouteOrigin(): Promise<{ lat: number; lng: number }> {
 async function onSearchResultSelected(result: { name?: string; lat?: number; lng?: number }) {
   if (!connected) return;
 
-  const lat = result.lat;
-  const lng = result.lng;
+  const point = toLatLng(result.lat, result.lng);
   const name = result.name ?? 'Destination';
-  if (lat == null || lng == null) return;
+  if (!point) {
+    recordRejectedPayload('onSearchResultSelected');
+    return;
+  }
+  const { lat, lng } = point;
+  // Generation token: a route that lands after a disconnect, a trip end, or a
+  // newer pick must not restart (or hijack) the drive.
+  const generation = ++requestGeneration;
+  const stale = () => generation !== requestGeneration || !connected;
 
   const origin = await resolveRouteOrigin();
+  if (stale()) return;
   const prefs = useSettingsStore.getState().routePreferences;
 
   try {
     await ensureOfflineRoutingForPoints([origin, { lat, lng }]).catch(() => false);
+    if (stale()) return;
     const routes = await computeRoute([origin, { lat, lng }], 'auto', {
       avoidTolls: prefs.avoidTolls,
       avoidHighways: prefs.avoidHighways,
@@ -1394,7 +1819,7 @@ async function onSearchResultSelected(result: { name?: string; lat?: number; lng
 
     const rankedRoutes = await preferTurnManagedRoute(routes, 'auto');
     const route = rankedRoutes[0];
-    if (!route) return;
+    if (!route || stale()) return;
 
     // Start at once: a destination picked on the head unit is the trip. A
     // route preview would leave the driver waiting on a Go tap they cannot
@@ -1415,24 +1840,35 @@ async function onSearchResultSelected(result: { name?: string; lat?: number; lng
 async function onSearchResultAddStop(result: { name?: string; lat?: number; lng?: number }) {
   if (!connected) return;
 
-  const lat = result.lat;
-  const lng = result.lng;
+  const point = toLatLng(result.lat, result.lng);
   const name = result.name ?? 'Destination';
-  if (lat == null || lng == null) return;
+  if (!point) {
+    recordRejectedPayload('onSearchResultAddStop');
+    return;
+  }
+  const { lat, lng } = point;
+  const generation = ++requestGeneration;
+  const stale = () => generation !== requestGeneration || !connected;
 
   const nav = useNavigationStore.getState();
-  if (!nav.isNavigating || !nav.activeRoute || !nav.destination) {
+  if (
+    !nav.isNavigating ||
+    !isUsableRoute(nav.activeRoute) ||
+    !isValidLatLng(nav.destination?.lat, nav.destination?.lng)
+  ) {
     await onSearchResultSelected(result);
     return;
   }
+  const destination = nav.destination as { lat: number; lng: number };
 
   // Origin from the live nav position (like the phone), GPS/viewport fallback.
   const origin = await resolveRouteOrigin();
+  if (stale()) return;
 
   try {
     const prefs = useSettingsStore.getState().routePreferences;
     // Insert after the current target (index 1), matching the phone panel.
-    const pendingWaypoints = nav.waypoints.slice(nav.currentLegIndex);
+    const pendingWaypoints = (nav.waypoints ?? []).slice(nav.currentLegIndex);
     const newWaypoint = { lat, lng, name };
     if (pendingWaypoints.length > 0) {
       pendingWaypoints.splice(1, 0, newWaypoint);
@@ -1442,10 +1878,11 @@ async function onSearchResultAddStop(result: { name?: string; lat?: number; lng?
     await ensureOfflineRoutingForPoints([
       origin,
       ...pendingWaypoints,
-      { lat: nav.destination.lat, lng: nav.destination.lng },
+      { lat: destination.lat, lng: destination.lng },
     ]).catch(() => false);
+    if (stale()) return;
     const routes = await computeRoute(
-      [origin, ...pendingWaypoints, { lat: nav.destination.lat, lng: nav.destination.lng }],
+      [origin, ...pendingWaypoints, { lat: destination.lat, lng: destination.lng }],
       nav.costing,
       {
         avoidTolls: prefs.avoidTolls,
@@ -1454,23 +1891,58 @@ async function onSearchResultAddStop(result: { name?: string; lat?: number; lng?
       },
     );
     const route = routes[0];
-    if (!route) return;
+    if (!route || stale()) return;
     useNavigationStore.getState().addWaypointAndReplaceRoute(route, pendingWaypoints);
   } catch {
     // Route computation failed — silently ignore on CarPlay
   }
 }
 
+/**
+ * Dev-only drive harness (see the `EXPO_PUBLIC_CARPLAY_SIMULATE` block in
+ * {@link initCarPlay}). Waits for the simulator's first real fix (drive it with
+ * `xcrun simctl location start`), then starts an ordinary navigation session to
+ * a fixed downtown destination through the exact path a CarPlay search result
+ * uses — real routing, real guidance, real store writes, real CarPlay payloads.
+ * Never runs in a release build.
+ */
+async function startSimulatedDrive(): Promise<void> {
+  // ~7 km south of Midtown, so guidance keeps running for minutes.
+  const destination = { name: 'Exchange Place', lat: 40.7069, lng: -74.0113 };
+  // The app launches before the playback has produced its first fix.
+  await new Promise((resolve) => setTimeout(resolve, 8000));
+  for (let attempt = 1; attempt <= 3; attempt += 1) {
+    const origin = await resolveRouteOrigin();
+    console.warn(
+      `[CarPlayDiag] simulated drive attempt ${attempt} from ` +
+        `${origin.lat.toFixed(5)},${origin.lng.toFixed(5)}`,
+    );
+    await onSearchResultSelected(destination);
+    if (useNavigationStore.getState().isNavigating) {
+      console.warn('[CarPlayDiag] simulated drive navigating');
+      return;
+    }
+    await new Promise((resolve) => setTimeout(resolve, 15_000));
+  }
+  console.warn('[CarPlayDiag] simulated drive: could not start a route');
+}
+
 function toCarPlayNavigationData(
   state: ReturnType<typeof useNavigationStore.getState>,
-): CarPlayStartNavigationData {
-  const route = state.activeRoute!;
-  const destination = state.destination!;
+): CarPlayStartNavigationData | null {
+  const route = state.activeRoute;
+  const destination = state.destination;
+  // Routes are not runtime-validated (OSRM can answer `geometry: ''`), so a
+  // missing/undecodable polyline reads as "no route" instead of crashing the
+  // native presenter or drawing a zero-length line.
+  if (!isUsableRoute(route) || !isValidLatLng(destination?.lat, destination?.lng)) return null;
+  if (decodePolyline(route.geometry).length < 2) return null;
+  const validDestination = destination as NonNullable<typeof destination>;
 
   return {
-    destinationName: destination.name ?? 'Destination',
-    destinationLat: destination.lat,
-    destinationLng: destination.lng,
+    destinationName: validDestination.name ?? 'Destination',
+    destinationLat: validDestination.lat,
+    destinationLng: validDestination.lng,
     encodedPolyline: route.geometry,
     // Phone route-preview summary so units/order match the phone exactly.
     routeSummary: formatCarPlayRouteSummary(
@@ -1479,15 +1951,17 @@ function toCarPlayNavigationData(
     ),
     useMetric: useSettingsStore.getState().useMetric,
     maneuvers: route.legs.flatMap((leg) =>
-      leg.maneuvers.map((maneuver) => ({
-        instruction: maneuver.instruction,
-        // Phone-banner text; the native side prefers it for display.
-        displayInstruction: maneuver.verbalPreTransition || maneuver.instruction,
-        maneuverType: maneuver.type,
-        distanceMeters: maneuver.distanceMeters,
-        durationSeconds: maneuver.durationSeconds,
-        hasLaneGuidance: maneuver.laneGuidance != null,
-      })),
+      (Array.isArray(leg.maneuvers) ? leg.maneuvers : [])
+        .filter((maneuver) => maneuver != null)
+        .map((maneuver) => ({
+          instruction: maneuver.instruction,
+          // Phone-banner text; the native side prefers it for display.
+          displayInstruction: maneuver.verbalPreTransition || maneuver.instruction,
+          maneuverType: maneuver.type,
+          distanceMeters: Number.isFinite(maneuver.distanceMeters) ? maneuver.distanceMeters : 0,
+          durationSeconds: Number.isFinite(maneuver.durationSeconds) ? maneuver.durationSeconds : 0,
+          hasLaneGuidance: maneuver.laneGuidance != null,
+        })),
     ),
   };
 }

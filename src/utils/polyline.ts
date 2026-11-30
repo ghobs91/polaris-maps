@@ -1,32 +1,61 @@
-/** Decode a Valhalla precision-6 encoded polyline into [lng, lat] pairs. */
+/** Earth bounds — a decoded point outside these is corruption, not a place. */
+const MAX_ABS_LAT = 90;
+const MAX_ABS_LNG = 180;
+/** A varint longer than this cannot come from a real polyline (5 bits/char). */
+const MAX_VARINT_SHIFT = 30;
+
+/**
+ * Decode a Valhalla precision-6 encoded polyline into [lng, lat] pairs.
+ *
+ * Bounds-safe and total: a truncated tail, a malformed byte, a runaway varint
+ * or a non-finite / out-of-range coordinate returns `[]` instead of throwing or
+ * emitting garbage. Routes reach this from several unvalidated providers
+ * (Valhalla, MapKit, OSRM — which can answer `geometry: ''`), and a throw here
+ * kills a release build because it runs inside a native-event callback.
+ *
+ * Callers must treat `[]` (or fewer than 2 points) as "no route".
+ */
 export function decodePolyline(encoded: string, precision = 6): [number, number][] {
   const coords: [number, number][] = [];
+  // `encoded` is typed as a string, but the value comes from unvalidated
+  // provider JSON; guard at runtime rather than trusting the type.
+  if (typeof encoded !== 'string' || encoded.length === 0) return coords;
+
+  const factor = Math.pow(10, precision);
   let index = 0;
   let lat = 0;
   let lng = 0;
-  const factor = Math.pow(10, precision);
 
-  while (index < encoded.length) {
+  /** Read one zig-zag varint, or null when the input ends/corrupts mid-value. */
+  const readVarint = (): number | null => {
     let shift = 0;
     let result = 0;
     let byte: number;
     do {
+      if (index >= encoded.length) return null;
       byte = encoded.charCodeAt(index++) - 63;
+      if (byte < 0 || byte > 0x3f) return null;
       result |= (byte & 0x1f) << shift;
       shift += 5;
+      if (shift > MAX_VARINT_SHIFT) return null;
     } while (byte >= 0x20);
-    lat += result & 1 ? ~(result >> 1) : result >> 1;
+    return result & 1 ? ~(result >> 1) : result >> 1;
+  };
 
-    shift = 0;
-    result = 0;
-    do {
-      byte = encoded.charCodeAt(index++) - 63;
-      result |= (byte & 0x1f) << shift;
-      shift += 5;
-    } while (byte >= 0x20);
-    lng += result & 1 ? ~(result >> 1) : result >> 1;
+  while (index < encoded.length) {
+    const deltaLat = readVarint();
+    if (deltaLat === null) return [];
+    const deltaLng = readVarint();
+    if (deltaLng === null) return [];
 
-    coords.push([lng / factor, lat / factor]);
+    lat += deltaLat;
+    lng += deltaLng;
+    const outLat = lat / factor;
+    const outLng = lng / factor;
+    if (!Number.isFinite(outLat) || !Number.isFinite(outLng)) return [];
+    if (Math.abs(outLat) > MAX_ABS_LAT || Math.abs(outLng) > MAX_ABS_LNG) return [];
+
+    coords.push([outLng, outLat]);
   }
 
   return coords;
