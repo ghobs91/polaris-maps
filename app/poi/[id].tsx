@@ -39,7 +39,7 @@ import {
 } from '../../src/services/osm/placeSeedService';
 import type { StreetImagery } from '../../src/models/imagery';
 import {
-  fetchChargingStations,
+  findChargingStationNear,
   type ChargingStation,
 } from '../../src/services/poi/openChargeMapService';
 import { openInAppBrowser } from '../../src/utils/inAppBrowser';
@@ -155,16 +155,18 @@ export default function POIDetailScreen() {
     return () => setSelectedPlace(null);
   }, [loadPlace, setSelectedPlace]);
 
-  // Fetch EV charging details from Open Charge Map when viewing a charging station
+  // Fetch EV charging details from Open Charge Map when viewing a charging
+  // station. A Place carries no OCM id, so the station is matched by proximity
+  // (see `findChargingStationNear`).
   useEffect(() => {
     if (!selectedPlace || selectedPlace.category !== 'ev_charging') {
       setChargingData(null);
       return;
     }
     let cancelled = false;
-    fetchChargingStations(selectedPlace.lat, selectedPlace.lng, 0.1, 1)
-      .then((stations) => {
-        if (!cancelled) setChargingData(stations.length > 0 ? stations[0] : null);
+    findChargingStationNear(selectedPlace.lat, selectedPlace.lng)
+      .then((station) => {
+        if (!cancelled) setChargingData(station);
       })
       .catch(() => {
         if (!cancelled) setChargingData(null);
@@ -395,13 +397,12 @@ export default function POIDetailScreen() {
           </View>
         )}
 
-        {/* EV Charging speed from Open Charge Map */}
+        {/* EV Charging: connectors, power and bays from Open Charge Map */}
         {chargingData && chargingData.connections.length > 0 && (
           <View style={styles.section}>
-            <Text style={styles.sectionTitle}>Charging Speed</Text>
+            <Text style={styles.sectionTitle}>Connectors &amp; power</Text>
             {chargingData.connections.map((conn, i) => {
-              const speed = conn.powerKW ? `${conn.powerKW} kW` : 'Unknown speed';
-              const fastBadge = conn.isFastCharge ? ' ⚡ Fast' : '';
+              const bays = conn.quantity > 1 ? ` · ${conn.quantity} connectors` : '';
               return (
                 <View key={i} style={styles.chargeConnector}>
                   <Ionicons
@@ -414,13 +415,35 @@ export default function POIDetailScreen() {
                     <Text
                       style={[styles.sectionBody, { color: colors.textSecondary, fontSize: 13 }]}
                     >
-                      {speed}
-                      {fastBadge}
+                      {conn.isFastCharge ? 'DC fast' : 'AC'}
+                      {bays}
                     </Text>
                   </View>
+                  {conn.powerKW ? (
+                    <Text
+                      style={[
+                        styles.sectionBody,
+                        { fontSize: 18, fontWeight: '700' as const, color: '#34C759' },
+                      ]}
+                    >
+                      {Math.round(conn.powerKW)} kW
+                    </Text>
+                  ) : null}
                 </View>
               );
             })}
+            <Text
+              style={[styles.sectionBody, { marginTop: spacing.xs, color: colors.textSecondary }]}
+            >
+              {chargingData.connectorCount > 0
+                ? `Connectors: ${chargingData.connectorCount}`
+                : `${chargingData.connections.length} connection type${
+                    chargingData.connections.length === 1 ? '' : 's'
+                  }`}
+              {chargingData.isOperational === null
+                ? ''
+                : ` · ${chargingData.isOperational ? 'Operational' : 'Out of service'}`}
+            </Text>
             {chargingData.operator && (
               <Text
                 style={[styles.sectionBody, { marginTop: spacing.xs, color: colors.textSecondary }]}

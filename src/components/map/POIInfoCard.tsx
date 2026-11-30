@@ -39,6 +39,7 @@ import { markPlaceHandled, seedPlaceToOsm } from '../../services/osm/placeSeedSe
 import { syncOsmWebsiteFromRedirect } from '../../services/osm/websiteRedirectService';
 import { findOsmPlaceMatch } from '../../services/poi/osmFetcher';
 import { isOsmNodePoi, osmTagsFromPoi, placeToOsmTags } from '../../utils/placeToOsmPoi';
+import { isChargingPoi } from '../../utils/chargingPoi';
 import { resolveOsmEditAction } from '../../utils/osmEditAction';
 import { type MergedRating } from '../../services/poi/reviewRanking';
 import { buildPlaceLink } from '../../services/places/shareService';
@@ -63,9 +64,9 @@ import { spacing, typography, borderRadius } from '../../constants/theme';
 import type { OsmPoi } from '../../services/poi/osmFetcher';
 import { SaveToListSheet } from '../places/SaveToListSheet';
 import {
-  fetchChargingStations,
+  fetchChargingStationById,
+  findChargingStationNear,
   type ChargingStation,
-  type ChargingConnection,
 } from '../../services/poi/openChargeMapService';
 // Two sheet snap points: peek (55%) and expanded (85%).
 const POI_SHEET_SNAPS = [0.55, 0.85] as const;
@@ -455,6 +456,111 @@ const pillStyles = StyleSheet.create({
 });
 
 // ---------------------------------------------------------------------------
+// EV charging: connectors, power and bay count (Open Charge Map)
+// ---------------------------------------------------------------------------
+
+/**
+ * "Connectors & power" section shown on a charging station's card.
+ *
+ * Each row is one connection type (NACS / CCS / J1772 …) with its power and how
+ * many physical connectors of that type the site has; the footer totals the
+ * bays and reports the operational status OCM last recorded. This is the data
+ * a driver actually needs to decide whether to stop here, so it is rendered
+ * before the generic tag rows.
+ */
+function ChargingSection({ data }: { data: ChargingStation }) {
+  const { colors } = useTheme();
+  if (data.connections.length === 0) return null;
+
+  const textColor = colors.text;
+  const subtextColor = colors.textSecondary;
+  const borderColor = colors.border;
+  const maxPower = data.connections.reduce((max, conn) => Math.max(max, conn.powerKW ?? 0), 0);
+  const statusLabel =
+    data.isOperational === null ? null : data.isOperational ? 'Operational' : 'Out of service';
+
+  return (
+    <GlassView
+      material="regular"
+      style={[styles.section, { borderRadius: borderRadius.lg, overflow: 'hidden' }]}
+    >
+      <View style={styles.chargeHeader}>
+        <Ionicons name="flash" size={18} color={colors.success} />
+        <Text style={[styles.chargeTitle, { color: textColor }]}>Connectors &amp; power</Text>
+        {maxPower > 0 && (
+          <Text style={[styles.chargeMaxPower, { color: subtextColor }]}>Up to {maxPower} kW</Text>
+        )}
+      </View>
+
+      {data.connections.map((conn, index) => {
+        const isLast = index === data.connections.length - 1;
+        return (
+          <View
+            key={`${conn.type}-${index}`}
+            style={[
+              styles.chargeRow,
+              !isLast && {
+                borderBottomWidth: StyleSheet.hairlineWidth,
+                borderBottomColor: borderColor,
+              },
+            ]}
+          >
+            <View
+              style={[
+                styles.chargeIconWrap,
+                { borderColor: conn.isFastCharge ? colors.success : borderColor },
+              ]}
+            >
+              <Ionicons
+                name={conn.isFastCharge ? 'flash' : 'flash-outline'}
+                size={18}
+                color={conn.isFastCharge ? colors.success : subtextColor}
+              />
+            </View>
+            <View style={styles.chargeConnectorInfo}>
+              <Text style={[styles.chargeConnectorName, { color: textColor }]} numberOfLines={2}>
+                {conn.type}
+              </Text>
+              <Text style={[styles.chargeConnectorMeta, { color: subtextColor }]}>
+                {conn.isFastCharge ? 'DC fast' : 'AC'}
+                {conn.quantity > 1 ? ` · ${conn.quantity} connectors` : ''}
+              </Text>
+            </View>
+            {conn.powerKW ? (
+              <View style={styles.chargePower}>
+                <Text style={[styles.chargePowerValue, { color: colors.success }]}>
+                  {Math.round(conn.powerKW)}
+                </Text>
+                <Text style={[styles.chargePowerUnit, { color: subtextColor }]}>kW</Text>
+              </View>
+            ) : null}
+          </View>
+        );
+      })}
+
+      <View style={[styles.chargeFooter, { borderTopColor: borderColor }]}>
+        <Ionicons name="layers-outline" size={14} color={subtextColor} />
+        <Text style={[styles.chargeFooterText, { color: subtextColor }]}>
+          {data.connectorCount > 0
+            ? `Connectors: ${data.connectorCount}`
+            : `${data.connections.length} connection type${data.connections.length === 1 ? '' : 's'}`}
+        </Text>
+        {statusLabel && (
+          <Text
+            style={[
+              styles.chargeFooterText,
+              { color: data.isOperational ? colors.success : colors.warning },
+            ]}
+          >
+            {statusLabel}
+          </Text>
+        )}
+      </View>
+    </GlassView>
+  );
+}
+
+// ---------------------------------------------------------------------------
 // Main card
 // ---------------------------------------------------------------------------
 
@@ -574,6 +680,11 @@ export function POIInfoCard() {
       return;
     }
     let cancelled = false;
+    // Drop the previous place's enrichment: its MapKit category is what decides
+    // whether this card looks up charger details, so a stale value would put
+    // another place's connectors on this card.
+    setEnrichedData(null);
+    setCachedAt(null);
     const targetPoi = poi as unknown as OsmPoi;
     const key = {
       osmId: String(targetPoi.id),
@@ -643,21 +754,46 @@ export function POIInfoCard() {
     };
   }, [poi, isOnline, setEnrichedData, setIsEnriching]);
 
-  // Fetch EV charging data from Open Charge Map when a charging station is selected
+  // Fetch EV charging data from Open Charge Map when a charging station is selected.
+  //
+  // The category can arrive two ways: in the pin's own tags (OSM `amenity`,
+  // an OCM id) or only from the enrichment pass that resolves Apple's
+  // `MKPOICategoryEVCharger`. Gating on the pin alone hid the charger details
+  // for every place that reached the card through search.
+  const chargingCategory = enrichedData?.poiCategory ?? null;
+  const isChargingCard = useMemo(
+    () => isChargingPoi(poi) || isChargingPoi({ subtype: chargingCategory }),
+    [poi, chargingCategory],
+  );
+
   useEffect(() => {
-    if (!poi || poi.subtype !== 'charging_station') {
+    if (!poi || !isChargingCard) {
       setChargingData(null);
       return;
     }
 
     let cancelled = false;
-    fetchChargingStations(poi.lat, poi.lng, 0.1, 1) // Search within 100m for exact match
-      .then((stations) => {
-        if (!cancelled && stations.length > 0) {
-          setChargingData(stations[0]);
-        } else if (!cancelled) {
-          setChargingData(null);
-        }
+    if (__DEV__) {
+      console.log(
+        `[poi-card] charger lookup: name=${poi.name} subtype=${poi.subtype ?? '-'} ` +
+          `amenity=${poi.tags['amenity'] ?? '-'} ocm=${poi.tags['ocm:id'] ?? '-'} ` +
+          `category=${chargingCategory ?? '-'} via=${
+            Number(poi.tags['ocm:id']) > 0 ? 'id' : 'proximity'
+          }`,
+      );
+    }
+    // Pins produced by the EV pill carry their OCM id, so the exact station is
+    // one lookup away. OSM and Apple places have no OCM id; for those the
+    // nearest station around the point is the best available match.
+    const ocmId = Number(poi.tags['ocm:id']);
+    const request =
+      Number.isFinite(ocmId) && ocmId > 0
+        ? fetchChargingStationById(ocmId)
+        : findChargingStationNear(poi.lat, poi.lng);
+
+    request
+      .then((station) => {
+        if (!cancelled) setChargingData(station);
       })
       .catch(() => {
         if (!cancelled) setChargingData(null);
@@ -666,7 +802,7 @@ export function POIInfoCard() {
     return () => {
       cancelled = true;
     };
-  }, [poi]);
+  }, [poi, isChargingCard]);
 
   // Merge OSM parsed data with Apple Maps enrichment — OSM takes priority
   const parsed = useMemo(() => {
@@ -1164,10 +1300,13 @@ export function POIInfoCard() {
           icon: 'layers-outline' as const,
           label: parsed.level,
         },
-        parsed.capacity && {
-          icon: 'people-outline' as const,
-          label: parsed.capacity,
-        },
+        parsed.capacity &&
+          // OCM stations report bays in the Connectors & power section, with
+          // the same number; a second "Capacity: N" row would just repeat it.
+          !chargingData?.connectorCount && {
+            icon: 'people-outline' as const,
+            label: parsed.capacity,
+          },
         parsed.payment && {
           icon: 'card-outline' as const,
           label: parsed.payment,
@@ -1177,19 +1316,9 @@ export function POIInfoCard() {
           label: parsed.diet,
           iconColor: colors.success,
         },
-        // EV Charging information from Open Charge Map
-        // Show each connector with its charging speed (power in kW)
-        ...(chargingData?.connections?.length
-          ? chargingData.connections.map((conn: ChargingConnection) => {
-              const speed = conn.powerKW ? ` · ${conn.powerKW} kW` : '';
-              const fastBadge = conn.isFastCharge ? ' ⚡' : '';
-              return {
-                icon: (conn.isFastCharge ? 'flash' : 'flash-outline') as InfoRowData['icon'],
-                label: `${conn.type}${speed}${fastBadge}`,
-                iconColor: conn.isFastCharge ? colors.success : undefined,
-              };
-            })
-          : []),
+        // EV Charging information from Open Charge Map.
+        // Connector types/power/bay count render in the dedicated
+        // "Connectors & power" section; these rows cover price and access.
         chargingData?.pricing && {
           icon: 'pricetag-outline' as const,
           label: chargingData.pricing,
@@ -1483,12 +1612,13 @@ export function POIInfoCard() {
                 ))}
               </ScrollView>
 
-              {/* ── Reviews: TripAdvisor + Yelp aggregate (on-device headless browse) ── */}
+              {/* ── Reviews: Mangrove + TripAdvisor + Yelp aggregates ─────── */}
               <ExternalRatingsSection
                 poi={cardPoi}
                 enrichedFormattedAddress={enrichedData?.formattedAddress ?? null}
                 website={parsed.website}
                 onWriteReview={handleWriteReview}
+                onOpenMangrove={handleWriteReview}
                 enabled={heavySectionsEnabled}
               />
 
@@ -1535,6 +1665,9 @@ export function POIInfoCard() {
                   </Text>
                 </GlassView>
               )}
+
+              {/* ── EV charging: connectors, power, bays (Open Charge Map) ── */}
+              {chargingData && <ChargingSection data={chargingData} />}
 
               {/* ── Info rows ─────────────────────────────────────────────── */}
               {infoRows.length > 0 && (
@@ -1755,6 +1888,74 @@ const styles = StyleSheet.create({
     borderRadius: borderRadius.card,
     borderCurve: 'continuous',
     overflow: 'hidden',
+  },
+  // ── Charging station: connectors & power ─────────────────────────────────
+  chargeHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: spacing.sm,
+    paddingHorizontal: spacing.md,
+    paddingTop: spacing.md,
+    paddingBottom: spacing.sm,
+  },
+  chargeTitle: {
+    flex: 1,
+    fontSize: 16,
+    fontWeight: '600' as const,
+    lineHeight: 22,
+  },
+  chargeMaxPower: {
+    ...typography.caption,
+  },
+  chargeRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: spacing.sm,
+    paddingHorizontal: spacing.md,
+    paddingVertical: spacing.sm,
+  },
+  chargeIconWrap: {
+    width: 36,
+    height: 36,
+    borderRadius: borderRadius.control,
+    borderCurve: 'continuous',
+    borderWidth: 1.5,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  chargeConnectorInfo: {
+    flex: 1,
+    minWidth: 0,
+  },
+  chargeConnectorName: {
+    fontSize: 15,
+    fontWeight: '600' as const,
+    lineHeight: 20,
+  },
+  chargeConnectorMeta: {
+    ...typography.caption,
+  },
+  chargePower: {
+    alignItems: 'flex-end',
+  },
+  chargePowerValue: {
+    fontSize: 26,
+    fontWeight: '700' as const,
+    lineHeight: 30,
+  },
+  chargePowerUnit: {
+    ...typography.caption,
+  },
+  chargeFooter: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: spacing.sm,
+    borderTopWidth: StyleSheet.hairlineWidth,
+    paddingHorizontal: spacing.md,
+    paddingVertical: spacing.sm,
+  },
+  chargeFooterText: {
+    ...typography.caption,
   },
   sectionDescription: {
     ...typography.bodySmall,
