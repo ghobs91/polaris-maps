@@ -78,6 +78,12 @@ class AppDelegate: ExpoAppDelegate {
     reactNativeDelegate = delegate
     reactNativeFactory = factory
 
+#if DEBUG
+    // Debug-only: mount the CarPlay map host in the phone app so the CarPlay
+    // render path can be exercised in a Simulator (see CarPlaySimHarness).
+    CarPlaySimHarness.installIfRequested()
+#endif
+
     // The window is created and React Native is started by whichever scene
     // connects first — the phone `SceneDelegate`, or the CarPlay scene on a
     // cold launch from the car (see `startReactNativeIfNeeded`) — under the

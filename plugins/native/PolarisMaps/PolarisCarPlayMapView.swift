@@ -264,7 +264,19 @@ final class CarPlayMapViewHost: UIViewController, MLNMapViewDelegate {
   /// `dark` seeds the placeholder style with the head unit's content style so a
   /// cold launch doesn't paint a light map on a dark head unit.
   func activate(in window: UIWindow, dark: Bool = false) {
-    guard mapView == nil else { return }
+    if let existing = mapView {
+      // Re-activation on a new window (scene reconnect): move the existing map
+      // into it instead of leaving it parented to the old, cleared window.
+      carPlayWindow = window
+      if window.rootViewController !== self {
+        window.rootViewController = self
+        self.view = existing
+      }
+      fillMapRenderSurface()
+      layoutOverlays()
+      retryStyleLoadIfNeeded()
+      return
+    }
     carPlayWindow = window
 
     let view = MLNMapView(frame: window.bounds)
@@ -327,10 +339,14 @@ final class CarPlayMapViewHost: UIViewController, MLNMapViewDelegate {
     removeVehicleMarkers()
     speedSign?.removeFromSuperview()
     speedSign = nil
+    // Hand the window back before dropping the view: leaving a cleared window
+    // pointing at a controller whose view is nil tears it down mid-transition.
+    if carPlayWindow?.rootViewController === self {
+      carPlayWindow?.rootViewController = nil
+    }
     mapView?.delegate = nil
     mapView = nil
     view = nil
-    carPlayWindow?.rootViewController = nil
     carPlayWindow = nil
   }
 
@@ -488,14 +504,18 @@ final class CarPlayMapViewHost: UIViewController, MLNMapViewDelegate {
   /// repeatedly.
   private func startFollowTimer() {
     guard followTimer == nil else { return }
-    let timer = Timer(timeInterval: 1.0 / 60.0, repeats: true) { [weak self] _ in
+    // 30 Hz: the glide is an interpolation whose duration is set by the GPS
+    // push cadence (~1-30 Hz), so 60 Hz only doubles the camera writes. Every
+    // tick assigns `view.camera` twice and rewrites seven MLNShapeSources;
+    // halving that halves the per-second MapLibre work that pushes the app
+    // toward the 0x8badf00d watchdog on a busy head unit.
+    let timer = Timer(timeInterval: 1.0 / 30.0, repeats: true) { [weak self] _ in
       self?.followAnimationTick()
     }
-    // Zero tolerance: the coast hold derives the projected position from the
-    // tick's own timestamp, so coalesced/deferred fires would show the puck
-    // slightly behind where the projection says it is. `.common` keeps the
-    // timer firing across template-driven run-loop mode churn.
-    timer.tolerance = 0
+    // Tight (not zero) tolerance: the tick derives its position from its own
+    // timestamp, so coalesced fires stay correct; zero tolerance only wakes the
+    // CPU more often.
+    timer.tolerance = 0.004
     RunLoop.main.add(timer, forMode: .common)
     followTimer = timer
   }
@@ -561,17 +581,44 @@ final class CarPlayMapViewHost: UIViewController, MLNMapViewDelegate {
 
   private func rebuildIncidentLayers() {
     guard styleLoaded, let style = mapView?.style else { return }
-    removeIncidentLayers()
     var groups: [String: [CLLocationCoordinate2D]] = [:]
     for marker in incidentMarkers {
+      // MapLibre serialises each feature to JSON; a non-finite coordinate
+      // throws NSInvalidArgumentException and terminates the process.
+      guard
+        CarPlaySafe.coordinate(
+          latitude: marker.coordinate.latitude, longitude: marker.coordinate.longitude) != nil
+      else {
+        CarPlaySafe.noteRejected("incidentMarker", marker.coordinate.latitude)
+        continue
+      }
       groups[marker.type, default: []].append(marker.coordinate)
     }
+    // Drop layers/sources for types that are no longer present.
+    let liveIdentifiers = Set(groups.keys.map(Self.incidentIdentifier(for:)))
+    for identifier in incidentLayerIds where !liveIdentifiers.contains(identifier) {
+      if let layer = style.layer(withIdentifier: identifier) {
+        style.removeLayer(layer)
+      }
+      if let source = style.source(withIdentifier: identifier) {
+        style.removeSource(source)
+      }
+    }
+    incidentLayerIds.removeAll { !liveIdentifiers.contains($0) }
+    incidentSourceIds.removeAll { !liveIdentifiers.contains($0) }
+
     for (type, coordinates) in groups {
-      let identifier = "polaris-incident-\(type.replacingOccurrences(of: " ", with: "-"))"
+      let identifier = Self.incidentIdentifier(for: type)
       let features: [MLNShape & MLNFeature] = coordinates.map { coordinate in
         let feature = MLNPointFeature()
         feature.coordinate = coordinate
         return feature
+      }
+      // Refresh in place: replacing `shape` keeps the layer (and its render
+      // pass) instead of tearing every incident source/layer down per update.
+      if let existing = style.source(withIdentifier: identifier) as? MLNShapeSource {
+        existing.shape = MLNShapeCollectionFeature(shapes: features)
+        continue
       }
       let source = MLNShapeSource(identifier: identifier, features: features, options: nil)
       style.addSource(source)
@@ -584,11 +631,19 @@ final class CarPlayMapViewHost: UIViewController, MLNMapViewDelegate {
       layer.iconImageName = NSExpression(forConstantValue: imageName)
       layer.iconAllowsOverlap = NSExpression(forConstantValue: true)
       layer.iconIgnoresPlacement = NSExpression(forConstantValue: true)
-      style.addLayer(layer)
+      // Keep the puck above the symbols without rebuilding its seven sources:
+      // insert below the puck's bottom layer when the puck exists.
+      if let puckBottom = style.layer(withIdentifier: "\(Self.puckHaloRim)-fill") {
+        style.insertLayer(layer, below: puckBottom)
+      } else {
+        style.addLayer(layer)
+      }
       incidentLayerIds.append(layer.identifier)
     }
-    // Keep the puck above the incident symbols.
-    rebuildVehicleMarkers()
+  }
+
+  private static func incidentIdentifier(for type: String) -> String {
+    "polaris-incident-\(type.replacingOccurrences(of: " ", with: "-"))"
   }
 
   private func removeIncidentLayers() {
@@ -692,7 +747,14 @@ final class CarPlayMapViewHost: UIViewController, MLNMapViewDelegate {
   /// every GPS tick; only the sources' shapes change (no layer churn).
   private func updateVehicleMarkers() {
     guard puckBuilt, hasCenter, let style = mapView?.style, let view = mapView else { return }
-    let coordinate = currentCoordinate
+    guard
+      let coordinate = CarPlaySafe.coordinate(
+        latitude: CarPlaySafe.clampedLatitude(currentCoordinate.latitude),
+        longitude: currentCoordinate.longitude)
+    else {
+      CarPlaySafe.noteRejected("puck.coordinate", currentCoordinate.latitude)
+      return
+    }
 
     // Not navigating or driving: hide the puck and show the plain location dot.
     guard isNavigating || isDriving else {
@@ -713,6 +775,12 @@ final class CarPlayMapViewHost: UIViewController, MLNMapViewDelegate {
     // `acrossDistance`, so its reported zoom doesn't match the phone's zoom-17
     // and would render the puck enormously large.
     let metersPerPoint = view.metersPerPoint(atLatitude: coordinate.latitude)
+    // A degenerate viewport or a collapsed projection returns 0/NaN, which
+    // turns every puck vertex into NaN — MapLibre terminates on those.
+    guard metersPerPoint.isFinite, metersPerPoint > 0.0001 else {
+      CarPlaySafe.noteRejected("metersPerPoint", metersPerPoint)
+      return
+    }
     let bearing = lastHeading
 
     // Halo sits on the arrow's bounding-box center; shadow and body shift back
@@ -766,6 +834,13 @@ final class CarPlayMapViewHost: UIViewController, MLNMapViewDelegate {
 
   private func setPuckShape(_ style: MLNStyle, id: String, ring: [CLLocationCoordinate2D]) {
     guard let source = style.source(withIdentifier: id) as? MLNShapeSource else { return }
+    // `MLNPolygon(coordinates:count:)` trusts the ring: fewer than 3 vertices or
+    // a non-finite vertex is undefined behaviour that ends in a mbgl throw.
+    guard CarPlaySafe.isSafeRing(ring) else {
+      CarPlaySafe.noteRejected("puckRing", Double(ring.count))
+      source.shape = nil
+      return
+    }
     var coordinates = ring
     source.shape = MLNPolygon(coordinates: &coordinates, count: UInt(coordinates.count))
   }
@@ -1032,10 +1107,19 @@ final class CarPlayMapViewHost: UIViewController, MLNMapViewDelegate {
   private static let drivingMinSpeedMps: Double = 2.0
 
   func updateCenter(lat: Double, lng: Double, heading: Double, speedMps: Double) {
+    // Every value here comes from JS. `NaN` passes an equality check (`NaN ==
+    // 0` is false), so it used to reach MapLibre's camera, where a non-finite
+    // coordinate raises in the JSON writer and terminates the process.
+    guard CarPlaySafe.coordinate(latitude: lat, longitude: lng) != nil else {
+      CarPlaySafe.noteRejected("updateCenter.lat", lat)
+      return
+    }
     // (0, 0) is the Atlantic off West Africa — never a real fix. Ignoring it
     // keeps the pre-fix default from parking the map in "blank ocean".
     if lat == 0 && lng == 0 { return }
-    let coordinate = CLLocationCoordinate2D(latitude: lat, longitude: lng)
+    // Cap the latitude: the puck geometry divides by cos(lat).
+    let coordinate = CLLocationCoordinate2D(
+      latitude: CarPlaySafe.clampedLatitude(lat), longitude: lng)
     let now = CACurrentMediaTime()
     let hadTarget = targetCoordinate != nil
     let elapsed = lastCameraPushTime > 0 ? now - lastCameraPushTime : 0
@@ -1048,7 +1132,7 @@ final class CarPlayMapViewHost: UIViewController, MLNMapViewDelegate {
     let resolvedHeading = hasCourse ? heading : targetHeading
     targetCoordinate = coordinate
     targetHeading = resolvedHeading
-    targetSpeedMps = max(speedMps, 0)
+    targetSpeedMps = max(CarPlaySafe.finite(speedMps), 0)
     hasCenter = true
     // Idle driving (moving, no active trip) mirrors the navigation map:
     // pitched heading-up 3D + nav puck instead of the flat north-up dot.
@@ -1211,26 +1295,42 @@ final class CarPlayMapViewHost: UIViewController, MLNMapViewDelegate {
       // a fixed fraction of the view height: a fixed metre offset ahead of the
       // target can't guarantee that across the full map and dashboard aspects,
       // which previously parked the puck under the floating ETA bar.
+      //
+      // Never hand MapLibre a non-finite camera: it writes the coordinate to
+      // JSON and terminates on NaN (`Invalid number value (nan) in JSON write`).
+      guard let center = CarPlaySafe.coordinate(
+        latitude: CarPlaySafe.clampedLatitude(currentCoordinate.latitude),
+        longitude: currentCoordinate.longitude),
+        heading.isFinite, view.bounds.width > 0, view.bounds.height > 0
+      else {
+        CarPlaySafe.noteRejected("followCamera", currentCoordinate.latitude)
+        return
+      }
       view.camera = MLNMapCamera(
-        lookingAtCenter: currentCoordinate,
+        lookingAtCenter: center,
         acrossDistance: Self.followDistance,
         pitch: 55,
         heading: heading
       )
       let targetY = view.bounds.height * Self.followScreenFraction
-      let vehiclePoint = view.convert(currentCoordinate, toPointTo: view)
+      let vehiclePoint = view.convert(center, toPointTo: view)
       let deltaY = vehiclePoint.y - targetY
-      if view.bounds.height > 0, abs(deltaY) > 1 {
+      if deltaY.isFinite, abs(deltaY) > 1 {
         let correctedTarget = view.convert(
           CGPoint(x: view.bounds.midX, y: view.bounds.midY + deltaY),
           toCoordinateFrom: view
         )
-        view.camera = MLNMapCamera(
-          lookingAtCenter: correctedTarget,
-          acrossDistance: Self.followDistance,
-          pitch: 55,
-          heading: heading
-        )
+        // `convert` can hand back a non-finite point for a degenerate viewport.
+        if correctedTarget.latitude.isFinite, correctedTarget.longitude.isFinite,
+          abs(correctedTarget.latitude) <= 90, abs(correctedTarget.longitude) <= 180
+        {
+          view.camera = MLNMapCamera(
+            lookingAtCenter: correctedTarget,
+            acrossDistance: Self.followDistance,
+            pitch: 55,
+            heading: heading
+          )
+        }
       }
     } else {
       // Idle locate: flat, north-up, centered.
@@ -1348,14 +1448,17 @@ final class CarPlayMapViewHost: UIViewController, MLNMapViewDelegate {
   private func fitCamera(
     to coordinates: [CLLocationCoordinate2D], leftInsetFraction: CGFloat = 0
   ) {
-    guard let view = mapView, !coordinates.isEmpty else { return }
-    var rect = MKMapRect.null
-    for coordinate in coordinates {
-      let point = MKMapPoint(coordinate)
-      rect = rect.union(MKMapRect(origin: point, size: MKMapSize(width: 0, height: 0)))
+    // A zero-sized view (the host is between windows) or a degenerate/garbage
+    // route makes `setVisibleCoordinateBounds` compute a non-finite zoom, which
+    // MapLibre passes straight into mbgl's camera math.
+    guard let view = mapView, view.bounds.width > 1, view.bounds.height > 1 else { return }
+    let valid = coordinates.filter {
+      $0.latitude.isFinite && $0.longitude.isFinite
+        && abs($0.latitude) <= 85 && abs($0.longitude) <= 180
     }
-    var bounds = MLNCoordinateBounds(sw: coordinates[0], ne: coordinates[0])
-    for coordinate in coordinates {
+    guard let first = valid.first else { return }
+    var bounds = MLNCoordinateBounds(sw: first, ne: first)
+    for coordinate in valid {
       bounds = MLNCoordinateBounds(
         sw: CLLocationCoordinate2D(
           latitude: min(bounds.sw.latitude, coordinate.latitude),
@@ -1365,11 +1468,21 @@ final class CarPlayMapViewHost: UIViewController, MLNMapViewDelegate {
           longitude: max(bounds.ne.longitude, coordinate.longitude))
       )
     }
+    let width = bounds.ne.longitude - bounds.sw.longitude
+    let height = bounds.ne.latitude - bounds.sw.latitude
+    if valid.count > 1, !(width > 0 || height > 0) { return }
     // Inset the left edge so the route clears CarPlay's route-choice panel.
-    let leftPadding = 60 + (leftInsetFraction > 0 ? view.bounds.width * leftInsetFraction : 0)
+    // Insets larger than the viewport make the fit degenerate (the padding
+    // exceeds the visible area), so cap them at 40% of each axis.
+    let maxInsetX = view.bounds.width * 0.4
+    let maxInsetY = view.bounds.height * 0.4
+    let leftInset = leftInsetFraction > 0 ? view.bounds.width * leftInsetFraction : 0
+    let leftPadding = min(60 + leftInset, maxInsetX)
     view.setVisibleCoordinateBounds(
       bounds,
-      edgePadding: UIEdgeInsets(top: 80, left: leftPadding, bottom: 80, right: 60),
+      edgePadding: UIEdgeInsets(
+        top: min(80, maxInsetY), left: leftPadding, bottom: min(80, maxInsetY),
+        right: min(60, maxInsetX)),
       animated: true,
       completionHandler: nil
     )
@@ -1379,11 +1492,13 @@ final class CarPlayMapViewHost: UIViewController, MLNMapViewDelegate {
 
   func showSpeedLimit(value: Double?, unit: String) {
     guard let badge = speedSign else { return }
-    guard let value = value, value > 0 else {
+    guard let value = value, value.isFinite, value > 0 else {
       badge.isHidden = true
       return
     }
-    badge.speed = Int(value.rounded())
+    // `Int(value.rounded())` traps on ±Infinity, which JS can send for an
+    // unknown limit.
+    badge.speed = CarPlaySafe.int(value)
     badge.isHidden = false
   }
 
@@ -1437,7 +1552,11 @@ enum NavPuckGeometry {
 
   private static func metersPerDegree(lat: Double) -> (lat: Double, lng: Double) {
     let mPerDegLat = 111320.0
-    return (mPerDegLat, mPerDegLat * cos(lat * .pi / 180))
+    // `cos(±90°)` is 0 (and ~1e-16 next to it): dividing an offset by it yields
+    // ±Infinity, and MapLibre terminates on a non-finite vertex.
+    let clamped = min(max(CarPlaySafe.finite(lat), -85), 85)
+    let mPerDegLng = mPerDegLat * max(cos(clamped * .pi / 180), 1e-3)
+    return (mPerDegLat, mPerDegLng)
   }
 
   /// Offsets a coordinate backwards along `bearing` by `backPx` screen points.
@@ -1519,6 +1638,8 @@ enum NavPuckGeometry {
       let next = points[(i + 1) % n]
       let prevDist = hypot(prev.0 - cur.0, prev.1 - cur.1)
       let nextDist = hypot(next.0 - cur.0, next.1 - cur.1)
+      // Coincident points (a zero-length edge) would divide by zero below.
+      guard prevDist > 0, nextDist > 0, radii.indices.contains(i) else { continue }
       let r = min(radii[i], prevDist / 2, nextDist / 2)
       let p0 = (
         cur.0 + (prev.0 - cur.0) / prevDist * r, cur.1 + (prev.1 - cur.1) / prevDist * r)
@@ -1600,38 +1721,226 @@ final class SpeedLimitBadge: UIView {
 enum PolylineDecoder {
   static func decode(_ encoded: String, precision: Double = 1e6) -> [CLLocationCoordinate2D] {
     var coordinates: [CLLocationCoordinate2D] = []
+    // Malformed input used to walk past the end of the buffer and accumulate
+    // into Int32, which traps on overflow — a process kill, not a bad line.
+    guard !encoded.isEmpty, precision.isFinite, precision > 0 else { return [] }
     let chars = Array(encoded.utf8)
     var index = 0
 
-    func nextValue() -> Int32 {
-      var result: Int32 = 0
-      var shift = 0
+    func nextValue() -> Int64? {
+      var result: Int64 = 0
+      var shift: Int64 = 0
+      var terminated = false
       while index < chars.count {
-        let byte = Int32(chars[index]) - 63
+        let raw = Int64(chars[index]) - 63
         index += 1
-        result |= (byte & 0x1F) << shift
+        guard raw >= 0, raw < 64, shift < 60 else { return nil }
+        result |= (raw & 0x1F) << shift
         shift += 5
-        if byte & 0x20 == 0 { break }
+        if raw & 0x20 == 0 {
+          terminated = true
+          break
+        }
       }
-      return result
+      return terminated ? result : nil
     }
 
-    var lat: Int32 = 0
-    var lng: Int32 = 0
-    while index < chars.count {
-      let dLat = nextValue()
-      let dLng = nextValue()
+    var lat: Int64 = 0
+    var lng: Int64 = 0
+    var rejected = false
+    while index < chars.count, coordinates.count < 50_000 {
+      guard let dLat = nextValue(), let dLng = nextValue() else { break }
       // Zig-zag decode, matching src/utils/polyline.ts:
       // odd deltas are negative (~x), even deltas positive (x).
       lat += (dLat & 1) != 0 ? ~(dLat >> 1) : (dLat >> 1)
       lng += (dLng & 1) != 0 ? ~(dLng >> 1) : (dLng >> 1)
-      coordinates.append(
-        CLLocationCoordinate2D(
-          latitude: Double(lat) / precision,
-          longitude: Double(lng) / precision
-        )
-      )
+      var latitude = Double(lat) / precision
+      var longitude = Double(lng) / precision
+      // MapLibre serialises these to GeoJSON; a non-finite or out-of-range
+      // value throws and terminates the app.
+      if !latitude.isFinite || !longitude.isFinite {
+        rejected = true
+        break
+      }
+      if latitude > 90 || latitude < -90 || longitude > 180 || longitude < -180 {
+        // Antimeridian-unwrapped longitude is common; normalise it. A truly
+        // bogus latitude means the stream is corrupt — stop here.
+        longitude = longitude.truncatingRemainder(dividingBy: 360)
+        if longitude > 180 { longitude -= 360 } else if longitude < -180 { longitude += 360 }
+        if latitude > 90 || latitude < -90 {
+          rejected = true
+          break
+        }
+      }
+      coordinates.append(CLLocationCoordinate2D(latitude: latitude, longitude: longitude))
     }
-    return coordinates
+    if rejected {
+      NSLog("[PolarisCarPlay] rejected malformed polyline after %d points", coordinates.count)
+    }
+    // A single point cannot be drawn as a route line.
+    return coordinates.count >= 2 ? coordinates : []
   }
 }
+
+#if DEBUG
+  /// Debug-only harness that mounts `CarPlayMapViewHost` inside the phone app.
+  ///
+  /// The CarPlay map/render path otherwise only runs inside a CarPlay scene,
+  /// which cannot be attached in an iOS Simulator (the CarPlay Simulator pairs
+  /// with physical iPhones, and the simulator refuses the restricted
+  /// `com.apple.developer.carplay-maps` entitlement). That left every fix in
+  /// this file compile-verified but never executed.
+  ///
+  /// Launch with `SIMCTL_CHILD_POLARIS_CARPLAY_MAP_SIM=1` to drive the host
+  /// through a synthetic Manhattan drive and then through a hostile payload
+  /// phase (non-finite fixes, malformed polylines, inverted traffic ranges).
+  /// Those inputs used to trap in `Int(Double)` or throw in MapLibre's JSON
+  /// writer, so reaching the "survived" log line is the runtime proof that the
+  /// guards hold. Release builds compile this out entirely.
+  enum CarPlaySimHarness {
+    private static var window: UIWindow?
+    private static var host: CarPlayMapViewHost?
+    private static var timer: Timer?
+    private static var tick = 0
+
+    private static let path: [CLLocationCoordinate2D] = [
+      CLLocationCoordinate2D(latitude: 40.7580, longitude: -73.9855),
+      CLLocationCoordinate2D(latitude: 40.7549, longitude: -73.9845),
+      CLLocationCoordinate2D(latitude: 40.7520, longitude: -73.9860),
+      CLLocationCoordinate2D(latitude: 40.7484, longitude: -73.9857),
+      CLLocationCoordinate2D(latitude: 40.7440, longitude: -73.9880),
+      CLLocationCoordinate2D(latitude: 40.7410, longitude: -73.9895),
+    ]
+
+    static func installIfRequested() {
+      guard ProcessInfo.processInfo.environment["POLARIS_CARPLAY_MAP_SIM"] == "1" else { return }
+      NSLog("[CarPlaySim] requested; waiting for a window scene")
+      DispatchQueue.main.asyncAfter(deadline: .now() + 8) { start() }
+    }
+
+    private static func start() {
+      guard host == nil else { return }
+      guard
+        let scene = UIApplication.shared.connectedScenes
+          .compactMap({ $0 as? UIWindowScene })
+          .first(where: { $0.activationState == .foregroundActive })
+          ?? UIApplication.shared.connectedScenes.compactMap({ $0 as? UIWindowScene }).first
+      else {
+        NSLog("[CarPlaySim] no UIWindowScene yet; retrying")
+        DispatchQueue.main.asyncAfter(deadline: .now() + 4) { start() }
+        return
+      }
+      let window = UIWindow(windowScene: scene)
+      window.windowLevel = .alert + 1
+      window.frame = scene.coordinateSpace.bounds
+      let host = CarPlayMapViewHost(mode: .full)
+      self.window = window
+      self.host = host
+      window.makeKeyAndVisible()
+      host.activate(in: window, dark: true)
+      NSLog("[CarPlaySim] host activated frame=%@", NSCoder.string(for: window.frame))
+      host.showRoute(encodedPolyline: encode(path), destination: path.last)
+      startTicking()
+    }
+
+    private static func startTicking() {
+      timer?.invalidate()
+      tick = 0
+      let timer = Timer(timeInterval: 0.5, repeats: true) { _ in step() }
+      timer.tolerance = 0.05
+      RunLoop.main.add(timer, forMode: .common)
+      self.timer = timer
+    }
+
+    private static func step() {
+      guard let host = host else { return }
+      tick += 1
+      if tick == 40 {
+        fireHostilePayloads(host)
+        return
+      }
+      if tick > 60 { tick = 1 }
+      let progress = Double(tick % 40) / 40.0
+      let index = min(Int(progress * Double(path.count - 1)), path.count - 2)
+      let fraction = progress * Double(path.count - 1) - Double(index)
+      let from = path[index]
+      let to = path[index + 1]
+      let lat = from.latitude + (to.latitude - from.latitude) * fraction
+      let lng = from.longitude + (to.longitude - from.longitude) * fraction
+      host.updateCenter(lat: lat, lng: lng, heading: 178, speedMps: 11)
+      if tick % 8 == 0 {
+        host.showTraffic([
+          RouteTrafficRange(color: .systemGreen, hex: "#34C759", from: 0, to: 3),
+          RouteTrafficRange(color: .systemOrange, hex: "#FF9500", from: 4, to: 8),
+          RouteTrafficRange(color: .systemRed, hex: "#FF3B30", from: 9, to: 40),
+        ])
+        host.showSpeedLimit(value: 25.0, unit: "mph")
+        host.showIncidents([
+          CarPlayIncidentMarker(coordinate: path[1], type: "hazard"),
+          CarPlayIncidentMarker(
+            coordinate: CLLocationCoordinate2D(latitude: .nan, longitude: .nan), type: "police"),
+        ])
+      }
+      if tick % 10 == 0 {
+        NSLog("[CarPlaySim] tick %d at %.5f,%.5f", tick, lat, lng)
+      }
+    }
+
+    /// Everything below used to be a crash: `Int(Double)` traps on non-finite
+    /// input, MapLibre's JSON writer throws on NaN, and an inverted or
+    /// out-of-range traffic range indexed the polyline out of bounds.
+    private static func fireHostilePayloads(_ host: CarPlayMapViewHost) {
+      NSLog("[CarPlaySim] hostile payload phase")
+      host.updateCenter(lat: .nan, lng: .nan, heading: .nan, speedMps: .nan)
+      host.updateCenter(lat: .infinity, lng: -.infinity, heading: 1e308, speedMps: .infinity)
+      host.updateCenter(lat: 95, lng: 999, heading: 400, speedMps: -5)
+      host.updateCenter(lat: 0, lng: 0, heading: 0, speedMps: 0)
+      host.showSpeedLimit(value: .infinity, unit: "mph")
+      host.showSpeedLimit(value: .nan, unit: "km/h")
+      host.showSpeedLimit(value: nil, unit: "mph")
+      host.showTraffic([
+        RouteTrafficRange(color: .systemRed, hex: "#FF3B30", from: 99, to: 1),
+        RouteTrafficRange(color: .systemRed, hex: "not-a-color", from: -4, to: 2),
+      ])
+      host.showIncidents([
+        CarPlayIncidentMarker(
+          coordinate: CLLocationCoordinate2D(latitude: .nan, longitude: .infinity), type: "")
+      ])
+      let valid = encode(path)
+      host.showRoute(encodedPolyline: "", destination: nil)
+      host.showRoute(encodedPolyline: "????", destination: nil)
+      host.showRoute(encodedPolyline: String(valid.prefix(5)), destination: nil)
+      host.showRoute(encodedPolyline: valid + valid, destination: path.first)
+      host.fitRouteOverview(leftInsetFraction: 0.9)
+      host.showRoute(encodedPolyline: valid, destination: path.last)
+      host.showTraffic([
+        RouteTrafficRange(color: .systemGreen, hex: "#34C759", from: 0, to: 2)
+      ])
+      host.updateCenter(lat: path[0].latitude, lng: path[0].longitude, heading: 90, speedMps: 0)
+      NSLog("[CarPlaySim] survived hostile payload phase")
+      startTicking()
+    }
+
+    /// Google/OSRM polyline encoding at 1e-6 precision (the decoder's default).
+    private static func encode(_ coordinates: [CLLocationCoordinate2D]) -> String {
+      var lastLat = 0
+      var lastLng = 0
+      var out = ""
+      for coordinate in coordinates {
+        let lat = Int((coordinate.latitude * 1e6).rounded())
+        let lng = Int((coordinate.longitude * 1e6).rounded())
+        for delta in [lat - lastLat, lng - lastLng] {
+          var value = delta < 0 ? ~(delta << 1) : (delta << 1)
+          while value >= 0x20 {
+            out.append(Character(UnicodeScalar(UInt8((0x20 | (value & 0x1f)) + 63))))
+            value >>= 5
+          }
+          out.append(Character(UnicodeScalar(UInt8(value + 63))))
+        }
+        lastLat = lat
+        lastLng = lng
+      }
+      return out
+    }
+  }
+#endif

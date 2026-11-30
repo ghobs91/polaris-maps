@@ -4,6 +4,83 @@ import CarPlay
 import MapKit
 import UIKit
 
+// MARK: - Numeric safety
+
+/// Sanitises every number that crosses the JS → native boundary.
+///
+/// Values arrive as `NSNumber` from JS and are consumed by code that traps or
+/// terminates on non-finite input:
+/// * `Int(Double.nan)` / `Int(1.0 / 0.0)` trap (SIGILL) — the process dies in
+///   `String(format:)`, `rounded()` or the arithmetic feeding them;
+/// * MapLibre serialises coordinates to JSON: a NaN latitude raises
+///   `NSInvalidArgumentException: Invalid number value (nan) in JSON write`, and
+///   mbgl's camera math terminates on a non-finite vertex.
+/// A single bad value (a route with no geometry, a GPS tick before the first
+/// course, a torn-down trip) is enough, so the check lives at the boundary
+/// instead of at every call site. Rejections are logged through
+/// `noteRejected` so a device-console capture can show whether the app is being
+/// fed garbage — that log line is the evidence a real drive needs.
+enum CarPlaySafe {
+  /// Number of values rejected as non-finite (device-log diagnostics).
+  private(set) static var rejectedCount = 0
+
+  /// `value` when it is finite, otherwise `fallback`.
+  static func finite(_ value: Double, _ fallback: Double = 0) -> Double {
+    value.isFinite ? value : fallback
+  }
+
+  /// Integer conversion that never traps: NaN, ±Infinity and overflow all
+  /// return `fallback`.
+  static func int(_ value: Double, fallback: Int = 0) -> Int {
+    guard value.isFinite else { return fallback }
+    let rounded = value.rounded()
+    // `Int(Double)` traps outside Int's range; 2^53 is the largest exactly
+    // representable integer, which is far beyond anything these fields hold.
+    guard abs(rounded) <= 9_007_199_254_740_992 else { return fallback }
+    return Int(rounded)
+  }
+
+  /// A coordinate MapKit/CarPlay can place without raising, or nil.
+  static func coordinate(latitude: Double, longitude: Double) -> CLLocationCoordinate2D? {
+    guard latitude.isFinite, longitude.isFinite,
+      abs(latitude) <= 90, abs(longitude) <= 180
+    else { return nil }
+    return CLLocationCoordinate2D(latitude: latitude, longitude: longitude)
+  }
+
+  /// A latitude the map-plane math stays finite at: `cos(lat)` collapses to 0 at
+  /// the poles, which turns every longitude offset into ±Infinity.
+  static func clampedLatitude(_ latitude: Double) -> Double {
+    min(max(finite(latitude), -85), 85)
+  }
+
+  static func clamped(_ coordinate: CLLocationCoordinate2D) -> CLLocationCoordinate2D {
+    CLLocationCoordinate2D(
+      latitude: clampedLatitude(coordinate.latitude),
+      longitude: min(max(finite(coordinate.longitude), -180), 180))
+  }
+
+  /// A ring `MLNPolygon` can build (`count >= 3`, every vertex finite).
+  static func isSafeRing(_ ring: [CLLocationCoordinate2D]) -> Bool {
+    guard ring.count >= 3 else { return false }
+    return ring.allSatisfy {
+      $0.latitude.isFinite && $0.longitude.isFinite
+        && abs($0.latitude) <= 90 && abs($0.longitude) <= 180
+    }
+  }
+
+  /// Records a rejected value. Throttled: the first 20 and then every 100th are
+  /// logged, so a runaway producer can't flood the log.
+  static func noteRejected(_ field: String, _ value: Double) {
+    rejectedCount += 1
+    if rejectedCount <= 20 || rejectedCount % 100 == 0 {
+      NSLog(
+        "[PolarisCarPlay] rejected non-finite %@=%@ (total %d)", field, "\(value)",
+        rejectedCount)
+    }
+  }
+}
+
 /// Native bridge exposing CarPlay to the JS `carPlayManager`.
 ///
 /// The CarPlay scene can connect before the React Native bridge attaches this
@@ -312,8 +389,12 @@ class PolarisCarPlay: RCTEventEmitter {
         let lat = (dict["lat"] as? NSNumber)?.doubleValue,
         let lng = (dict["lng"] as? NSNumber)?.doubleValue
       else { return nil }
+      guard let coordinate = CarPlaySafe.coordinate(latitude: lat, longitude: lng) else {
+        CarPlaySafe.noteRejected("incident.lat", lat)
+        return nil
+      }
       return CarPlayIncidentMarker(
-        coordinate: CLLocationCoordinate2D(latitude: lat, longitude: lng),
+        coordinate: coordinate,
         type: dict["type"] as? String ?? "other"
       )
     }
@@ -327,6 +408,12 @@ class PolarisCarPlay: RCTEventEmitter {
         let lat = (dict["lat"] as? NSNumber)?.doubleValue,
         let lng = (dict["lng"] as? NSNumber)?.doubleValue
       else { return nil }
+      // A result row is only useful if tapping it can start a place: a
+      // non-finite coordinate reaches MKPlacemark/MapKit and raises.
+      guard CarPlaySafe.coordinate(latitude: lat, longitude: lng) != nil else {
+        CarPlaySafe.noteRejected("searchResult.lat", lat)
+        return nil
+      }
       return CarPlaySearchItem(
         name: name,
         subtitle: dict["subtitle"] as? String ?? "",
@@ -399,8 +486,17 @@ class PolarisCarPlay: RCTEventEmitter {
   }
 
   @objc func updateMapCenter(_ lat: Double, lng: Double, heading: Double, speedMps: Double) {
+    // The bridge converts every JS number, including NaN/Infinity, straight to
+    // a Double: validate here so nothing downstream has to.
+    guard CarPlaySafe.coordinate(latitude: lat, longitude: lng) != nil else {
+      CarPlaySafe.noteRejected("updateMapCenter.lat", lat)
+      return
+    }
+    let safeHeading = heading.isFinite ? heading : -1
+    let safeSpeed = CarPlaySafe.finite(speedMps)
     DispatchQueue.main.async {
-      Self.mapTemplateManager.updateCamera(lat: lat, lng: lng, heading: heading, speedMps: speedMps)
+      Self.mapTemplateManager.updateCamera(
+        lat: lat, lng: lng, heading: safeHeading, speedMps: safeSpeed)
     }
   }
 
@@ -523,18 +619,20 @@ struct CarPlayNavigationUpdate {
     let display = data["displayInstruction"] as? String ?? ""
     displayInstruction = display.isEmpty ? instruction : display
     maneuverType = data["maneuverType"] as? String ?? ""
-    distanceToTurnMeters = (data["distanceToTurnMeters"] as? NSNumber)?.doubleValue ?? 0
-    durationToTurnSeconds = (data["durationToTurnSeconds"] as? NSNumber)?.doubleValue ?? 0
-    etaSeconds = (data["etaSeconds"] as? NSNumber)?.doubleValue ?? 0
-    remainingDistanceMeters = (data["remainingDistanceMeters"] as? NSNumber)?.doubleValue ?? 0
+    distanceToTurnMeters = CarPlaySafe.finite((data["distanceToTurnMeters"] as? NSNumber)?.doubleValue ?? 0)
+    durationToTurnSeconds = CarPlaySafe.finite(
+      (data["durationToTurnSeconds"] as? NSNumber)?.doubleValue ?? 0)
+    etaSeconds = CarPlaySafe.finite((data["etaSeconds"] as? NSNumber)?.doubleValue ?? 0)
+    remainingDistanceMeters = CarPlaySafe.finite(
+      (data["remainingDistanceMeters"] as? NSNumber)?.doubleValue ?? 0)
     nextInstruction = data["nextInstruction"] as? String
     nextManeuverType = data["nextManeuverType"] as? String
-    nextDistanceMeters = (data["nextDistanceMeters"] as? NSNumber)?.doubleValue ?? 0
+    nextDistanceMeters = CarPlaySafe.finite((data["nextDistanceMeters"] as? NSNumber)?.doubleValue ?? 0)
     nextStreetNames = (data["nextStreetNames"] as? NSArray ?? []).compactMap { $0 as? String }
     // Preferred unit-aware fields; falls back to the legacy mph field.
-    let rawLimit =
+    let rawLimit = CarPlaySafe.finite(
       (data["speedLimitValue"] as? NSNumber)?.doubleValue
-      ?? (data["speedLimitMph"] as? NSNumber)?.doubleValue ?? 0
+        ?? (data["speedLimitMph"] as? NSNumber)?.doubleValue ?? 0)
     if rawLimit > 0 {
       speedLimitValue = rawLimit
       let unit = data["speedLimitUnit"] as? String ?? "mph"
@@ -624,7 +722,9 @@ struct CarPlayStartNavigationPayload {
       let name = data["destinationName"] as? String,
       let lat = (data["destinationLat"] as? NSNumber)?.doubleValue,
       let lng = (data["destinationLng"] as? NSNumber)?.doubleValue,
-      let polyline = data["encodedPolyline"] as? String
+      let polyline = data["encodedPolyline"] as? String,
+      CarPlaySafe.coordinate(latitude: lat, longitude: lng) != nil,
+      !polyline.isEmpty
     else { return nil }
     destinationName = name
     destinationLat = lat
@@ -644,8 +744,10 @@ struct CarPlayStartNavigationPayload {
             instruction: instruction,
             displayInstruction: display.isEmpty ? instruction : display,
             maneuverType: m["maneuverType"] as? String ?? "",
-            distanceMeters: (m["distanceMeters"] as? NSNumber)?.doubleValue ?? 0,
-            durationSeconds: (m["durationSeconds"] as? NSNumber)?.doubleValue ?? 0,
+            distanceMeters: CarPlaySafe.finite(
+              (m["distanceMeters"] as? NSNumber)?.doubleValue ?? 0),
+            durationSeconds: CarPlaySafe.finite(
+              (m["durationSeconds"] as? NSNumber)?.doubleValue ?? 0),
             hasLaneGuidance: (m["hasLaneGuidance"] as? NSNumber)?.boolValue ?? false
           ))
       }
@@ -675,7 +777,8 @@ struct CarPlayTripPreviewPayload {
       let name = data["destinationName"] as? String,
       let lat = (data["destinationLat"] as? NSNumber)?.doubleValue,
       let lng = (data["destinationLng"] as? NSNumber)?.doubleValue,
-      let rawRoutes = data["routes"] as? NSArray
+      let rawRoutes = data["routes"] as? NSArray,
+      CarPlaySafe.coordinate(latitude: lat, longitude: lng) != nil
     else { return nil }
     destinationName = name
     destinationLat = lat
@@ -685,14 +788,17 @@ struct CarPlayTripPreviewPayload {
     for entry in rawRoutes {
       guard
         let route = entry as? NSDictionary,
-        let polyline = route["encodedPolyline"] as? String
+        let polyline = route["encodedPolyline"] as? String,
+        !polyline.isEmpty
       else { continue }
       parsed.append(
         CarPlayTripPreviewRoute(
           encodedPolyline: polyline,
           summary: route["summary"] as? String ?? "",
-          distanceMeters: (route["distanceMeters"] as? NSNumber)?.doubleValue ?? 0,
-          durationSeconds: (route["durationSeconds"] as? NSNumber)?.doubleValue ?? 0
+          distanceMeters: CarPlaySafe.finite(
+            (route["distanceMeters"] as? NSNumber)?.doubleValue ?? 0),
+          durationSeconds: CarPlaySafe.finite(
+            (route["durationSeconds"] as? NSNumber)?.doubleValue ?? 0)
         ))
     }
     routes = parsed
@@ -707,6 +813,11 @@ final class CarPlayTemplateManager: NSObject, CPSearchTemplateDelegate,
   CPMapTemplateDelegate, CPSessionConfigurationDelegate, CPInterfaceControllerDelegate
 {
   private var interfaceController: CPInterfaceController?
+  /// The controller that has already received our root template. Presenting a
+  /// root template twice on one `CPInterfaceController` raises
+  /// `NSInvalidArgumentException`, and a reconnect can hand back the same
+  /// controller with a new window.
+  private var rootTemplateOwner: ObjectIdentifier?
   private var mapTemplate: CPMapTemplate?
   private var searchTemplate: CPSearchTemplate?
   private var sessionConfiguration: CPSessionConfiguration?
@@ -803,6 +914,24 @@ final class CarPlayTemplateManager: NSObject, CPSearchTemplateDelegate,
   }
 
   func activate(interfaceController: CPInterfaceController, window: CPWindow) {
+    // Reconnect on a controller that already has our root template: a second
+    // `setRootTemplate` is an unsuccessful presentation and raises. Reuse the
+    // presented template and only repaint the window content.
+    let owner = ObjectIdentifier(interfaceController)
+    if rootTemplateOwner == owner {
+      NSLog("[PolarisCarPlay] root template already presented; reusing it")
+      self.interfaceController = interfaceController
+      interfaceController.delegate = self
+      templateWindow = window
+      mapViewHost.activate(in: window, dark: contentStyleIsDark)
+      mapViewHost.isNavigating = navigationActive
+      configureHost(mapViewHost)
+      mapViewHost.reassertWindowContent()
+      DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { [weak self] in
+        self?.mapViewHost.reassertWindowContent()
+      }
+      return
+    }
     if self.interfaceController != nil {
       // Same scene re-activating: nothing to rebuild.
       if self.interfaceController === interfaceController, templateWindow === window { return }
@@ -818,6 +947,7 @@ final class CarPlayTemplateManager: NSObject, CPSearchTemplateDelegate,
     self.interfaceController = interfaceController
     interfaceController.delegate = self
     templateWindow = window
+    rootTemplateOwner = owner
 
     mapViewHost.activate(in: window, dark: contentStyleIsDark)
     mapViewHost.isNavigating = navigationActive
@@ -874,6 +1004,10 @@ final class CarPlayTemplateManager: NSObject, CPSearchTemplateDelegate,
     searchTemplate = nil
     // Keep `sessionConfiguration` alive: the Dashboard scene can outlive the
     // full-screen template scene and still needs head-unit light/dark updates.
+    // Finish the session first: leaving it dangling keeps the guidance card
+    // alive for a trip that no longer has a template (and the next reconnect
+    // starts a second session for the same trip).
+    navigationSession?.finishTrip()
     navigationSession = nil
     maneuverSignature = ""
     activeAlert = nil
@@ -901,6 +1035,8 @@ final class CarPlayTemplateManager: NSObject, CPSearchTemplateDelegate,
 
   func deactivate() {
     endNavigation()
+    // A fresh session must present a root template again.
+    rootTemplateOwner = nil
     activeTrip = nil
     activePolyline = ""
     maneuverSignature = ""
@@ -1329,15 +1465,28 @@ final class CarPlayTemplateManager: NSObject, CPSearchTemplateDelegate,
   /// position / GPS when it is missing (cold launch, pre-fix).
   private func submitIncidentReport(type: String) {
     let coordinate = mapViewHost.currentCoordinate
+    // A non-finite fix must never reach the signed incident payload or the
+    // tracking fallback: report at 0,0 instead, which JS already treats as
+    // "use the phone's GPS".
     let hasFix =
       mapViewHost.hasCenter
+      && CarPlaySafe.coordinate(latitude: coordinate.latitude, longitude: coordinate.longitude)
+        != nil
       && !(coordinate.latitude == 0 && coordinate.longitude == 0)
     PolarisCarPlay.emitReportIncident(
       type: type,
       lat: hasFix ? coordinate.latitude : 0,
       lng: hasFix ? coordinate.longitude : 0
     )
-    interfaceController?.popToRootTemplate(animated: true, completion: nil)
+    // Apple's header: with no completion block an unsuccessful pop raises an
+    // exception, which ends the app the moment the report grid dismisses.
+    interfaceController?.popToRootTemplate(animated: true) { success, error in
+      if !success {
+        NSLog(
+          "[PolarisCarPlay] popToRootTemplate after report failed: \(error?.localizedDescription ?? "unknown")"
+        )
+      }
+    }
   }
 
   // MARK: Navigation
@@ -1390,7 +1539,13 @@ final class CarPlayTemplateManager: NSObject, CPSearchTemplateDelegate,
       forEachHost { $0.seedCoordinate(firstCoordinate) }
     }
 
-    let origin = MKMapItem(placemark: MKPlacemark(coordinate: mapViewHost.currentCoordinate))
+    let origin = MKMapItem(
+      placemark: MKPlacemark(
+        coordinate: CarPlaySafe.coordinate(
+          latitude: mapViewHost.currentCoordinate.latitude,
+          longitude: mapViewHost.currentCoordinate.longitude)
+          ?? CLLocationCoordinate2D(
+            latitude: payload.destinationLat, longitude: payload.destinationLng)))
     origin.name = "Current location"
     let destination = MKMapItem(
       placemark: MKPlacemark(
@@ -1398,12 +1553,17 @@ final class CarPlayTemplateManager: NSObject, CPSearchTemplateDelegate,
     )
     destination.name = payload.destinationName
 
-    let totalDistance = payload.maneuvers.reduce(0) { $0 + $1.distanceMeters }
+    let totalDistance = payload.maneuvers.reduce(0.0) {
+      $0 + CarPlaySafe.finite($1.distanceMeters)
+    }
     let totalTime = totalDuration(payload)
     // Phone route-preview summary ("26 min · 13.8 mi") so units and order
     // always match the phone; legacy km formatting is the fallback.
     let summary =
-      payload.routeSummary ?? String(format: "%.1f km · %d min", totalDistance / 1000, Int(totalTime / 60))
+      payload.routeSummary
+      ?? String(
+        format: "%.1f km · %d min", CarPlaySafe.finite(totalDistance) / 1000,
+        CarPlaySafe.int(totalTime / 60))
     let routeChoice = CPRouteChoice(
       summaryVariants: [summary],
       additionalInformationVariants: [],
@@ -1420,7 +1580,7 @@ final class CarPlayTemplateManager: NSObject, CPSearchTemplateDelegate,
     activeTrip = trip
     activePolyline = payload.encodedPolyline
 
-    if let template = mapTemplate {
+    if let template = mapTemplate, interfaceController?.topTemplate === template {
       navigationSession = template.startNavigationSession(for: trip)
       // Publish overall trip estimates so the arrival pill shows a real ETA
       // instead of "now".
@@ -1567,7 +1727,13 @@ final class CarPlayTemplateManager: NSObject, CPSearchTemplateDelegate,
 
     endNavigation()
 
-    let origin = MKMapItem(placemark: MKPlacemark(coordinate: mapViewHost.currentCoordinate))
+    let origin = MKMapItem(
+      placemark: MKPlacemark(
+        coordinate: CarPlaySafe.coordinate(
+          latitude: mapViewHost.currentCoordinate.latitude,
+          longitude: mapViewHost.currentCoordinate.longitude)
+          ?? CLLocationCoordinate2D(
+            latitude: payload.destinationLat, longitude: payload.destinationLng)))
     origin.name = "Current location"
     let destinationCoordinate = CLLocationCoordinate2D(
       latitude: payload.destinationLat, longitude: payload.destinationLng)
@@ -1738,12 +1904,21 @@ final class CarPlayTemplateManager: NSObject, CPSearchTemplateDelegate,
 
   private func replaceAlert(_ alert: CPNavigationAlert) {
     guard let template = mapTemplate else { return }
-    if activeAlert != nil {
-      activeAlert = nil
-      template.dismissNavigationAlert(animated: false, completion: { _ in })
+    guard activeAlert != nil else {
+      activeAlert = alert
+      template.present(navigationAlert: alert, animated: true)
+      return
     }
-    activeAlert = alert
-    template.present(navigationAlert: alert, animated: true)
+    // `present(navigationAlert:)` has no effect while another alert is
+    // visible (CPMapTemplate.h), and the dismissal only clears the system's
+    // alert after its completion runs. Presenting synchronously stranded the
+    // new alert and suppressed every later one, so present from the completion.
+    activeAlert = nil
+    template.dismissNavigationAlert(animated: false) { [weak self] _ in
+      guard let self, let template = self.mapTemplate else { return }
+      self.activeAlert = alert
+      template.present(navigationAlert: alert, animated: true)
+    }
   }
 
   /// Locale-aware distance for alert subtitles (mirrors `MKDistanceFormatter`).
@@ -1766,7 +1941,8 @@ final class CarPlayTemplateManager: NSObject, CPSearchTemplateDelegate,
   /// Trip-preview route duration ("18 min", "1 h 5 min"), matching the phone's
   /// `formatDuration`.
   private func durationString(_ seconds: Double) -> String {
-    let minutes = Int((max(seconds, 0) / 60).rounded())
+    let total = max(CarPlaySafe.finite(seconds), 0)
+    let minutes = max(CarPlaySafe.int(total / 60), 0)
     if minutes < 60 { return "\(minutes) min" }
     let hours = minutes / 60
     let remainder = minutes % 60
@@ -1776,13 +1952,14 @@ final class CarPlayTemplateManager: NSObject, CPSearchTemplateDelegate,
   /// Unit-aware distance text mirroring the phone's `formatDistance`: miles (or
   /// feet) unless the user prefers metric.
   private func formatDistanceText(_ meters: Double, metric: Bool) -> String {
+    let safeMeters = CarPlaySafe.finite(meters)
     if metric {
-      if meters < 1000 { return "\(Int(max(meters, 0).rounded())) m" }
-      return String(format: "%.1f km", meters / 1000)
+      if safeMeters < 1000 { return "\(CarPlaySafe.int(max(safeMeters, 0))) m" }
+      return String(format: "%.1f km", safeMeters / 1000)
     }
-    let miles = meters / 1609.344
+    let miles = safeMeters / 1609.344
     if miles < 0.1 {
-      let feet = Int(((meters / 0.3048) / 50).rounded()) * 50
+      let feet = CarPlaySafe.int((safeMeters / 0.3048) / 50) * 50
       return "\(max(feet, 50)) ft"
     }
     return String(format: "%.1f mi", miles)
@@ -1963,22 +2140,38 @@ final class CarPlayTemplateManager: NSObject, CPSearchTemplateDelegate,
   }
 
   private func totalDuration(_ payload: CarPlayStartNavigationPayload) -> TimeInterval {
-    let fromManeuvers = payload.maneuvers.reduce(0) { $0 + $1.durationSeconds }
+    // A `reduce` over unvalidated numbers propagates NaN, and `NaN > 0` is
+    // false, so the fallback would run and `Int(NaN)` traps in the caller.
+    let fromManeuvers = payload.maneuvers.reduce(0.0) {
+      $0 + CarPlaySafe.finite($1.durationSeconds)
+    }
     if fromManeuvers > 0 { return fromManeuvers }
     // Fall back to a rough urban average of 40 km/h.
-    return payload.maneuvers.reduce(0) { $0 + $1.distanceMeters } / (40_000 / 3600)
+    let distance = payload.maneuvers.reduce(0.0) { $0 + CarPlaySafe.finite($1.distanceMeters) }
+    return distance / (40_000 / 3600)
   }
 
   // MARK: Camera
 
   func updateCamera(lat: Double, lng: Double, heading: Double, speedMps: Double) {
-    cameraState = (lat, lng, heading, speedMps)
+    // Defence in depth: the bridge validates, but a stale non-finite value
+    // cached in `cameraState` is replayed into a newly attached host, and
+    // MapLibre terminates on a NaN camera.
+    guard CarPlaySafe.coordinate(latitude: lat, longitude: lng) != nil else {
+      CarPlaySafe.noteRejected("camera.lat", lat)
+      return
+    }
+    let safeHeading = heading.isFinite ? heading : -1
+    let safeSpeed = max(CarPlaySafe.finite(speedMps), 0)
+    cameraState = (lat, lng, safeHeading, safeSpeed)
     // The head unit's content style can resolve after the session connects, and
     // a Dashboard-only session may never fire `contentStyleChanged`; the ~1 Hz
     // position push is a free, reliable place to re-read it (deduped in
     // `emitContentStyle`).
     PolarisCarPlay.refreshContentStyle()
-    forEachHost { $0.updateCenter(lat: lat, lng: lng, heading: heading, speedMps: speedMps) }
+    forEachHost {
+      $0.updateCenter(lat: lat, lng: lng, heading: safeHeading, speedMps: safeSpeed)
+    }
   }
 
   // MARK: Map style (phone parity: dark/light + satellite preference)
