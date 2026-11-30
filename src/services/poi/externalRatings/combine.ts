@@ -10,7 +10,7 @@
  * Only the aggregate numbers cross this boundary — no review text.
  */
 
-import type { ExternalRatingProviderId, ExternalRatingSummary } from './types';
+import type { ExternalRatingSummary, RatingSourceId } from './types';
 
 export interface CombinedRating {
   /** Weighted mean rating on a 0–5 scale. */
@@ -18,7 +18,7 @@ export interface CombinedRating {
   /** Sum of the exact per-provider review counts. */
   reviewCount: number;
   /** Providers that contributed, in input order. */
-  sources: ExternalRatingProviderId[];
+  sources: RatingSourceId[];
   /** Most recent observation time across the contributing sources (ms epoch). */
   observedAt: number;
 }

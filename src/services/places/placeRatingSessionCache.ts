@@ -1,4 +1,4 @@
-import type { ExternalRatingProviderId } from '../poi/externalRatings/types';
+import type { RatingSourceId } from '../poi/externalRatings/types';
 
 /**
  * Session-scoped cache of resolved external ratings, keyed by place identity.
@@ -16,7 +16,7 @@ export interface SessionPlaceRating {
   /** Summed exact review count across contributing providers. */
   reviewCount: number;
   /** Providers that contributed, for attribution. */
-  sources: ExternalRatingProviderId[];
+  sources: RatingSourceId[];
   /** Observation time (ms epoch). */
   observedAt: number;
 }

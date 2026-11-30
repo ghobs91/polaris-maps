@@ -8,7 +8,7 @@ import { describeOpeningStatus } from '../../utils/openingStatus';
 import { formatDistance } from '../../utils/units';
 import { PlacePhotoStrip } from './PlacePhotoStrip';
 import type { PlaceReviewSummary } from '../../services/places/placeReviewSummaryService';
-import type { ExternalRatingProviderId } from '../../services/poi/externalRatings/types';
+import type { RatingSourceId } from '../../services/poi/externalRatings/types';
 import type { SavedPlace } from '../../models/placeList';
 
 interface SavedPlaceRowProps {
@@ -26,9 +26,10 @@ interface SavedPlaceRowProps {
   reviewSummary?: PlaceReviewSummary | null;
 }
 
-const PROVIDER_LABEL: Record<ExternalRatingProviderId, string> = {
+const PROVIDER_LABEL: Record<RatingSourceId, string> = {
   tripadvisor: 'Tripadvisor',
   yelp: 'Yelp',
+  mangrove: 'Mangrove',
 };
 
 /**

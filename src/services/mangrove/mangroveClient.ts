@@ -75,6 +75,43 @@ export async function submitMangroveReview(jwt: string): Promise<void> {
   }
 }
 
+export interface MangroveSubject {
+  sub: string;
+  /** Review-count-weighted mean on Mangrove's 0-100 scale; null when unrated. */
+  rating: number | null;
+  /** Number of ratings behind {@link rating}. */
+  count: number;
+  opinion_count: number;
+  positive_count: number;
+  confirmed_count: number;
+}
+
+/**
+ * Aggregate rating + counts for one subject. A subject nobody has reviewed yet
+ * answers 404, which is a factual "no ratings" rather than a failure.
+ */
+export async function fetchMangroveSubject(subject: string): Promise<MangroveSubject | null> {
+  try {
+    const body = await requestJson(
+      `${MANGROVE_API_BASE_URL}/subject/${encodeURIComponent(subject)}`,
+      { method: 'GET', headers: { Accept: 'application/json' } },
+    );
+    const record = body as Partial<MangroveSubject> | null;
+    if (!record || typeof record.sub !== 'string') return null;
+    return {
+      sub: record.sub,
+      rating: typeof record.rating === 'number' ? record.rating : null,
+      count: Number.isFinite(record.count) ? Number(record.count) : 0,
+      opinion_count: Number.isFinite(record.opinion_count) ? Number(record.opinion_count) : 0,
+      positive_count: Number.isFinite(record.positive_count) ? Number(record.positive_count) : 0,
+      confirmed_count: Number.isFinite(record.confirmed_count) ? Number(record.confirmed_count) : 0,
+    };
+  } catch (error) {
+    if (error instanceof MangroveApiError && error.status === 404) return null;
+    throw error;
+  }
+}
+
 export async function fetchMangroveReviews(query: MangroveReviewQuery): Promise<MangroveReview[]> {
   const params = new URLSearchParams({ sub: query.sub });
   params.set('limit', String(query.limit ?? 50));

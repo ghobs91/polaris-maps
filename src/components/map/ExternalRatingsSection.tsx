@@ -17,22 +17,29 @@ import {
   setSessionPlaceRating,
 } from '../../services/places/placeRatingSessionCache';
 import { openInAppBrowser } from '../../utils/inAppBrowser';
+import { useMangroveRating } from '../../hooks/useMangroveRating';
 import type { OsmPoi } from '../../services/poi/osmFetcher';
 import type {
   ExternalRatingProviderId,
   ExternalRatingQuery,
   ExternalRatingSummary,
+  RatingSourceId,
 } from '../../services/poi/externalRatings/types';
 import { borderRadius, spacing, typography } from '../../constants/theme';
 import { hiddenBrowserHandlers, setHiddenBrowserSpec } from './HiddenRatingsBrowserHost';
 
 /**
- * External aggregate ratings from TripAdvisor and Yelp, resolved via the
- * on-device headless browser, wrapped in a bordered "Reviews" section. When both
- * providers have a rating they are combined into one count-weighted aggregate
- * with the source pills to its right; otherwise the row shows a loading
- * indicator or a write-the-first-review invitation. No review text is fetched or
- * displayed, and nothing is persisted.
+ * Aggregate ratings for a place, wrapped in a bordered "Reviews" section.
+ *
+ * Three sources feed one count-weighted aggregate with a pill per source:
+ * TripAdvisor and Yelp (resolved through the on-device headless browser) and
+ * Mangrove Reviews (queried directly — it is a review network, not a listing
+ * site, so it needs no page load).
+ *
+ * Mangrove is a full review network, so its pill is also the way into the place's
+ * reviews: it opens the in-app review list, where Mangrove reviews are read and
+ * written. TripAdvisor/Yelp pills keep opening their public listings. No review
+ * text is shown in this row, and nothing is persisted.
  *
  * Bounded policy: only one hidden WebView is mounted at a time; the WebView uses
  * the native user agent with a persistent (non-incognito) cookie store. The app
@@ -40,9 +47,10 @@ import { hiddenBrowserHandlers, setHiddenBrowserSpec } from './HiddenRatingsBrow
  * solving, proxy/IP rotation, fingerprint spoofing, or auth-wall bypass.
  */
 
-const PROVIDER_LABEL: Record<ExternalRatingProviderId, string> = {
+const PROVIDER_LABEL: Record<RatingSourceId, string> = {
   tripadvisor: 'Tripadvisor',
   yelp: 'Yelp',
+  mangrove: 'Mangrove',
 };
 
 /** No provider state while the gate is closed (avoids stale ratings flashing). */
@@ -53,6 +61,7 @@ export function ExternalRatingsSection({
   enrichedFormattedAddress,
   website,
   onWriteReview,
+  onOpenMangrove,
   enabled = true,
 }: {
   poi: OsmPoi;
@@ -61,6 +70,8 @@ export function ExternalRatingsSection({
   website?: string | null;
   /** Opens the write-a-review surface when no external rating is found. */
   onWriteReview?: () => void;
+  /** Opens the place's Mangrove review list (the Mangrove pill). */
+  onOpenMangrove?: () => void;
   /**
    * False while the card is still opening or already closing: the section
    * renders its loading placeholder but starts no fetch and loads no provider
@@ -85,6 +96,11 @@ export function ExternalRatingsSection({
 
   const { states, handleMessage, handleError } = useExternalRatings(query, poi.id, enabled);
 
+  // Mangrove answers over plain HTTP, so it resolves independently of the hidden
+  // browser pass and contributes even when both scraped providers fail.
+  const mangrove = useMangroveRating({ name: poi.name, lat: poi.lat, lng: poi.lng }, enabled);
+  const mangroveSummary = mangrove.summary;
+
   // Ignore any state left over from a previous place while the gate is closed,
   // so a stale rating can't flash before the new pass starts. While the same
   // place is closing, keep showing what its pass last settled on, so the card
@@ -108,13 +124,12 @@ export function ExternalRatingsSection({
   // WKWebView (see HiddenRatingsBrowserHost) — cookies persist in the shared
   // website-data store, so nothing is lost between stages.
   const activeWebView = activeStates.find((s) => s.webView)?.webView ?? null;
-  const loaded = useMemo(
-    () =>
-      shownStates
-        .filter((s) => s.status === 'loaded' && s.summary)
-        .map((s) => s.summary as ExternalRatingSummary),
-    [shownStates],
-  );
+  const loaded = useMemo(() => {
+    const scraped = shownStates
+      .filter((s) => s.status === 'loaded' && s.summary)
+      .map((s) => s.summary as ExternalRatingSummary);
+    return mangroveSummary ? [...scraped, mangroveSummary] : scraped;
+  }, [shownStates, mangroveSummary]);
   const combined = useMemo(() => combineExternalRatings(loaded), [loaded]);
 
   // Publish the resolved aggregate to the session cache so saved-list rows can
@@ -137,7 +152,10 @@ export function ExternalRatingsSection({
     shownStates.length === 0 ||
     shownStates.some(
       (s) => s.status === 'idle' || s.status === 'searching' || s.status === 'loading',
-    );
+    ) ||
+    // A provider pass that died on retries must wait for Mangrove's answer: if
+    // the network knows this place, the row belongs to Mangrove, not to an error.
+    (mangrove.loading && combined === null);
   const blockedState = shownStates.find((s) => s.status === 'blocked') ?? null;
 
   // "No ratings yet" is a claim about the providers' answer; a transient
@@ -208,7 +226,12 @@ export function ExternalRatingsSection({
       </View>
 
       {combined ? (
-        <CombinedRatingBlock combined={combined} sources={loaded} colors={colors} />
+        <CombinedRatingBlock
+          combined={combined}
+          sources={loaded}
+          colors={colors}
+          onOpenMangrove={onOpenMangrove}
+        />
       ) : resolving ? (
         <LoadingBlock colors={colors} />
       ) : blockedState ? (
@@ -218,8 +241,12 @@ export function ExternalRatingsSection({
           reason={blockedState.blockReason ?? 'blocked'}
           testID="external-ratings-blocked"
         />
-      ) : settledVerdict ? (
-        <EmptyBlock colors={colors} onWriteReview={onWriteReview} />
+      ) : settledVerdict || (settledRetry && mangrove.answered) ? (
+        <EmptyBlock
+          colors={colors}
+          onWriteReview={onWriteReview}
+          note={settledRetry ? SCRAPED_UNAVAILABLE_NOTE : undefined}
+        />
       ) : settledRetry ? (
         <UnavailableBlock colors={colors} />
       ) : (
@@ -233,10 +260,12 @@ function CombinedRatingBlock({
   combined,
   sources,
   colors,
+  onOpenMangrove,
 }: {
   combined: CombinedRating;
   sources: ExternalRatingSummary[];
   colors: ReturnType<typeof useTheme>['colors'];
+  onOpenMangrove?: () => void;
 }) {
   const openListing = useCallback((url: string) => {
     void openInAppBrowser(url);
@@ -255,19 +284,22 @@ function CombinedRatingBlock({
         style={[styles.count, { color: colors.textSecondary }]}
         testID="external-ratings-combined-count"
       >
-        {combined.reviewCount.toLocaleString()} reviews
+        {combined.reviewCount.toLocaleString()} {combined.reviewCount === 1 ? 'review' : 'reviews'}
       </Text>
 
       {/* Source pills sit to the right of the aggregate. */}
       <View style={styles.pillsInline}>
         {sources.map((summary) => {
           const label = PROVIDER_LABEL[summary.provider];
+          const isMangrove = summary.provider === 'mangrove';
           return (
             <Pressable
               key={summary.provider}
-              onPress={() => openListing(summary.listingUrl)}
+              onPress={() =>
+                isMangrove && onOpenMangrove ? onOpenMangrove() : openListing(summary.listingUrl)
+              }
               accessibilityRole="link"
-              accessibilityLabel={`Open ${label} listing`}
+              accessibilityLabel={isMangrove ? 'Open Mangrove reviews' : `Open ${label} listing`}
               hitSlop={6}
               style={({ pressed }) => [
                 styles.pill,
@@ -307,9 +339,11 @@ function UnavailableBlock({ colors }: { colors: ReturnType<typeof useTheme>['col
 function EmptyBlock({
   colors,
   onWriteReview,
+  note,
 }: {
   colors: ReturnType<typeof useTheme>['colors'];
   onWriteReview?: () => void;
+  note?: string;
 }) {
   return (
     <View testID="external-ratings-empty">
@@ -329,6 +363,14 @@ function EmptyBlock({
           No ratings yet — write the first review
         </Text>
       </Pressable>
+      {note ? (
+        <Text
+          style={[styles.statusText, { color: colors.textSecondary }]}
+          testID="external-ratings-note"
+        >
+          {note}
+        </Text>
+      ) : null}
     </View>
   );
 }
@@ -355,6 +397,12 @@ function BlockedBlock({
     </View>
   );
 }
+
+/**
+ * Shown when Mangrove answered "no ratings" but the scraped providers failed, so
+ * the "no ratings yet" verdict is scoped honestly to what could be checked.
+ */
+const SCRAPED_UNAVAILABLE_NOTE = 'TripAdvisor and Yelp could not be reached just now.';
 
 function renderStars(rating: number): string {
   const full = Math.round(rating);

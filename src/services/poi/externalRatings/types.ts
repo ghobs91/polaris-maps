@@ -8,13 +8,22 @@
 
 export type ExternalRatingProviderId = 'tripadvisor' | 'yelp';
 
+/**
+ * Where an aggregate rating came from.
+ *
+ * TripAdvisor and Yelp are scraped through the hidden browser; Mangrove is a
+ * review network we query directly, so it never mounts a WebView. Both kinds
+ * still present as one "Reviews" row with per-source pills.
+ */
+export type RatingSourceId = ExternalRatingProviderId | 'mangrove';
+
 export interface GeoPoint {
   lat: number;
   lng: number;
 }
 
 export interface ExternalRatingSummary {
-  provider: ExternalRatingProviderId;
+  provider: RatingSourceId;
   /** Canonical listing URL that was loaded. */
   listingUrl: string;
   /** Listing name as published by the provider. */

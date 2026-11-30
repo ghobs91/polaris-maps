@@ -19,6 +19,7 @@ server, no account, and no API key in the loop.
 | Photos         | Not published to Mangrove (`images` needs a hosted URL). Photos stay on the device and travel over the existing content-addressed Gun transport.                                                        |
 | Offline        | A review accepted locally but not by the network carries `pendingPublish` and is retried on the next read of that place.                                                                                |
 | Imports        | A Google Takeout review keeps its original date (`iat`) and Google Maps URL (`metadata.original_url`), so the network can attribute it and see it is not freshly written.                               |
+| Aggregates     | `/subject/<geo uri>` feeds the place card's shared "Reviews" row as a third source next to TripAdvisor and Yelp (0–100 → `1 + score / 25` stars, fractional). It is a fetch, never a hidden WebView.    |
 
 Reviews written by other people are **not** copied into SQLite. They are fetched
 over HTTP and merged in memory with this device's own rows, so there is no cache
@@ -38,7 +39,8 @@ rating/opinion and the local row adopts the recovered signature.
 | `mangroveIdentity.ts`      | The persisted reviewer identity (`getMangroveIdentity()`), with the reviewer id used as `Review.authorPubkey`.                           |
 | `mangroveSubject.ts`       | Place → subject URI, `u` radius, and OSM ref normalisation (`node/123`, not a bare id).                                                  |
 | `mangroveReviewService.ts` | Claim payloads (new/edit/delete), publishing, place queries, and mapping Mangrove claims back onto `Review`.                             |
-| `mangroveClient.ts`        | HTTP client for `api.mangrove.reviews` (`EXPO_PUBLIC_MANGROVE_API_URL` overrides the origin).                                            |
+| `mangroveClient.ts`        | HTTP client for `api.mangrove.reviews` (`EXPO_PUBLIC_MANGROVE_API_URL` overrides the origin), including `/subject` aggregates.           |
+| `mangroveRatings.ts`       | `fetchMangrovePlaceRating()` → an `ExternalRatingSummary` for the place card's aggregate row, and the score → stars mapping it uses.     |
 
 ## Rules
 
@@ -51,3 +53,6 @@ rating/opinion and the local row adopts the recovered signature.
   fails.
 - **Do not change the subject format casually.** It is the place's identity on
   the network; a changed format orphans existing reviews.
+- **An aggregate is a source, not an error.** A place with no coordinates, no
+  reviews yet, or an unreachable service contributes nothing to the shared
+  "Reviews" row; it must never turn that row into a failure state.

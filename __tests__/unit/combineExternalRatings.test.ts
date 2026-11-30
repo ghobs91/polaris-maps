@@ -28,6 +28,18 @@ describe('combineExternalRatings', () => {
     expect(combined?.sources).toEqual(['tripadvisor', 'yelp']);
   });
 
+  it('weights Mangrove alongside the scraped providers', () => {
+    // Mangrove is a review network queried directly, not a scraped listing; the
+    // aggregate row must treat it as one more source.
+    const combined = combineExternalRatings([
+      summary('tripadvisor', 4.0, 100),
+      summary('mangrove', 5.0, 2),
+    ]);
+    expect(combined?.rating).toBeCloseTo((400 + 10) / 102, 5);
+    expect(combined?.reviewCount).toBe(102);
+    expect(combined?.sources).toEqual(['tripadvisor', 'mangrove']);
+  });
+
   it('equals the provider values when only one has a rating', () => {
     const combined = combineExternalRatings([summary('yelp', 4.2, 321)]);
     expect(combined?.rating).toBe(4.2);

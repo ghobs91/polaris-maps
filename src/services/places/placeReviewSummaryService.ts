@@ -2,7 +2,7 @@ import { getDatabase } from '../database/init';
 import { findPlaceIdNear } from '../poi/poiService';
 import { getSessionPlaceRating, placeRatingKey } from './placeRatingSessionCache';
 import type { SavedPlace } from '../../models/placeList';
-import type { ExternalRatingProviderId } from '../poi/externalRatings/types';
+import type { RatingSourceId } from '../poi/externalRatings/types';
 
 /**
  * Per-place review summaries for saved-list rows.
@@ -22,7 +22,7 @@ export interface PlaceReviewSummary {
   /** Where the aggregate came from. */
   source: 'external' | 'community';
   /** Contributing providers (external only), for attribution. */
-  providers: ExternalRatingProviderId[];
+  providers: RatingSourceId[];
 }
 
 /** Bound concurrent SQLite lookups so a long list never floods the DB. */
