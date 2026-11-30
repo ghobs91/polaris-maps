@@ -196,6 +196,19 @@ function selectStreetLevelCandidates(
  * covers a much larger geographic area so fewer can fit; at street level
  * dense co-located businesses appear without overlap.
  */
+/**
+ * Viewport-only cull, with no pixel-exclusion thinning.
+ *
+ * Below street level the layer folds dense areas into count badges, so it needs
+ * every POI inside the viewport: pixel-exclusion selection runs *before*
+ * clustering, and at metro zoom one exclusion cell spans several kilometres,
+ * which used to throw away ~99% of the markers (a 90 km view of 481 charging
+ * stations collapsed to 2) before they could be counted into a cluster.
+ */
+export function filterPoisInViewport(pois: OsmPoi[], bounds: ViewportBounds): OsmPoi[] {
+  return pois.filter((poi) => isWithinViewport(poi, bounds));
+}
+
 export function filterPoisForDisplay(
   pois: OsmPoi[],
   bounds: ViewportBounds,

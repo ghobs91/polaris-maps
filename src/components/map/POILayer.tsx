@@ -1,4 +1,4 @@
-import React, { useCallback, useMemo, memo } from 'react';
+import React, { useCallback, useEffect, useMemo, memo } from 'react';
 import { View, Text, StyleSheet, TouchableOpacity } from 'react-native';
 import MapLibreGL from '@maplibre/maplibre-react-native';
 import { Ionicons } from '@expo/vector-icons';
@@ -9,6 +9,7 @@ import { useTheme } from '../../contexts/ThemeContext';
 import {
   filterPoiLabelsForDisplay,
   filterPoisForDisplay,
+  filterPoisInViewport,
   STREET_LEVEL_POI_ZOOM,
 } from '../../utils/poiSpatialFilter';
 import {
@@ -178,8 +179,30 @@ export function POILayer() {
   /** Non-overlapping, category-diverse subset — recomputed when pois/bounds/zoom change */
   const visiblePois = useMemo(() => {
     if (!bounds || activePois.length === 0) return [];
+    // Search results below street level are clustered, so the pixel-exclusion
+    // pass must not pre-thin the set the clustering is supposed to count: at a
+    // metro camera one exclusion cell spans kilometres, which turned a 463
+    // station charging answer into two visible pins. The default viewport layer
+    // keeps its previous thinning behaviour.
+    if (categorySearchResults && zoom < STREET_LEVEL_POI_ZOOM) {
+      return filterPoisInViewport(activePois, bounds);
+    }
     return filterPoisForDisplay(activePois, bounds, zoom);
-  }, [activePois, bounds, zoom]);
+  }, [activePois, bounds, zoom, categorySearchResults]);
+
+  // Dev-only readout of the cull: "the layer looks empty" must be answerable
+  // with numbers (how many pins the store holds vs. how many survive bounds
+  // filtering) instead of a guess about why a marker is missing.
+  useEffect(() => {
+    if (!__DEV__ || !bounds) return;
+    const kept = visiblePois.length;
+    console.log(
+      `[poi-layer] active=${activePois.length} drawn=${kept} z=${zoom} ` +
+        `mode=${zoom < STREET_LEVEL_POI_ZOOM ? 'cluster' : 'exclusion'} ` +
+        `bounds=${bounds.minLat.toFixed(3)},${bounds.minLng.toFixed(3)}..` +
+        `${bounds.maxLat.toFixed(3)},${bounds.maxLng.toFixed(3)}`,
+    );
+  }, [activePois.length, visiblePois.length, zoom, bounds]);
 
   // Below street level, collapse nearby POIs into count badges instead of
   // dropping them (2.1/2.2). Offline-safe: purely computed from cached POIs.

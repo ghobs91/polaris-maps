@@ -53,6 +53,7 @@
     "wikidata",
     "wikipedia",
 
+    "ocm:id",
     "opening_hours",
     "hours",
     "cuisine",

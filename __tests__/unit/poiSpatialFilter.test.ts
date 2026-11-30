@@ -1,6 +1,7 @@
 import {
   filterPoiLabelsForDisplay,
   filterPoisForDisplay,
+  filterPoisInViewport,
   STREET_LEVEL_POI_ZOOM,
   ViewportBounds,
 } from '../../src/utils/poiSpatialFilter';
@@ -187,5 +188,38 @@ describe('filterPoisForDisplay', () => {
 
     expect(visible.length).toBeGreaterThan(labeled.length);
     expect(labeled.length).toBeGreaterThan(0);
+  });
+});
+
+describe('filterPoisInViewport', () => {
+  // A metro camera (~90 km tall) over Long Island, the case where the charging
+  // layer used to collapse to a couple of pins.
+  const METRO_BOUNDS: ViewportBounds = {
+    minLat: 40.31,
+    minLng: -73.69,
+    maxLat: 40.93,
+    maxLng: -73.31,
+  };
+
+  it('keeps every POI inside the viewport without pixel thinning', () => {
+    const pois = generatePois(463, METRO_BOUNDS);
+
+    expect(filterPoisInViewport(pois, METRO_BOUNDS)).toHaveLength(463);
+  });
+
+  it('keeps far more than the pixel-exclusion pass at metro zoom', () => {
+    const pois = generatePois(463, METRO_BOUNDS);
+
+    const kept = filterPoisInViewport(pois, METRO_BOUNDS).length;
+    const thinned = filterPoisForDisplay(pois, METRO_BOUNDS, 9.7).length;
+
+    expect(thinned).toBeLessThan(kept / 10);
+  });
+
+  it('drops POIs outside the viewport margin', () => {
+    const inside = makePoi('inside', 40.7, -73.5);
+    const outside = makePoi('outside', 41.6, -73.5);
+
+    expect(filterPoisInViewport([inside, outside], METRO_BOUNDS)).toEqual([inside]);
   });
 });

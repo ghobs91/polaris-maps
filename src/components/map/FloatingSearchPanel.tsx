@@ -97,16 +97,23 @@ import {
   shouldFrameResults,
 } from './floatingSearchPanelHelpers';
 import { createQueryPlan, type QueryPlan } from '../../services/search/queryPlan';
-import {
-  HORIZON_POLICIES,
-  horizonFetchRadiusDeg,
-  isWithinHorizon,
-} from '../../services/search/searchHorizon';
+import { HORIZON_POLICIES, horizonFetchRadiusDeg } from '../../services/search/searchHorizon';
 import { unifiedSearch } from '../../services/search/unifiedSearch';
 import { resolveSearchCamera } from '../../utils/searchCamera';
 
 /** Cap on POIs a quick-category pill returns (list rows + map pins). */
 const CATEGORY_RESULT_LIMIT = 60;
+
+/**
+ * Stations asked of Open Charge Map for the EV pill.
+ *
+ * The API returns nearest-first and caps the response at `maxresults`, so the
+ * old value of 100 meant "the 100 closest stations", which in a metro is only a
+ * ~9 km disc — the map then showed a fraction of what Open Charge Map itself
+ * paints across the same view. 500 keeps a metro viewport populated without
+ * making the JSON payload unreasonable.
+ */
+const OCM_MAX_RESULTS = 500;
 
 /** How long a GPS fix may be reused for search anchoring/promotion. */
 const USER_LOCATION_MAX_AGE_MS = 5 * 60 * 1000;
@@ -173,11 +180,23 @@ function geocodingEntryToOsmPoi(entry: GeocodingEntry): OsmPoi {
 function chargingStationToOsmPoi(station: ChargingStation): OsmPoi {
   const tags: Record<string, string> = {
     amenity: 'charging_station',
+    // The OCM id is what the POI card uses to fetch the full record (connectors,
+    // power, bay count) — the negative display id is not a valid OCM lookup.
+    'ocm:id': String(station.id),
+    // Lets the card tell an OCM station from an OSM one without guessing from
+    // the sign of the id.
+    'polaris:source': 'openchargemap',
   };
   if (station.operator) tags['operator'] = station.operator;
+  if (station.address) tags['addr:full'] = station.address;
+  if (station.connectorCount > 0) {
+    tags['capacity'] = String(station.connectorCount);
+  }
   if (station.connections.length > 0) {
-    tags['capacity'] = String(station.connections.length);
     tags['socket:type'] = station.connections.map((c) => c.type).join(';');
+  }
+  if (station.isOperational != null) {
+    tags['ocm:operational'] = station.isOperational ? 'yes' : 'no';
   }
   const maxPower = station.connections.reduce((max, c) => Math.max(max, c.powerKW ?? 0), 0);
   if (maxPower > 0) tags['charging:max_power'] = `${maxPower} kW`;
@@ -1368,21 +1387,36 @@ export function FloatingSearchPanel({
         // For EV charging, also query Open Charge Map for richer station data.
         if (categories?.includes('ev_charging')) {
           const fetchRadiusKm = horizonFetchRadiusDeg(HORIZON_POLICIES.nearby) * 111.32;
+          if (__DEV__) {
+            console.log(
+              `[search] ocm branch r=${fetchRadiusKm.toFixed(0)}km max=${OCM_MAX_RESULTS}`,
+            );
+          }
           const stations = await fetchChargingStations(
             anchor.lat,
             anchor.lng,
             fetchRadiusKm,
-            100,
-          ).catch(() => [] as ChargingStation[]);
+            OCM_MAX_RESULTS,
+          ).catch((error: unknown) => {
+            if (__DEV__) {
+              console.warn(`[search] ocm fetch failed: ${String(error)}`);
+            }
+            return [] as ChargingStation[];
+          });
           if (gen !== categorySearchGenRef.current || controller.signal.aborted) return;
           if (stations.length > 0) {
-            pois = mergeChargingPois(pois, stations.map(chargingStationToOsmPoi));
-            // The merged stations are new candidates; keep them only if they
-            // fall inside the area the camera is about to frame.
-            if (horizonRadiusKm) {
-              const radiusKm = horizonRadiusKm;
-              pois = pois.filter((poi) => isWithinHorizon(poi, anchor, radiusKm));
+            // Merge every station OCM returned and let the map's own viewport
+            // culling decide what is on screen. Pre-clipping to one radius
+            // (first the engine's POI horizon, then a viewport estimate) is what
+            // made a wide camera look nearly empty: the pins were dropped before
+            // the layer ever saw them, and they could not come back by scrolling.
+            if (__DEV__) {
+              console.log(
+                `[search] ocm ${stations.length} stations merged ` +
+                  `(r=${fetchRadiusKm.toFixed(0)}km, max=${OCM_MAX_RESULTS})`,
+              );
             }
+            pois = mergeChargingPois(pois, stations.map(chargingStationToOsmPoi));
           }
         }
 
