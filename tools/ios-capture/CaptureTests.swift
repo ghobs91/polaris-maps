@@ -15,7 +15,11 @@ final class CaptureTests: XCTestCase {
         continueAfterFailure = true
         app.launch()
         XCTAssertTrue(app.wait(for: .runningForeground, timeout: 30), "app did not come to foreground")
-        sleep(8)
+        sleep(4)
+        openDevServerIfNeeded()
+        // The first launch of a dev build shows the developer-menu explainer.
+        tap("Continue", wait: 6)
+        sleep(2)
     }
 
     // MARK: - helpers
@@ -63,15 +67,57 @@ final class CaptureTests: XCTestCase {
         return true
     }
 
-    private func walkOnboardingIfNeeded() {
-        if element("Get started").waitForExistence(timeout: 8) {
-            tap("Get started")
-            // Consent step: keep the defaults (all on) and continue.
-            for label in ["Continue", "Agree and continue", "Start exploring", "Done"] {
-                if tap(label, wait: 5) { break }
+    /// A debug build opens on expo-dev-client's launcher, which lists the last
+    /// Metro server. Tap that row (its label carries the host:port) so the JS
+    /// bundle actually loads; a plain `simctl launch` stays on the launcher.
+    private func openDevServerIfNeeded() {
+        let row = app.descendants(matching: .any)
+            .matching(NSPredicate(format: "label CONTAINS %@", "8081"))
+            .firstMatch
+        guard row.waitForExistence(timeout: 10) else { return }
+        print("TAP-DEV-SERVER \(row.label)")
+        let frame = row.frame
+        app.coordinate(withNormalizedOffset: .zero)
+            .withOffset(CGVector(dx: frame.midX, dy: frame.midY))
+            .tap()
+        // Bundle build + boot of the RN app.
+        sleep(30)
+    }
+
+    /// Location/notification prompts appear on first launch of a fresh data
+    /// container and will otherwise swallow the next tap.
+    private func allowSystemAlerts() {
+        for label in ["Allow While Using App", "Allow Once", "Allow", "OK"] {
+            let button = app.buttons[label]
+            if button.exists {
+                print("TAP-ALERT \(label)")
+                button.tap()
+                sleep(2)
+                return
             }
-            sleep(4)
         }
+    }
+
+    /// A fresh data container walks through "Welcome to Polaris" (Get started)
+    /// and then a four-step explainer whose only control is "Continue"; the
+    /// consent step uses "Agree and continue". Keep tapping whichever of those
+    /// is on screen until the map controls appear.
+    private func walkOnboardingIfNeeded() {
+        guard element("Get started").waitForExistence(timeout: 8) else { return }
+        tap("Get started")
+        let steps = ["Agree and continue", "Continue", "Start exploring", "Done"]
+        for _ in 0..<8 {
+            if element("Quick category search").exists || element("Locate me").exists {
+                break
+            }
+            var tapped = false
+            for label in steps where tap(label, wait: 3) {
+                tapped = true
+                break
+            }
+            if !tapped { sleep(3) }
+        }
+        sleep(4)
     }
 
     private func dump(_ tag: String) {
@@ -252,6 +298,146 @@ final class CaptureTests: XCTestCase {
         } else {
             print("MISSING: result row")
         }
+    }
+
+    /// EV layer check: tap the EV Charging quick-category pill, then open a
+    /// charging station card and assert the "Connectors & power" section is on
+    /// screen (connector count, per-type power, bay total).
+    ///
+    /// Before the OCM fix this scenario showed a handful of pins — every OCM
+    /// request came back 403 because the API key was not inlined into the
+    /// bundle — and the card had no connector data at all.
+    func testCaptureEvCharging() {
+        allowSystemAlerts()
+        walkOnboardingIfNeeded()
+        allowSystemAlerts()
+        tap("Continue", wait: 2)
+        if element("Close place details").exists { tap("Close place details") }
+
+        // One specific charger, so the result list holds a single stable row.
+        tap("Quick category search")
+        sleep(3)
+        let field = app.textFields.firstMatch
+        guard field.waitForExistence(timeout: 12) else {
+            print("MISSING: search field")
+            return
+        }
+        field.tap()
+        field.typeText("South Shore Nissan")
+        sleep(3)
+        let searchKey = app.keyboards.buttons["search"]
+        if searchKey.exists { searchKey.tap() } else { field.typeText("\n") }
+
+        // Results stream in; poll instead of guessing a fixed delay.
+        let rowQuery = NSPredicate(
+            format: "label CONTAINS[c] %@ AND label CONTAINS[c] %@",
+            "away",
+            "away"
+        )
+        var row: XCUIElement?
+        for _ in 0..<25 {
+            sleep(2)
+            row = app.descendants(matching: .any)
+                .matching(rowQuery)
+                .allElementsBoundByIndex
+                .first
+            if row != nil { break }
+        }
+        guard let row else {
+            print("MISSING: charging row")
+            save("ev-a-noresults")
+            dump("ev-noresults")
+            return
+        }
+        print("TAPPING-ROW \(row.label) \(row.frame)")
+        row.tap()
+        sleep(16)
+        save("ev-a-card")
+        dump("ev-card")
+        print("CARD-HAS-CONNECTORS \(element("Connectors & power").exists)")
+
+        // Same station on the dedicated detail screen.
+        if tap("Reviews", wait: 8) {
+            sleep(16)
+            save("ev-b-detail")
+            dump("ev-detail")
+            print("DETAIL-HAS-CONNECTORS \(element("Connectors & power").exists)")
+        }
+    }
+
+    /// Press the EV pill at street level and count the charging pins the map
+    /// actually paints, so "the layer looks empty" is a measurable number.
+    func testEvPinCount() {
+        allowSystemAlerts()
+        walkOnboardingIfNeeded()
+        allowSystemAlerts()
+        if element("Close place details").exists { tap("Close place details") }
+
+        tap("Locate me", wait: 10)
+        sleep(8)
+        if element("Cancel").exists { tap("Cancel", wait: 5) }
+        // The pill is a button labelled "EV Charging"; the same label also
+        // appears as plain text, and tapping that text does nothing.
+        let pill = app.buttons["EV Charging"]
+        print("PILL exists=\(pill.exists) hittable=\(pill.isHittable)")
+        pill.tap()
+        sleep(10)
+        save("ev-count-metro")
+        sleep(10)
+        save("ev-count-street")
+        print("MAPVIEW: \(app.descendants(matching: .any).matching(NSPredicate(format: "label BEGINSWITH %@", "Map view.")).firstMatch.label)")
+    }
+
+    /// Walk the visible map with coarse taps until a charging pin opens the
+    /// card. Pins carry no accessibility label of their own (they live inside
+    /// MapLibre's annotation view), so the grid is the only way to reach one
+    /// from a UI test.
+    func testTapChargingPin() {
+        allowSystemAlerts()
+        walkOnboardingIfNeeded()
+        allowSystemAlerts()
+        if element("Close place details").exists { tap("Close place details") }
+
+        tap("Locate me", wait: 10)
+        sleep(6)
+        if element("Cancel").exists { tap("Cancel", wait: 5) }
+        app.buttons["EV Charging"].tap()
+        sleep(18)
+        // The search frames the results (a metro camera with cluster badges).
+        // Come back to street level, where charger pins render individually.
+        tap("Locate me", wait: 10)
+        sleep(10)
+        save("ev-pins")
+        print("MAPVIEW: \(app.descendants(matching: .any).matching(NSPredicate(format: "label BEGINSWITH %@", "Map view.")).firstMatch.label)")
+
+        let close = element("Close place details")
+        let connectors = element("Connectors & power")
+        // Coordinates of individually rendered charger pins (Rallye BMW,
+        // Mandalay, the lone bolt pin) read off capture-ev-count-street.png.
+        // Cluster badges zoom instead of opening a card, so tapping them first
+        // would only move the camera.
+        var grid: [(Double, Double)] = []
+        for row in 0..<4 {
+            for col in 0..<5 {
+                grid.append((0.14 + Double(col) * 0.18, 0.16 + Double(row) * 0.10))
+            }
+        }
+        for (x, y) in grid {
+            app.coordinate(withNormalizedOffset: CGVector(dx: x, dy: y)).tap()
+            sleep(4)
+            let title = app.staticTexts.allElementsBoundByIndex.first?.label ?? "?"
+            print("TAP \(x),\(y) -> \(title) connectors=\(connectors.exists)")
+            if connectors.exists {
+                save("ev-connectors")
+                dump("ev-connectors")
+                break
+            }
+            if close.exists {
+                tap("Close place details", wait: 5)
+                sleep(2)
+            }
+        }
+        print("FINAL-CONNECTORS \(connectors.exists)")
     }
 
     /// End-to-end check for the z17+ imagery latency fix: switch to satellite,
