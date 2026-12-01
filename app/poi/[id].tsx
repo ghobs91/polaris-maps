@@ -120,10 +120,19 @@ export default function POIDetailScreen() {
   const [showSaveSheet, setShowSaveSheet] = useState(false);
   const [seedStatus, setSeedStatus] = useState<'idle' | 'submitting' | 'success'>('idle');
   const [chargingData, setChargingData] = useState<ChargingStation | null>(null);
+  // A place id that is not in the local database (deleted row, stale link,
+  // another device's place) must leave the loading state, otherwise the screen
+  // spins forever with no way out.
+  const [placeMissing, setPlaceMissing] = useState(false);
 
   const loadPlace = useCallback(async () => {
-    if (!id) return;
+    if (!id) {
+      setPlaceMissing(true);
+      setIsLoadingPlace(false);
+      return;
+    }
     setIsLoadingPlace(true);
+    setPlaceMissing(false);
     activeIdRef.current = id;
     try {
       const place = await getPlaceById(id);
@@ -145,7 +154,13 @@ export default function POIDetailScreen() {
       if (place) {
         const images = await getImageryNearby(place.lat, place.lng, 0.1);
         setNearbyImages(images);
+      } else {
+        setPlaceMissing(true);
       }
+    } catch {
+      // A failed read is indistinguishable from a missing place for the user:
+      // both must end in a visible state instead of an endless spinner.
+      setPlaceMissing(true);
     } finally {
       setIsLoadingPlace(false);
     }
@@ -295,10 +310,29 @@ export default function POIDetailScreen() {
     [router, selectedPlace, styles],
   );
 
-  if (isLoadingPlace || !selectedPlace) {
+  if (isLoadingPlace) {
     return (
       <View style={styles.center}>
         <LoadingSpinner size="large" />
+      </View>
+    );
+  }
+
+  if (!selectedPlace || placeMissing) {
+    return (
+      <View style={styles.center}>
+        <Ionicons name="location-outline" size={44} color={colors.textSecondary} />
+        <Text style={styles.missingTitle}>Place not available</Text>
+        <Text style={styles.missingBody}>
+          This place isn’t stored on this device, so its details can’t be shown. It may have been
+          removed or saved on another device.
+        </Text>
+        <View style={styles.missingActions}>
+          <Button
+            title="Go back"
+            onPress={() => (router.canGoBack() ? router.back() : router.replace('/'))}
+          />
+        </View>
       </View>
     );
   }
@@ -617,7 +651,24 @@ const createStyles = ({ colors }: Theme) =>
   StyleSheet.create({
     container: { flex: 1, backgroundColor: colors.background },
     content: { padding: spacing.lg },
-    center: { flex: 1, justifyContent: 'center', alignItems: 'center' },
+    center: {
+      flex: 1,
+      justifyContent: 'center',
+      alignItems: 'center',
+      paddingHorizontal: spacing.xl,
+    },
+    missingTitle: {
+      ...typography.h3,
+      color: colors.text,
+      marginTop: spacing.md,
+      marginBottom: spacing.xs,
+    },
+    missingBody: {
+      ...typography.body,
+      color: colors.textSecondary,
+      textAlign: 'center',
+    },
+    missingActions: { marginTop: spacing.lg, alignSelf: 'stretch' },
     name: { ...typography.h1, color: colors.text, marginBottom: spacing.xs },
     brandName: {
       ...typography.body,
