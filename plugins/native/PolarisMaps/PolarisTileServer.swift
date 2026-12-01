@@ -29,6 +29,36 @@ class PolarisTileServer: NSObject {
   }
 
   private let queue = DispatchQueue(label: "polaris.tile-server", qos: .utility)
+
+  /// Every tile request used to get its own `DispatchQueue`, i.e. its own
+  /// thread, and then blocked on blocking file/archive I/O. A camera write (the
+  /// CarPlay follow ticker writes it 30×/s, and each host owns a MapLibre view)
+  /// bursts dozens of tile requests, so the `.utility` band hit its GCD thread
+  /// cap and the process accumulated hundreds of stacks plus the allocations
+  /// behind them. Connections now share one concurrent queue with a hard cap.
+  private static let connectionQueue = DispatchQueue(
+    label: "polaris.tile-server.conn",
+    qos: .utility,
+    attributes: .concurrent
+  )
+  private static let maxConcurrentConnections = 6
+  private static let connectionSlots = DispatchSemaphore(value: maxConcurrentConnections)
+
+  /// One-shot release guard so a connection that both fails and is cancelled
+  /// (both paths exist) refunds exactly one slot.
+  private final class ConnectionSlot {
+    private let lock = NSLock()
+    private var released = false
+
+    func release() {
+      lock.lock()
+      let shouldSignal = !released
+      released = true
+      lock.unlock()
+      if shouldSignal { PolarisTileServer.connectionSlots.signal() }
+    }
+  }
+
   private let sourcesLock = NSLock()
   private var listener: NWListener?
   private var sources: [String: Source] = [:]
@@ -195,21 +225,47 @@ class PolarisTileServer: NSObject {
     _ resolve: @escaping RCTPromiseResolveBlock,
     rejecter reject: @escaping RCTPromiseRejectBlock
   ) {
-    listener?.cancel()
-    listener = nil
-    port = 0
-    resolve(nil)
+    // Mutate listener/port on the same serial queue the start path uses; a
+    // stop() racing a start() previously rejected a live start's handlers.
+    queue.async { [weak self] in
+      self?.listener?.cancel()
+      self?.listener = nil
+      self?.port = 0
+      resolve(nil)
+    }
   }
 
   @objc
   func getBaseUrl() -> String {
-    return "http://127.0.0.1:\(port)"
+    // `port` is written on the tile-server queue; this runs synchronously on the
+    // JS thread and could observe the 0 written mid-restart, which made JS build
+    // `http://127.0.0.1:0` and fail every tile request.
+    var snapshot: UInt16 = 0
+    queue.sync { snapshot = port }
+    return "http://127.0.0.1:\(snapshot)"
   }
 
   // ── HTTP handling ──────────────────────────────────────────────────
 
   private func handleConnection(_ connection: NWConnection) {
-    connection.start(queue: DispatchQueue(label: "polaris.tile-server.conn", qos: .utility))
+    // Refuse the connection when the cap is saturated: MapLibre retries, and a
+    // dropped request is far cheaper than another blocked thread.
+    guard Self.connectionSlots.wait(timeout: .now() + 2) == .success else {
+      connection.cancel()
+      return
+    }
+
+    let slot = ConnectionSlot()
+    connection.stateUpdateHandler = { state in
+      switch state {
+      case .cancelled, .failed:
+        slot.release()
+      default:
+        break
+      }
+    }
+
+    connection.start(queue: Self.connectionQueue)
     receiveHeaders(connection, buffer: Data())
   }
 

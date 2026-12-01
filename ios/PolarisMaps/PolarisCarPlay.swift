@@ -1130,8 +1130,9 @@ final class CarPlayTemplateManager: NSObject, CPSearchTemplateDelegate,
 
   private func applyDashboardShortcuts() {
     guard let controller = dashboardController else { return }
-    // CarPlay displays at most two buttons; JS already caps the list at two.
-    controller.shortcutButtons = dashboardShortcuts.map { shortcut in
+    // CarPlay displays at most two buttons; JS already caps the list at two,
+    // but an out-of-contract call from JS must not reach the framework.
+    controller.shortcutButtons = dashboardShortcuts.prefix(2).map { shortcut in
       CPDashboardButton(
         titleVariants: [shortcut.title],
         subtitleVariants: [shortcut.subtitle],
@@ -1897,9 +1898,10 @@ final class CarPlayTemplateManager: NSObject, CPSearchTemplateDelegate,
   }
 
   private func presentAlert(_ alert: CPNavigationAlert) {
-    guard let template = mapTemplate else { return }
-    activeAlert = alert
-    template.present(navigationAlert: alert, animated: true)
+    // Every alert goes through the dismiss-then-present path: presenting while
+    // another alert is visible is a documented no-op (CPMapTemplate.h) and used
+    // to strand `activeAlert` on an alert the driver never saw.
+    replaceAlert(alert)
   }
 
   private func replaceAlert(_ alert: CPNavigationAlert) {

@@ -140,9 +140,10 @@ describe('CarPlay iOS configuration', () => {
       expect(nativeModule).toContain('Self.publishSceneDisconnectionIfNeeded()');
       expect(nativeModule).toContain('resolve(Self.isAnySceneConnected)');
       // Dashboard map survives a template-scene disconnect; the trip start no
-      // longer requires a template.
+      // longer requires a template, and a navigation session is only started
+      // for a trip that is actually on screen.
       expect(nativeModule).toContain('func detachTemplateScene()');
-      expect(nativeModule).toContain('if let template = mapTemplate {');
+      expect(nativeModule).toContain('if let template = mapTemplate,');
     }
   });
 
@@ -264,7 +265,7 @@ describe('CarPlay iOS configuration', () => {
       // Phone route-preview summary + banner text ride the start payload.
       expect(nativeModule).toContain('routeSummary');
       expect(nativeModule).toContain('displayInstruction');
-      expect(nativeModule).toContain('payload.routeSummary ??');
+      expect(nativeModule).toContain('payload.routeSummary');
       // Phone map style (dark/light, satellite) applied to the CarPlay map.
       expect(nativeModule).toContain('func updateMapStyle(_ json: String)');
       expect(nativeModule).toContain('func applyMapStyle(_ json: String)');
@@ -431,7 +432,8 @@ describe('CarPlay iOS configuration', () => {
     // JS subscribes to the report event and shares the same signed incident as
     // the phone's report panel.
     const manager = readRepoFile('src/services/carplay/carPlayManager.ts');
-    expect(manager).toContain("addListener('carPlayReportIncident', onReportIncident)");
+    expect(manager).toContain("'carPlayReportIncident',");
+    expect(manager).toContain("guardCarPlay('onReportIncident', onReportIncident)");
     expect(manager).toContain('reportIncident(position.lat, position.lng, type');
   });
 

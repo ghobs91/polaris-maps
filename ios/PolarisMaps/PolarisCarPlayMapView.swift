@@ -402,8 +402,12 @@ final class CarPlayMapViewHost: UIViewController, MLNMapViewDelegate {
     // A forced retry gets a fresh file name: re-assigning the same style URL
     // that previously failed to load is a no-op in MapLibre.
     let suffix = forceReload ? "-r\(styleReloadSerial)" : ""
+    // One file per host: the full-screen and dashboard hosts share the temp
+    // directory, and a retry on one host deleting the tag file the other host
+    // still has as its styleURL blanked that host's map.
+    let hostTag = String(UInt(bitPattern: ObjectIdentifier(self).hashValue) % 100_000)
     let url = FileManager.default.temporaryDirectory.appendingPathComponent(
-      "polaris-carplay-style-\(tag)\(suffix).json")
+      "polaris-carplay-style-\(hostTag)-\(tag)\(suffix).json")
     if url != lastStyleFileURL {
       guard let data = json.data(using: .utf8) else { return }
       do {
@@ -1504,12 +1508,24 @@ final class CarPlayMapViewHost: UIViewController, MLNMapViewDelegate {
 
   // MARK: MLNMapViewDelegate
 
+  deinit {
+    // Timers are retained by the run loop and only weakly reference the host,
+    // so a host dropped without `deactivate()` would leave a ticking no-op.
+    stopWatchdog()
+    stopFollowAnimation()
+  }
+
   func mapView(_ mapView: MLNMapView, didFinishLoading style: MLNStyle) {
     styleLoaded = true
     styleLoadFailed = false
     styleRetryCount = 0
     rebuildRouteLayers()
     rebuildIncidentLayers()
+    // A style swap drops every source and layer, and `rebuildVehicleMarkers()`
+    // was only reachable through `rebuildRouteLayers()`, which returns early
+    // when no route is set — so swapping style while parked lost the puck for
+    // the rest of the session.
+    rebuildVehicleMarkers()
   }
 
   func mapViewDidFailLoadingMap(_ mapView: MLNMapView, withError error: Error) {
@@ -1517,8 +1533,11 @@ final class CarPlayMapViewHost: UIViewController, MLNMapViewDelegate {
     // layers can still be added and will paint if tiles arrive later. The
     // watchdog retries the style itself (a cold-launch fetch can be aborted
     // while the phone app is suspended).
+    //
+    // `styleLoaded` deliberately stays false: on a failed load MapLibre sets
+    // `style` to nil (MLNMapView.h), so treating the style as usable made a
+    // nil-style mutation one dropped guard away from terminating the app.
     styleLoadFailed = true
-    styleLoaded = true
     rebuildRouteLayers()
     rebuildIncidentLayers()
   }

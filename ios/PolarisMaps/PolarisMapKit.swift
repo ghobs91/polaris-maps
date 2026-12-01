@@ -401,6 +401,12 @@ class PolarisMapKit: NSObject {
     var prevLat = 0
     var prevLng = 0
     for coord in coordinates {
+      // `Int(Double)` traps on NaN/±Inf, and MapKit can hand back an invalid
+      // coordinate for a failed geocode. Skip the vertex; never trap.
+      guard
+        coord.latitude.isFinite, coord.longitude.isFinite,
+        abs(coord.latitude) <= 90, abs(coord.longitude) <= 180, precision.isFinite, precision > 0
+      else { continue }
       let lat = Int((coord.latitude * precision).rounded())
       let lng = Int((coord.longitude * precision).rounded())
       encoded += encodeValue(lat - prevLat)

@@ -61,6 +61,19 @@ class PolarisValhalla: NSObject {
                 return
             }
 
+            // A non-finite or out-of-range waypoint used to travel straight into
+            // Valhalla, then trap in `Int(_:)` while the response shape was
+            // re-encoded (`encodePolyline6`). RN bridges a JS NaN as a real NaN
+            // NSNumber, so this is reachable from a single bad fix.
+            guard Self.hasValidWaypoints(waypoints) else {
+                reject(
+                    "VALHALLA_INVALID_WAYPOINT",
+                    "Valhalla route requested with a non-finite or out-of-range waypoint.",
+                    nil
+                )
+                return
+            }
+
             do {
                 let request = self.buildRouteRequest(waypoints: waypoints, costing: costing as String, options: options)
                 let (response, extras) = try self.routeWithExtras(valhalla, request: request)
@@ -86,6 +99,18 @@ class PolarisValhalla: NSObject {
                 let fromLng = (currentPosition["lng"] as? NSNumber)?.doubleValue ?? 0
                 let toLat = (destination["lat"] as? NSNumber)?.doubleValue ?? 0
                 let toLng = (destination["lng"] as? NSNumber)?.doubleValue ?? 0
+
+                guard
+                    Self.isValidCoordinate(lat: fromLat, lng: fromLng),
+                    Self.isValidCoordinate(lat: toLat, lng: toLng)
+                else {
+                    reject(
+                        "VALHALLA_INVALID_WAYPOINT",
+                        "Reroute requested with a non-finite or out-of-range position or destination.",
+                        nil
+                    )
+                    return
+                }
 
                 let request = RouteRequest(
                     locations: [
@@ -142,6 +167,23 @@ class PolarisValhalla: NSObject {
         }
     }
 
+    /// A coordinate that can be routed: finite and inside the valid ranges.
+    private static func isValidCoordinate(lat: Double, lng: Double) -> Bool {
+        lat.isFinite && lng.isFinite && abs(lat) <= 90 && abs(lng) <= 180
+    }
+
+    /// Every waypoint must carry a usable coordinate; a shorter list than two
+    /// cannot produce a route anyway.
+    private static func hasValidWaypoints(_ waypoints: NSArray) -> Bool {
+        let valid = waypoints.filter { wp in
+            guard let dict = wp as? NSDictionary else { return false }
+            let lat = (dict["lat"] as? NSNumber)?.doubleValue ?? 0
+            let lng = (dict["lng"] as? NSNumber)?.doubleValue ?? 0
+            return isValidCoordinate(lat: lat, lng: lng)
+        }
+        return valid.count >= 2
+    }
+
     // MARK: - Private Helpers
 
     private func buildRouteRequest(waypoints: NSArray, costing: String, options: NSDictionary?) -> RouteRequest {
@@ -149,6 +191,9 @@ class PolarisValhalla: NSObject {
             guard let dict = wp as? NSDictionary else { return nil }
             let lat = (dict["lat"] as? NSNumber)?.doubleValue ?? 0
             let lng = (dict["lng"] as? NSNumber)?.doubleValue ?? 0
+            // Defence in depth: callers reject first, but a coordinate that is
+            // not a real place must never reach the engine.
+            guard Self.isValidCoordinate(lat: lat, lng: lng) else { return nil }
             return RoutingWaypoint(lat: lat, lon: lng)
         }
 
@@ -344,15 +389,17 @@ class PolarisValhalla: NSObject {
         var coords: [(Double, Double)] = []
         var index = encoded.unicodeScalars.startIndex
         let end = encoded.unicodeScalars.endIndex
-        var lat = 0
-        var lng = 0
+        // Int64 accumulators: a corrupt shape must not overflow-trap.
+        var lat: Int64 = 0
+        var lng: Int64 = 0
         let factor = 1_000_000.0
-        func nextDelta() -> Int? {
-            var shift = 0
-            var result = 0
+        func nextDelta() -> Int64? {
+            var shift: Int64 = 0
+            var result: Int64 = 0
             while index < end {
-                let byte = Int(encoded.unicodeScalars[index].value) - 63
+                let byte = Int64(encoded.unicodeScalars[index].value) - 63
                 index = encoded.unicodeScalars.index(after: index)
+                guard byte >= 0, byte < 0x40, shift < 60 else { return nil }
                 result |= (byte & 0x1f) << shift
                 shift += 5
                 if byte < 0x20 {
@@ -363,9 +410,16 @@ class PolarisValhalla: NSObject {
         }
         while true {
             guard let dLat = nextDelta(), let dLng = nextDelta() else { break }
-            lat += dLat
-            lng += dLng
-            coords.append((Double(lng) / factor, Double(lat) / factor))
+            let (nextLat, latOverflow) = lat.addingReportingOverflow(dLat)
+            let (nextLng, lngOverflow) = lng.addingReportingOverflow(dLng)
+            guard !latOverflow, !lngOverflow else { break }
+            lat = nextLat
+            lng = nextLng
+            let latitude = Double(lat) / factor
+            let longitude = Double(lng) / factor
+            guard latitude.isFinite, longitude.isFinite, abs(latitude) <= 90 else { break }
+            coords.append((longitude, latitude))
+            if coords.count >= 50_000 { break }
         }
         return coords
     }
@@ -385,6 +439,12 @@ class PolarisValhalla: NSObject {
             out.append(Character(UnicodeScalar(val + 63)!))
         }
         for (lon, lat) in coords {
+            // `Int(Double)` traps on NaN/±Inf. Skip rather than trap: one lost
+            // vertex is a rendering glitch, a trap is a process kill.
+            guard lat.isFinite, lon.isFinite, abs(lat) <= 90, abs(lon) <= 180 else {
+                NSLog("[Valhalla] rejected non-finite coordinate in route shape")
+                continue
+            }
             let latE = Int((lat * factor).rounded())
             let lngE = Int((lon * factor).rounded())
             enc(latE - prevLat)

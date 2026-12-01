@@ -24,6 +24,11 @@ final class PolarisPmtilesArchive {
     case tileIdOutOfRange
     case shortRead(offset: UInt64, got: Int, want: Int)
     case inflateFailed(Int32)
+    /// Header describes a section outside the file, or one that cannot be
+    /// trusted (also used for overflow-safe offset arithmetic).
+    case badSection(String)
+    /// A directory claims more entries than the payload can possibly hold.
+    case badDirectoryCount(UInt64)
 
     var errorDescription: String? {
       switch self {
@@ -37,6 +42,8 @@ final class PolarisPmtilesArchive {
       case .shortRead(let offset, let got, let want):
         return "pmtiles: short read at \(offset) (\(got)/\(want))"
       case .inflateFailed(let status): return "pmtiles: inflate failed (\(status))"
+      case .badSection(let what): return "pmtiles: invalid \(what)"
+      case .badDirectoryCount(let count): return "pmtiles: implausible directory count \(count)"
       }
     }
   }
@@ -72,10 +79,19 @@ final class PolarisPmtilesArchive {
   let path: String
   private let handle: FileHandle
   private let header: Header
+  /// Real on-disk size, captured once. Every offset/length lifted from the
+  /// header is checked against it before it is used, so a truncated or
+  /// half-rewritten pack throws instead of trapping in the Swift runtime.
+  private let fileSize: UInt64
   private var rootEntries: [Entry]?
   /// Leaf directories are read once per archive and cached: a viewport touches
-  /// the same handful of leaves repeatedly while panning.
+  /// the same handful of leaves repeatedly while panning. Bounded — an
+  /// unbounded map kept every leaf a long drive crossed resident.
   private var leafCache: [UInt64: [Entry]] = [:]
+  private static let maxCachedLeaves = 64
+  /// A nameless sanity limit: directory entry counts are read from the file, so
+  /// a corrupt count must not reach `reserveCapacity`/`Int(_:)`.
+  private static let maxDirectoryEntries: UInt64 = 4_000_000
   private let lock = NSLock()
 
   init(path: String) throws {
@@ -85,7 +101,28 @@ final class PolarisPmtilesArchive {
     }
     self.handle = handle
     let head = try Self.readExactly(handle, offset: 0, length: UInt64(Self.headerSize))
-    self.header = try Self.parseHeader(head)
+    let parsed = try Self.parseHeader(head)
+    let size = handle.seekToEndOfFile()
+    try Self.validate(parsed, fileSize: size)
+    self.header = parsed
+    self.fileSize = size
+  }
+
+  /// Reject header fields that cannot describe this file. Called once at open:
+  /// a bad pack used to be accepted here and then trap on the first `tile()`
+  /// call (uncatchable Swift overflow/subscript/malloc failure in a queue).
+  static func validate(_ header: Header, fileSize: UInt64) throws {
+    func fits(_ offset: UInt64, _ length: UInt64, _ what: String) throws {
+      let (end, overflow) = offset.addingReportingOverflow(length)
+      guard !overflow else { throw PmtilesError.badSection(what) }
+      guard end <= fileSize else { throw PmtilesError.badSection(what) }
+    }
+    try fits(header.rootDirOffset, header.rootDirLength, "root directory")
+    try fits(header.leafDirsOffset, header.leafDirsLength, "leaf directories")
+    try fits(header.tileDataOffset, header.tileDataLength, "tile data")
+    guard header.minZoom <= header.maxZoom else {
+      throw PmtilesError.badSection("zoom range \(header.minZoom)...\(header.maxZoom)")
+    }
   }
 
   deinit {
@@ -124,7 +161,9 @@ final class PolarisPmtilesArchive {
     )
   }
 
-  var zoomRange: ClosedRange<UInt8> { header.minZoom...header.maxZoom }
+  var zoomRange: ClosedRange<UInt8>? {
+    header.minZoom <= header.maxZoom ? header.minZoom...header.maxZoom : nil
+  }
 
   // ── Tile lookup ───────────────────────────────────────────────────
 
@@ -153,12 +192,11 @@ final class PolarisPmtilesArchive {
         if let cached = leafCache[entry.offset] {
           leafEntries = cached
         } else {
-          let raw = try Self.readExactly(
-            handle,
-            offset: header.leafDirsOffset + entry.offset,
-            length: entry.length
-          )
+          let (leafStart, overflow) = header.leafDirsOffset.addingReportingOverflow(entry.offset)
+          guard !overflow else { throw PmtilesError.badSection("leaf offset") }
+          let raw = try Self.readExactly(handle, offset: leafStart, length: entry.length)
           leafEntries = try Self.parseDirectory(try Self.decompress(raw, header.internalCompression))
+          if leafCache.count >= Self.maxCachedLeaves { leafCache.removeAll(keepingCapacity: true) }
           leafCache[entry.offset] = leafEntries
         }
         entries = leafEntries
@@ -166,11 +204,10 @@ final class PolarisPmtilesArchive {
       }
 
       // A runLength > 0 entry shares one blob across consecutive tile ids.
-      let raw = try Self.readExactly(
-        handle,
-        offset: header.tileDataOffset + entry.offset,
-        length: entry.length
-      )
+      guard entry.length <= fileSize else { throw PmtilesError.badSection("tile length") }
+      let (tileStart, overflow) = header.tileDataOffset.addingReportingOverflow(entry.offset)
+      guard !overflow else { throw PmtilesError.badSection("tile offset") }
+      let raw = try Self.readExactly(handle, offset: tileStart, length: entry.length)
       if entry.length == 0 { return Data() }  // explicit empty tile
       return try Self.decompress(raw, header.tileCompression)
     }
@@ -184,6 +221,7 @@ final class PolarisPmtilesArchive {
   /// scanning for the first match returns the wrong leaf for every tile past
   /// the first one, which silently loses most of a large archive.
   static func findEntry(_ entries: [Entry], _ tileId: UInt64) -> Entry? {
+    guard !entries.isEmpty else { return nil }
     var low = 0
     var high = entries.count - 1
     var best = -1
@@ -199,7 +237,10 @@ final class PolarisPmtilesArchive {
     guard best >= 0 else { return nil }
     let entry = entries[best]
     if entry.runLength == 0 { return entry }
-    return tileId < entry.tileId + entry.runLength ? entry : nil
+    // Overflow-safe: a corrupt run length must not trap.
+    let (end, overflow) = entry.tileId.addingReportingOverflow(entry.runLength)
+    if overflow { return entry }
+    return tileId < end ? entry : nil
   }
 
   // ── Varints ───────────────────────────────────────────────────────
@@ -225,21 +266,31 @@ final class PolarisPmtilesArchive {
   /// offsets (offsets are 1-based, with 0 meaning "immediately after previous").
   static func parseDirectory(_ data: Data) throws -> [Entry] {
     let bytes = [UInt8](data)
-    var (count, pos) = try readVarint(bytes, 0)
+    let (count, startPos) = try readVarint(bytes, 0)
+    var pos = startPos
+    // Every entry contributes at least one varint byte per section, so a count
+    // larger than the payload is corrupt. Checked before any `Int(_:)`
+    // conversion or `reserveCapacity`, both of which trap on absurd values.
+    guard count <= maxDirectoryEntries, count <= UInt64(bytes.count) else {
+      throw PmtilesError.badDirectoryCount(count)
+    }
+    let capacity = Int(count)
     var tileIds: [UInt64] = []
-    tileIds.reserveCapacity(Int(count))
+    tileIds.reserveCapacity(capacity)
     var lastId: UInt64 = 0
     var i: UInt64 = 0
     while i < count {
       let (delta, next) = try readVarint(bytes, pos)
       pos = next
-      lastId += delta
+      let (sum, overflow) = lastId.addingReportingOverflow(delta)
+      guard !overflow else { throw PmtilesError.badDirectoryCount(count) }
+      lastId = sum
       tileIds.append(lastId)
       i += 1
     }
 
     var runLengths: [UInt64] = []
-    runLengths.reserveCapacity(Int(count))
+    runLengths.reserveCapacity(capacity)
     i = 0
     while i < count {
       let (value, next) = try readVarint(bytes, pos)
@@ -249,7 +300,7 @@ final class PolarisPmtilesArchive {
     }
 
     var lengths: [UInt64] = []
-    lengths.reserveCapacity(Int(count))
+    lengths.reserveCapacity(capacity)
     i = 0
     while i < count {
       let (value, next) = try readVarint(bytes, pos)
@@ -259,16 +310,30 @@ final class PolarisPmtilesArchive {
     }
 
     var entries: [Entry] = []
-    entries.reserveCapacity(Int(count))
+    entries.reserveCapacity(capacity)
     var lastOffset: UInt64 = 0
     i = 0
     while i < count {
       let (value, next) = try readVarint(bytes, pos)
       pos = next
-      let offset = value == 0 ? lastOffset + (i > 0 ? lengths[Int(i) - 1] : 0) : value - 1
+      let index = Int(i)
+      let offset: UInt64
+      if value == 0 {
+        let previous: UInt64 = index > 0 ? lengths[index - 1] : 0
+        let (sum, overflow) = lastOffset.addingReportingOverflow(previous)
+        guard !overflow else { throw PmtilesError.badDirectoryCount(count) }
+        offset = sum
+      } else {
+        offset = value - 1
+      }
       lastOffset = offset
       entries.append(
-        Entry(tileId: tileIds[Int(i)], offset: offset, length: lengths[Int(i)], runLength: runLengths[Int(i)])
+        Entry(
+          tileId: tileIds[index],
+          offset: offset,
+          length: lengths[index],
+          runLength: runLengths[index]
+        )
       )
       i += 1
     }
