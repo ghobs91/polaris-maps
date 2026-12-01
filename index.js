@@ -14,6 +14,14 @@ import 'react-native-url-polyfill/auto';
 // the browser authorization step. Must load before the app's @atproto code.
 import './src/polyfills/abortSignal';
 
+// Log any uncaught JS error through the diagnostics pipeline instead of letting
+// the default handler kill a release build. Installed here, before the router
+// mounts, so errors from native-invoked callbacks (RAF, location watchers,
+// emitters) during navigation are captured. Idempotent.
+import { installGlobalErrorHandler } from './src/services/diagnostics/globalErrorHandler';
+
+installGlobalErrorHandler();
+
 // Register the iOS background-location task in the global scope. expo-task-manager
 // requires tasks to be defined when the JS bundle loads — on a headless launch
 // (iOS relaunching the app to deliver a location fix) the Expo Router root is not

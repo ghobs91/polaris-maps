@@ -7,6 +7,29 @@ import type {
 } from '../models/traffic';
 import type { TrafficSourceBreakdown } from '../models/trafficHistory';
 
+/**
+ * How long a mesh segment stays in `segmentTraffic` without a fresh probe.
+ *
+ * The mesh broadcasts its whole aggregate on a 3 s cadence and this map used to
+ * keep every segment it ever saw, so a long drive grew it without bound — and
+ * every refresh turns the map into `normalizedSegments`, so the growth fed
+ * straight into the per-route match scan. Ten minutes is well past the 5-minute
+ * probe window: a segment with no update in that time is no longer observed by
+ * anyone nearby.
+ */
+export const SEGMENT_RETENTION_MS = 10 * 60 * 1000;
+
+/**
+ * Timestamps on mesh traffic are epoch **seconds** (`trafficAggregator`), while
+ * some producers hand the store epoch milliseconds. Normalise before comparing.
+ * Anything below this bound cannot be a millisecond timestamp this century.
+ */
+const MILLIS_THRESHOLD = 1e12;
+
+function toEpochMillis(timestamp: number): number {
+  return timestamp < MILLIS_THRESHOLD ? timestamp * 1000 : timestamp;
+}
+
 interface TrafficState {
   segmentTraffic: Record<string, AggregatedTrafficState>;
   activeSubscriptionCount: number;
@@ -105,7 +128,56 @@ export const useTrafficStore = create<TrafficState>()((set) => ({
     }),
   bulkUpdateSegments: (states) =>
     set((prev) => {
-      const updated = { ...prev.segmentTraffic };
+      const current = prev.segmentTraffic;
+      const cutoff = Date.now() - SEGMENT_RETENTION_MS;
+
+      // One pass over the existing map for the count, the newest timestamp and
+      // how many entries have aged out.
+      let currentCount = 0;
+      let newestCurrent = 0;
+      let staleCount = 0;
+      for (const segmentId in current) {
+        const entry = current[segmentId];
+        currentCount += 1;
+        const updatedAt = toEpochMillis(entry.lastUpdated);
+        if (updatedAt > newestCurrent) newestCurrent = updatedAt;
+        if (updatedAt < cutoff) staleCount += 1;
+      }
+
+      let newestIncoming = 0;
+      for (const s of states) {
+        const updatedAt = toEpochMillis(s.lastUpdated);
+        if (updatedAt > newestIncoming) newestIncoming = updatedAt;
+      }
+
+      // Nothing new arrived and nothing aged out: the mesh re-broadcasts an
+      // unchanged snapshot every 3 s, so return the state object untouched.
+      // (Object.is short-circuits before zustand notifies any subscriber.)
+      // Count + newest timestamp are the O(1) gate; the per-id compare keeps a
+      // same-size, same-newest replacement set from being mistaken for a no-op.
+      if (!(staleCount > 0 || currentCount !== states.length || newestIncoming !== newestCurrent)) {
+        let unchanged = true;
+        for (const s of states) {
+          const entry = current[s.segmentId];
+          if (
+            entry === undefined ||
+            entry.lastUpdated !== s.lastUpdated ||
+            entry.avgSpeedMph !== s.avgSpeedMph ||
+            entry.sampleCount !== s.sampleCount ||
+            entry.congestionLevel !== s.congestionLevel
+          ) {
+            unchanged = false;
+            break;
+          }
+        }
+        if (unchanged) return prev;
+      }
+
+      const updated: Record<string, AggregatedTrafficState> = {};
+      for (const segmentId in current) {
+        const entry = current[segmentId];
+        if (toEpochMillis(entry.lastUpdated) >= cutoff) updated[segmentId] = entry;
+      }
       for (const s of states) {
         updated[s.segmentId] = s;
       }

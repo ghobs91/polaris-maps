@@ -80,10 +80,8 @@ import { decodePolyline } from '../../utils/polyline';
 import { useTrafficStore } from '../../stores/trafficStore';
 import { fetchRouteTrafficImmediate } from '../../services/traffic/trafficFlowService';
 import { useSettingsStore } from '../../stores/settingsStore';
-import {
-  averageRouteTrafficColor,
-  ETA_COLOR_GREEN,
-} from '../../services/traffic/routeTrafficService';
+import { ETA_COLOR_GREEN } from '../../services/traffic/routeTrafficService';
+import { getRouteTrafficColor } from '../../services/traffic/routeTrafficCache';
 import type { GeocodingEntry } from '../../models/geocoding';
 import type { ParkAndRideResult } from '../../services/routing/parkAndRideService';
 import {
@@ -697,11 +695,14 @@ export function FloatingSearchPanel({
   const routePreviewCosting = useNavigationStore((s) => s.routePreviewCosting);
   const normalizedSegments = useTrafficStore((s) => s.normalizedSegments);
 
+  // Shared with the map layer, CarPlay and the ETA readout via the route
+  // traffic cache — the scan only reruns when the route or the feed changes.
+  const routePreviewGeometry = routePreview?.geometry ?? '';
   const routePreviewEtaColor = useMemo(() => {
-    if (!routePreview || normalizedSegments.length === 0) return ETA_COLOR_GREEN;
-    const coords = decodePolyline(routePreview.geometry);
-    return averageRouteTrafficColor(coords, normalizedSegments);
-  }, [routePreview, normalizedSegments]);
+    if (routePreviewGeometry.length === 0 || normalizedSegments.length === 0)
+      return ETA_COLOR_GREEN;
+    return getRouteTrafficColor(routePreviewGeometry, normalizedSegments).color;
+  }, [routePreviewGeometry, normalizedSegments]);
   const routePreviewWaypoints = useNavigationStore((s) => s.routePreviewWaypoints);
   const setRoutePreviewWaypoints = useNavigationStore((s) => s.setRoutePreviewWaypoints);
   const transitDirectionsActive = useTransitStore((s) => s.directionsActive);

@@ -7,6 +7,9 @@ import {
   isOffRoute,
   OFF_ROUTE_THRESHOLD_METERS,
   OFF_ROUTE_CONSECUTIVE_COUNT,
+  routeBearingAt,
+  routePointAt,
+  haversineMetersLngLat,
 } from '../../src/utils/routeSnap';
 
 describe('routeSnap', () => {
@@ -289,6 +292,60 @@ describe('routeSnap', () => {
 
     it('returns false when count is 0', () => {
       expect(isOffRoute(100, 0)).toBe(false);
+    });
+  });
+
+  describe('routePointAt', () => {
+    const coords: [number, number][] = [
+      [-74, 40],
+      [-74.001, 40],
+    ];
+
+    it('returns the vertex at a valid index', () => {
+      expect(routePointAt(coords, 1)).toEqual([-74.001, 40]);
+    });
+
+    it('returns null past the end of a shortened route', () => {
+      // A reroute can shorten the array while a native callback still holds the
+      // old index; that must be "nothing to compute", never a throw.
+      expect(routePointAt(coords, 7)).toBeNull();
+    });
+
+    it('returns null for a negative or non-integer index', () => {
+      expect(routePointAt(coords, -1)).toBeNull();
+      expect(routePointAt(coords, 0.5)).toBeNull();
+    });
+  });
+
+  describe('routeBearingAt', () => {
+    const coords: [number, number][] = [
+      [-74, 40],
+      [-74, 40.01],
+    ];
+
+    it('matches computeBearing for the same pair', () => {
+      expect(routeBearingAt(coords, 0)).toBeCloseTo(computeBearing(coords[0], coords[1]), 10);
+    });
+
+    it('returns null when the segment start is missing', () => {
+      expect(routeBearingAt(coords, 5)).toBeNull();
+    });
+
+    it('returns null when only the segment end is missing', () => {
+      // Last vertex: there is no `index + 1`, so no bearing can be computed.
+      expect(routeBearingAt(coords, coords.length - 1)).toBeNull();
+    });
+
+    it('returns null for an empty route', () => {
+      expect(routeBearingAt([], 0)).toBeNull();
+    });
+  });
+
+  describe('haversineMetersLngLat', () => {
+    it('matches haversineMeters exactly', () => {
+      const a: [number, number] = [-74.0059, 40.7128];
+      const b: [number, number] = [-73.9857, 40.7484];
+      expect(haversineMetersLngLat(a[0], a[1], b[0], b[1])).toBe(haversineMeters(a, b));
     });
   });
 });

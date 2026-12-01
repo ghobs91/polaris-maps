@@ -29,12 +29,8 @@ import { formatDistance } from '../../utils/units';
 import { resolveMapStyle } from '../../components/map/mapStyleResolver';
 import { applyNavigationFocus } from '../map/navFocusStyle';
 import { getDeviceLanguage } from '../map/labelLanguage';
-import {
-  averageRouteTrafficColor,
-  ETA_COLOR_GREEN,
-  ETA_COLOR_ORANGE,
-  ETA_COLOR_RED,
-} from '../traffic/routeTrafficService';
+import { ETA_COLOR_GREEN, ETA_COLOR_ORANGE, ETA_COLOR_RED } from '../traffic/routeTrafficService';
+import { clearRouteTrafficCache, getRouteTrafficColor } from '../traffic/routeTrafficCache';
 import { decodePolyline } from '../../utils/polyline';
 import { getFavorites, subscribeFavorites } from '../favorites/favoritesService';
 import type { FavoriteKind, FavoriteLocation } from '../favorites/favoritesService';
@@ -196,16 +192,13 @@ function isUsableRoute(route: ValhallaRoute | null | undefined): route is Valhal
 /**
  * `averageRouteTrafficColor` decodes the route and rescans every traffic
  * segment (O(N·M·K)). Called on the per-fix sync that was 7–136 ms each. The
- * inputs only change when the route object or the traffic array identity
- * changes, so a tiny identity LRU makes the repeated calls free while keeping
- * the exact same thresholds and output.
+ * shared route-traffic cache keys on (geometry, segments array identity) — the
+ * exact inputs it depends on — so repeated calls are free while the exact same
+ * thresholds and output are kept. Hits/misses are still counted for the CarPlay
+ * diagnostics overlay.
  */
-const ETA_COLOR_MEMO_SIZE = 4;
-const etaColorMemo: { geometry: string; segments: NormalizedTrafficSegment[]; color: string }[] =
-  [];
-
 function clearEtaColorMemo(): void {
-  etaColorMemo.length = 0;
+  clearRouteTrafficCache();
 }
 
 function memoizedAverageRouteTrafficColor(
@@ -218,22 +211,14 @@ function memoizedAverageRouteTrafficColor(
     recordEtaColorMemoHit();
     return ETA_COLOR_GREEN;
   }
-  for (const entry of etaColorMemo) {
-    if (entry.geometry === usableGeometry && entry.segments === usableSegments) {
-      recordEtaColorMemoHit();
-      return entry.color;
-    }
-  }
   const started = nowMs();
-  const color = averageRouteTrafficColor(decodePolyline(usableGeometry), usableSegments);
+  const result = getRouteTrafficColor(usableGeometry, usableSegments);
+  if (result.cached) {
+    recordEtaColorMemoHit();
+    return result.color;
+  }
   recordEtaColorRescan(nowMs() - started);
-  etaColorMemo.unshift({
-    geometry: usableGeometry,
-    segments: usableSegments,
-    color,
-  });
-  if (etaColorMemo.length > ETA_COLOR_MEMO_SIZE) etaColorMemo.pop();
-  return color;
+  return result.color;
 }
 
 /**

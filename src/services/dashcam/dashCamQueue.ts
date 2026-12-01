@@ -1,7 +1,6 @@
 import * as FileSystem from 'expo-file-system/legacy';
 import { getDatabase } from '../database/init';
 import type { DashCamClip, DashCamRetention, DashCamTotals } from '../../models/dashCam';
-import { planDashCamPrune } from './dashCamRetention';
 
 const ROOT_DIR = `${FileSystem.documentDirectory}dashcam/`;
 
@@ -44,10 +43,24 @@ export async function insertDashCamClip(clip: DashCamClip): Promise<void> {
 }
 
 /** Newest first, for the recordings list. */
-export async function listDashCamClips(): Promise<DashCamClip[]> {
+export async function listDashCamClips(limit?: number): Promise<DashCamClip[]> {
+  const db = await getDatabase();
+  const rows =
+    limit == null
+      ? await db.getAllAsync<ClipRow>('SELECT * FROM dashcam_clips ORDER BY started_at DESC')
+      : await db.getAllAsync<ClipRow>(
+          'SELECT * FROM dashcam_clips ORDER BY started_at DESC LIMIT ?',
+          [limit],
+        );
+  return rows.map(clipFromRow);
+}
+
+/** Oldest first, bounded — the order the retention plan deletes in. */
+async function listOldestDashCamClips(limit: number): Promise<DashCamClip[]> {
   const db = await getDatabase();
   const rows = await db.getAllAsync<ClipRow>(
-    'SELECT * FROM dashcam_clips ORDER BY started_at DESC',
+    'SELECT * FROM dashcam_clips ORDER BY started_at ASC LIMIT ?',
+    [limit],
   );
   return rows.map(clipFromRow);
 }
@@ -86,16 +99,51 @@ export async function deleteAllDashCamClips(): Promise<number> {
 }
 
 /**
+ * Rows read per prune pass while the buffer is over budget. A batch is only
+ * fetched when it has to be deleted from (or when it contains the clip that
+ * brings the buffer back under the caps), so the scan is bounded by what the
+ * retention plan can actually remove — not by the size of the table.
+ */
+const PRUNE_BATCH_SIZE = 32;
+
+/** A non-positive cap means "no limit" rather than "delete everything". */
+function pruneLimits(retention: DashCamRetention): { maxBytes: number; maxMs: number } {
+  return {
+    maxMs: retention.maxMinutes > 0 ? retention.maxMinutes * 60_000 : Number.POSITIVE_INFINITY,
+    maxBytes: retention.maxBytes > 0 ? retention.maxBytes : Number.POSITIVE_INFINITY,
+  };
+}
+
+/**
  * Drops the oldest clips until the rolling buffer is under both caps. Called
  * after every segment so storage never exceeds the configured budget.
+ *
+ * This is `planDashCamPrune` applied incrementally: it starts from the table
+ * totals (one aggregate query, no row reads) and walks the oldest clips in
+ * small batches, deleting each one the plan would drop and stopping the moment
+ * the buffer fits again. The old version selected every row of the table on
+ * every recorded segment just to throw almost all of them away.
  */
 export async function pruneDashCamClips(retention: DashCamRetention): Promise<number> {
-  const clips = await listDashCamClips();
-  const plan = planDashCamPrune(clips, retention);
-  for (const clip of plan.drop) {
-    await deleteDashCamClip(clip);
+  const { maxBytes, maxMs } = pruneLimits(retention);
+  const totals = await getDashCamTotals();
+  let bytes = totals.bytes;
+  let durationMs = totals.durationMs;
+  let removed = 0;
+
+  while (bytes > maxBytes || durationMs > maxMs) {
+    const batch = await listOldestDashCamClips(PRUNE_BATCH_SIZE);
+    if (batch.length === 0) break;
+    for (const clip of batch) {
+      bytes -= clip.bytes;
+      durationMs -= clip.durationMs;
+      await deleteDashCamClip(clip);
+      removed += 1;
+      if (bytes <= maxBytes && durationMs <= maxMs) return removed;
+    }
   }
-  return plan.drop.length;
+
+  return removed;
 }
 
 /**

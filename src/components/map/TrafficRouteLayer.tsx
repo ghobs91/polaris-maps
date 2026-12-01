@@ -1,13 +1,15 @@
 import React, { useMemo } from 'react';
 import MapLibreGL from '@maplibre/maplibre-react-native';
 import {
-  buildRouteTrafficGeoJSON,
   splitTrafficAtDistance,
   DEFAULT_ROUTE_COLOR,
   type TrafficFeatureCollection,
 } from '../../services/traffic/routeTrafficService';
+import {
+  getRouteCoordinates,
+  getRouteTrafficGeoJSON,
+} from '../../services/traffic/routeTrafficCache';
 import { useTrafficStore } from '../../stores/trafficStore';
-import { decodePolyline } from '../../utils/polyline';
 import { useTheme } from '../../contexts/ThemeContext';
 import {
   buildRibbon,
@@ -64,8 +66,8 @@ export function TrafficRouteLayer({
   const normalizedSegments = useTrafficStore((s) => s.normalizedSegments);
   const { isDark } = useTheme();
 
-  // Decode once for the fallback plain line
-  const coordinates = useMemo(() => decodePolyline(geometry), [geometry]);
+  // Decode once for the fallback plain line (shared with the traffic build)
+  const coordinates = useMemo(() => getRouteCoordinates(geometry), [geometry]);
 
   const split = useMemo(
     () => (navigationMode ? splitRouteAtRemaining(coordinates, remainingDistanceMeters) : null),
@@ -84,19 +86,20 @@ export function TrafficRouteLayer({
   // Build traffic-colored GeoJSON from store segments (reactive) for the whole
   // route — matching every point against every traffic segment is expensive, so
   // it runs only when the route or the traffic data changes, never on the
-  // position stream. The driven stretch is carved out of this collection below.
+  // position stream, and is shared with the ETA readout and CarPlay. The driven
+  // stretch is carved out of this collection below.
   const trafficGeoJSON: TrafficFeatureCollection | null = useMemo(() => {
     if (normalizedSegments.length === 0) {
       if (__DEV__) console.log('[TrafficRouteLayer] no segments yet');
       return null;
     }
-    const result = buildRouteTrafficGeoJSON(coordinates, normalizedSegments);
+    const { collection, cached } = getRouteTrafficGeoJSON(geometry, normalizedSegments);
     if (__DEV__)
       console.log(
-        `[TrafficRouteLayer] ${normalizedSegments.length} segments → ${result.features.length} features; 1st color: ${result.features[0]?.properties.color}`,
+        `[TrafficRouteLayer] ${normalizedSegments.length} segments → ${collection.features.length} features; 1st color: ${collection.features[0]?.properties.color}${cached ? ' (cached)' : ''}`,
       );
-    return result.features.length > 0 ? result : null;
-  }, [coordinates, normalizedSegments]);
+    return collection.features.length > 0 ? collection : null;
+  }, [geometry, normalizedSegments]);
 
   const trafficSplit = useMemo(
     () =>

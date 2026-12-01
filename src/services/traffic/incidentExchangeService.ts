@@ -126,7 +126,21 @@ export function loadPersistedIncidents(): void {
 
 function sweepExpiredIncidents(): void {
   useTrafficStore.getState().pruneExpiredIncidents(Date.now());
+  // The dedupe set grew by one id per accepted report and never shrank. An
+  // expired id can be forgotten: `acceptIncident` rejects expired incidents
+  // before it consults the set, so a replay of one still cannot land twice.
+  pruneSeenIncidentIds(useTrafficStore.getState().incidents);
   persistIncidents();
+}
+
+/** Drop dedupe ids that no longer correspond to a live incident. */
+function pruneSeenIncidentIds(liveIncidents: ReadonlyArray<TrafficIncident>): void {
+  if (seenIncidentIds.size === 0) return;
+  const live = new Set<string>();
+  for (const incident of liveIncidents) live.add(incident.id);
+  for (const id of seenIncidentIds) {
+    if (!live.has(id)) seenIncidentIds.delete(id);
+  }
 }
 
 /** Subscribe to both transports, restore persistence, and start the TTL sweep. */

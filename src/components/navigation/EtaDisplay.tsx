@@ -4,13 +4,10 @@ import { Ionicons } from '@expo/vector-icons';
 import { formatDistance, formatDuration } from '../../utils/units';
 import { useNavigationStore } from '../../stores/navigationStore';
 import { useTrafficStore } from '../../stores/trafficStore';
-import { decodePolyline } from '../../utils/polyline';
 import type { NextStop } from '../../utils/navigationStops';
 import { nav } from '../../constants/theme';
-import {
-  averageRouteTrafficColor,
-  ETA_COLOR_GREEN,
-} from '../../services/traffic/routeTrafficService';
+import { ETA_COLOR_GREEN } from '../../services/traffic/routeTrafficService';
+import { getRouteTrafficColor } from '../../services/traffic/routeTrafficCache';
 
 interface EtaDisplayProps {
   etaSeconds: number | null;
@@ -39,12 +36,14 @@ export function EtaDisplay({
   const activeRoute = useNavigationStore((s) => s.activeRoute);
   const normalizedSegments = useTrafficStore((s) => s.normalizedSegments);
 
-  // Compute overall traffic color from segments along the route
+  // Compute overall traffic color from segments along the route. The scan is
+  // memoised on (geometry, segments identity) and shared with the map layer and
+  // the CarPlay bridge, so switching screens or re-rendering costs nothing.
+  const activeGeometry = activeRoute?.geometry ?? '';
   const etaColor = useMemo(() => {
-    if (!activeRoute || normalizedSegments.length === 0) return ETA_COLOR_GREEN;
-    const coords = decodePolyline(activeRoute.geometry);
-    return averageRouteTrafficColor(coords, normalizedSegments);
-  }, [activeRoute, normalizedSegments]);
+    if (activeGeometry.length === 0 || normalizedSegments.length === 0) return ETA_COLOR_GREEN;
+    return getRouteTrafficColor(activeGeometry, normalizedSegments).color;
+  }, [activeGeometry, normalizedSegments]);
 
   // Route-wide traffic factor (live ÷ free-flow), reused to adjust the next
   // leg's ETA with the same data that drives the whole-trip estimate.

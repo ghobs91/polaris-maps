@@ -1,6 +1,6 @@
 import type { NormalizedTrafficSegment } from '../../models/traffic';
-import { buildRouteTrafficGeoJSON, DEFAULT_ROUTE_COLOR } from '../traffic/routeTrafficService';
-import { decodePolyline } from '../../utils/polyline';
+import { DEFAULT_ROUTE_COLOR } from '../traffic/routeTrafficService';
+import { getRouteTrafficGeoJSON } from '../traffic/routeTrafficCache';
 
 export interface CarPlayTrafficRange {
   /** Hex color (`#RRGGBB`) for the segment core. */
@@ -24,11 +24,14 @@ export function buildCarPlayTrafficRanges(
   geometry: string,
   segments: NormalizedTrafficSegment[],
 ): CarPlayTrafficRange[] | null {
-  const coords = decodePolyline(geometry);
-  if (coords.length < 2 || segments.length === 0) return null;
+  if (segments.length === 0) return null;
 
-  const geojson = buildRouteTrafficGeoJSON(coords, segments);
-  const { features } = geojson;
+  // Shared with the on-phone route layer and the ETA readout: the decode and
+  // the whole-route match are memoised on (geometry, segments identity).
+  const { collection, coordinates } = getRouteTrafficGeoJSON(geometry, segments);
+  if (coordinates.length < 2) return null;
+
+  const { features } = collection;
   if (features.length === 0) return null;
   if (features.length === 1 && features[0].properties.color === DEFAULT_ROUTE_COLOR) {
     return null;

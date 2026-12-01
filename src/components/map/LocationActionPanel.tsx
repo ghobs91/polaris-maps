@@ -25,10 +25,8 @@ import { seedRoutePreviewTrafficEta } from '../../services/traffic/routePreviewE
 import { colors, spacing, typography, borderRadius, shadow } from '../../constants/theme';
 import { formatDistance } from '../../utils/units';
 import { decodePolyline } from '../../utils/polyline';
-import {
-  averageRouteTrafficColor,
-  ETA_COLOR_GREEN,
-} from '../../services/traffic/routeTrafficService';
+import { ETA_COLOR_GREEN } from '../../services/traffic/routeTrafficService';
+import { getRouteTrafficColor } from '../../services/traffic/routeTrafficCache';
 import { fetchRouteTrafficImmediate } from '../../services/traffic/trafficFlowService';
 import { TransportModeSelector, type TransportMode } from './TransportModeSelector';
 import {
@@ -45,11 +43,14 @@ export function LocationActionPanel() {
   const routePreviewTrafficEta = useNavigationStore((s) => s.routePreviewTrafficEta);
   const normalizedSegments = useTrafficStore((s) => s.normalizedSegments);
 
+  // Shared with the map layer, CarPlay and the ETA readout via the route
+  // traffic cache — the scan only reruns when the route or the feed changes.
+  const routePreviewGeometry = routePreview?.geometry ?? '';
   const etaDisplayColor = useMemo(() => {
-    if (!routePreview || normalizedSegments.length === 0) return ETA_COLOR_GREEN;
-    const coords = decodePolyline(routePreview.geometry);
-    return averageRouteTrafficColor(coords, normalizedSegments);
-  }, [routePreview, normalizedSegments]);
+    if (routePreviewGeometry.length === 0 || normalizedSegments.length === 0)
+      return ETA_COLOR_GREEN;
+    return getRouteTrafficColor(routePreviewGeometry, normalizedSegments).color;
+  }, [routePreviewGeometry, normalizedSegments]);
   const setRoutePreview = useNavigationStore((s) => s.setRoutePreview);
   const clearRoutePreview = useNavigationStore((s) => s.clearRoutePreview);
   const startNavigation = useNavigationStore((s) => s.startNavigation);

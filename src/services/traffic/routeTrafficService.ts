@@ -30,11 +30,16 @@ export function congestionColor(ratio: number): string {
   return '#D50000'; // dark red — stopped / heavy delay
 }
 
+/** Squared Euclidean distance in degrees between two lng/lat scalars. */
+function distSqXY(px: number, py: number, qx: number, qy: number): number {
+  const dlng = px - qx;
+  const dlat = py - qy;
+  return dlng * dlng + dlat * dlat;
+}
+
 /** Squared Euclidean distance in degrees (avoids sqrt for comparisons). */
 function distSq(a: [number, number], b: [number, number]): number {
-  const dlng = a[0] - b[0];
-  const dlat = a[1] - b[1];
-  return dlng * dlng + dlat * dlat;
+  return distSqXY(a[0], a[1], b[0], b[1]);
 }
 
 /**
@@ -49,13 +54,27 @@ function bearingDeg(a: [number, number], b: [number, number]): number {
 }
 
 /**
- * Effective distance that penalizes segments whose direction differs
- * significantly from the route's direction. In dense urban grids, the
- * closest segment by pure distance may be on a parallel street with
- * completely different traffic conditions.
+ * Distance multiplier for segments whose direction differs significantly from
+ * the route's. In dense urban grids, the closest segment by pure distance may
+ * be on a parallel street with completely different traffic conditions.
  *
- * Returns the squared distance multiplied by a penalty factor when the
- * bearing difference exceeds 45°.
+ * A heading more than 45° off counts as four times as far (2× in linear
+ * distance terms), more than 20° as one and a half times.
+ */
+function bearingPenaltyFactor(routeBearing: number, segBearing: number): number {
+  const bearingDiff = Math.abs(routeBearing - segBearing);
+  const diff = Math.min(bearingDiff, 360 - bearingDiff);
+  // Strong penalty when directions differ by > 45° — effectively pushes
+  // the algorithm to prefer same-direction segments even if a cross-street
+  // segment is physically closer.
+  if (diff > 45) return 4;
+  if (diff > 20) return 1.5;
+  return 1;
+}
+
+/**
+ * Effective distance that penalizes segments whose direction differs
+ * significantly from the route's direction (see {@link bearingPenaltyFactor}).
  */
 function penalizedDistSq(
   mid: [number, number],
@@ -63,37 +82,37 @@ function penalizedDistSq(
   routeBearing: number,
   segBearing: number,
 ): number {
-  const dSq = distSq(mid, pt);
-  const bearingDiff = Math.abs(routeBearing - segBearing);
-  const diff = Math.min(bearingDiff, 360 - bearingDiff);
-  // Strong penalty when directions differ by > 45° — effectively pushes
-  // the algorithm to prefer same-direction segments even if a cross-street
-  // segment is physically closer.
-  if (diff > 45) {
-    return dSq * 4; // 2x in linear distance terms
-  }
-  if (diff > 20) {
-    return dSq * 1.5;
-  }
-  return dSq;
+  return distSq(mid, pt) * bearingPenaltyFactor(routeBearing, segBearing);
 }
 
 /**
- * Minimum squared distance from point p to line segment a–b.
+ * Minimum squared distance from a lng/lat point to the line a–b, in scalars.
  * This handles the case where a segment has sparse endpoints but the route
  * runs along the middle of it.
  */
-function pointToSegDistSq(p: [number, number], a: [number, number], b: [number, number]): number {
-  const dx = b[0] - a[0];
-  const dy = b[1] - a[1];
+function pointToSegDistSqXY(
+  px: number,
+  py: number,
+  ax: number,
+  ay: number,
+  bx: number,
+  by: number,
+): number {
+  const dx = bx - ax;
+  const dy = by - ay;
   const lenSq = dx * dx + dy * dy;
-  if (lenSq === 0) return distSq(p, a);
-  const t = Math.max(0, Math.min(1, ((p[0] - a[0]) * dx + (p[1] - a[1]) * dy) / lenSq));
-  const projX = a[0] + t * dx;
-  const projY = a[1] + t * dy;
-  const dpx = p[0] - projX;
-  const dpy = p[1] - projY;
+  if (lenSq === 0) return distSqXY(px, py, ax, ay);
+  const t = Math.max(0, Math.min(1, ((px - ax) * dx + (py - ay) * dy) / lenSq));
+  const projX = ax + t * dx;
+  const projY = ay + t * dy;
+  const dpx = px - projX;
+  const dpy = py - projY;
   return dpx * dpx + dpy * dpy;
+}
+
+/** Tuple form of {@link pointToSegDistSqXY}. */
+function pointToSegDistSq(p: [number, number], a: [number, number], b: [number, number]): number {
+  return pointToSegDistSqXY(p[0], p[1], a[0], a[1], b[0], b[1]);
 }
 
 export type TrafficFeatureCollection = {
@@ -105,12 +124,116 @@ export type TrafficFeatureCollection = {
   }>;
 };
 
+/** Cell edge for the segment lookup grid: one match threshold (~400 m). */
+const CELL_SIZE_DEG = MATCH_THRESHOLD_DEG;
+
+/** Expand every segment bbox by slightly more than the threshold (cell edges). */
+const CELL_PAD_DEG = MATCH_THRESHOLD_DEG * 1.01;
+
+/**
+ * A segment whose padded bounding box covers more grid cells than this is
+ * scanned for every route point instead of being bucketed. Sparse segments are
+ * rare; this keeps the grid bounded when they are not.
+ */
+const MAX_CELLS_PER_SEGMENT = 256;
+
+const NO_SEGMENTS: readonly number[] = [];
+
+interface SegmentGrid {
+  /** Cell key → ascending segment indices whose geometry reaches the cell. */
+  buckets: Map<string, number[]>;
+  /** Ascending indices of oversized segments, considered for every point. */
+  sparse: number[];
+}
+
+/** Grid cell key. Route points and segment bboxes quantise identically. */
+function cellKey(cx: number, cy: number): string {
+  return `${cx},${cy}`;
+}
+
+/**
+ * Index traffic segments into a ~threshold-sized grid so a route point only
+ * has to look at segments that could possibly be within the match threshold.
+ *
+ * Each segment is registered in every cell its bounding box overlaps after the
+ * box is expanded by (just over) the threshold, so the cell holding a route
+ * midpoint lists a superset of its possible matches. Distance checks still run
+ * per candidate — the grid narrows the set, it never decides a match on its
+ * own, so results are identical to scanning every segment.
+ */
+function buildSegmentGrid(segments: NormalizedTrafficSegment[]): SegmentGrid {
+  const buckets = new Map<string, number[]>();
+  const sparse: number[] = [];
+
+  for (let s = 0; s < segments.length; s++) {
+    const points = segments[s].coordinates;
+    let minX = Infinity;
+    let maxX = -Infinity;
+    let minY = Infinity;
+    let maxY = -Infinity;
+    let hasFinitePoint = false;
+    for (let j = 0; j < points.length; j++) {
+      const x = points[j][0];
+      const y = points[j][1];
+      // A non-finite vertex can never satisfy `d < bestDistSq`, so it neither
+      // contributes to the bbox nor needs to be visited.
+      if (!Number.isFinite(x) || !Number.isFinite(y)) continue;
+      hasFinitePoint = true;
+      if (x < minX) minX = x;
+      if (x > maxX) maxX = x;
+      if (y < minY) minY = y;
+      if (y > maxY) maxY = y;
+    }
+    if (!hasFinitePoint) continue;
+
+    const cx0 = Math.floor((minX - CELL_PAD_DEG) / CELL_SIZE_DEG);
+    const cx1 = Math.floor((maxX + CELL_PAD_DEG) / CELL_SIZE_DEG);
+    const cy0 = Math.floor((minY - CELL_PAD_DEG) / CELL_SIZE_DEG);
+    const cy1 = Math.floor((maxY + CELL_PAD_DEG) / CELL_SIZE_DEG);
+    if ((cx1 - cx0 + 1) * (cy1 - cy0 + 1) > MAX_CELLS_PER_SEGMENT) {
+      sparse.push(s);
+      continue;
+    }
+    for (let cx = cx0; cx <= cx1; cx++) {
+      for (let cy = cy0; cy <= cy1; cy++) {
+        const key = cellKey(cx, cy);
+        const bucket = buckets.get(key);
+        if (bucket) bucket.push(s);
+        else buckets.set(key, [s]);
+      }
+    }
+  }
+
+  return { buckets, sparse };
+}
+
+/** Merge two ascending index lists into one ascending list. */
+function mergeAscending(a: readonly number[], b: readonly number[]): readonly number[] {
+  if (b.length === 0) return a;
+  if (a.length === 0) return b;
+  const merged: number[] = [];
+  let i = 0;
+  let j = 0;
+  while (i < a.length && j < b.length) {
+    if (a[i] < b[j]) merged.push(a[i++]);
+    else merged.push(b[j++]);
+  }
+  while (i < a.length) merged.push(a[i++]);
+  while (j < b.length) merged.push(b[j++]);
+  return merged;
+}
+
 /**
  * Build a GeoJSON FeatureCollection of color-coded line segments by matching
  * every route coordinate pair to nearby {@link NormalizedTrafficSegment}s.
  *
  * Consecutive pairs with the same color are merged into a single feature to
  * reduce the number of GeoJSON features while keeping precise coloring.
+ *
+ * Candidates come from a spatial grid built once per call, so the work per
+ * route point is proportional to the traffic segments actually nearby instead
+ * of to the whole feed; the nearest segment (and its congestion ratio) is
+ * exactly what a full scan would return.
  */
 export function buildRouteTrafficGeoJSON(
   routeCoords: [number, number][],
@@ -131,6 +254,33 @@ export function buildRouteTrafficGeoJSON(
     return -1; // single-point segment, no bearing
   });
 
+  const grid = buildSegmentGrid(segments);
+
+  // Consecutive route midpoints usually land in the same cell, so the last
+  // cell's candidate list is reused instead of hitting the map again.
+  let lastCellKey: string | null = null;
+  let lastCandidates: readonly number[] = NO_SEGMENTS;
+  // Cells whose bucket had to absorb the sparse list (rare path only).
+  const mergedCells = new Map<string, readonly number[]>();
+
+  const candidatesAt = (x: number, y: number): readonly number[] => {
+    const key = cellKey(Math.floor(x / CELL_SIZE_DEG), Math.floor(y / CELL_SIZE_DEG));
+    if (key === lastCellKey) return lastCandidates;
+    let candidates: readonly number[] = grid.buckets.get(key) ?? NO_SEGMENTS;
+    if (grid.sparse.length > 0) {
+      const merged = mergedCells.get(key);
+      if (merged) {
+        candidates = merged;
+      } else {
+        candidates = mergeAscending(candidates, grid.sparse);
+        mergedCells.set(key, candidates);
+      }
+    }
+    lastCellKey = key;
+    lastCandidates = candidates;
+    return candidates;
+  };
+
   let runColor: string | null = null;
   let runCoords: [number, number][] = [];
 
@@ -145,43 +295,48 @@ export function buildRouteTrafficGeoJSON(
   };
 
   for (let i = 0; i < routeCoords.length - 1; i++) {
-    const mid: [number, number] = [
-      (routeCoords[i][0] + routeCoords[i + 1][0]) / 2,
-      (routeCoords[i][1] + routeCoords[i + 1][1]) / 2,
-    ];
+    const start = routeCoords[i];
+    const end = routeCoords[i + 1];
+    const midX = (start[0] + end[0]) / 2;
+    const midY = (start[1] + end[1]) / 2;
 
     // Bearing of this route segment
-    const routeBearing = bearingDeg(routeCoords[i], routeCoords[i + 1]);
+    const routeBearing = bearingDeg(start, end);
 
     let bestDistSq = Infinity;
     let bestRatio = -1;
 
-    for (let s = 0; s < segments.length; s++) {
-      const seg = segments[s];
+    const candidates = candidatesAt(midX, midY);
+    for (let c = 0; c < candidates.length; c++) {
+      const s = candidates[c];
+      const points = segments[s].coordinates;
+      const ratio = segments[s].congestionRatio;
       const segBearing = segBearings[s];
+      // One multiplier for every vertex and piece of this candidate, so it is
+      // computed once instead of per projection.
+      const penalty = segBearing >= 0 ? bearingPenaltyFactor(routeBearing, segBearing) : 1;
 
-      // Check distance to each coordinate point with bearing penalty
-      for (const pt of seg.coordinates) {
-        const d =
-          segBearing >= 0 ? penalizedDistSq(mid, pt, routeBearing, segBearing) : distSq(mid, pt);
+      for (let j = 0; j < points.length; j++) {
+        const d = distSqXY(midX, midY, points[j][0], points[j][1]) * penalty;
         if (d < bestDistSq) {
           bestDistSq = d;
-          bestRatio = seg.congestionRatio;
+          bestRatio = ratio;
         }
       }
       // Also check distance to line segments between consecutive coordinates
-      for (let j = 0; j < seg.coordinates.length - 1; j++) {
-        let d = pointToSegDistSq(mid, seg.coordinates[j], seg.coordinates[j + 1]);
-        if (segBearing >= 0) {
-          // Apply the same bearing penalty to line-segment distance
-          const bearingDiff = Math.abs(routeBearing - segBearing);
-          const diff = Math.min(bearingDiff, 360 - bearingDiff);
-          if (diff > 45) d *= 4;
-          else if (diff > 20) d *= 1.5;
-        }
+      for (let j = 0; j < points.length - 1; j++) {
+        const d =
+          pointToSegDistSqXY(
+            midX,
+            midY,
+            points[j][0],
+            points[j][1],
+            points[j + 1][0],
+            points[j + 1][1],
+          ) * penalty;
         if (d < bestDistSq) {
           bestDistSq = d;
-          bestRatio = seg.congestionRatio;
+          bestRatio = ratio;
         }
       }
     }

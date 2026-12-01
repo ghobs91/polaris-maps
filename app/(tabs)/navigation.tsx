@@ -21,7 +21,7 @@ import { useTheme } from '@/contexts/ThemeContext';
 import { decodePolyline } from '@/utils/polyline';
 import { buildUpcomingStops, buildNextStop, moveStop, removeStop } from '@/utils/navigationStops';
 import { guidanceManeuverIndex, currentRoadName } from '@/utils/navigationManeuvers';
-import { computeBearing, angleDifferenceDeg } from '@/utils/routeSnap';
+import { computeBearing, angleDifferenceDeg, routeBearingAt } from '@/utils/routeSnap';
 import { computeRoute } from '@/services/routing/routingService';
 import { buildRouteAlternatives } from '@/services/routing/routeAlternatives';
 import { navigationModeCapabilities, navigationModeForCosting } from '@/utils/navigationMode';
@@ -54,6 +54,7 @@ import {
   getGpsSpeed,
 } from '@/services/navigation/trackingService';
 import { markForegroundInterpolationTick } from '@/services/navigation/foregroundActivity';
+import { logDiagnostic } from '@/services/diagnostics/diagnosticsLog';
 import { useNavigationTrackingStore } from '@/stores/navigationTrackingStore';
 import { useStreetViewCaptureStore } from '@/stores/streetViewCaptureStore';
 import { useDashCamStore } from '@/stores/dashCamStore';
@@ -455,7 +456,7 @@ export default function NavigationScreen() {
     let bearingStart = smoothBearingRef.current;
     let bearingStartTime = performance.now();
 
-    const interpolate = (now: number) => {
+    const interpolateFrame = (now: number) => {
       // Heartbeat for the shared tracking pipeline: while this display-driven
       // loop is ticking it owns the published live state. It stops with the
       // phone display (locking the phone, even with CarPlay attached), and
@@ -488,13 +489,15 @@ export default function NavigationScreen() {
           // GPS-snapped position instead of gliding forward along the route
           // (which reads as driving backwards).
           const gpsCourse = getGpsCourse();
-          const routeBearingGuess = computeBearing(
-            coords[anchor.segIdx],
-            coords[Math.min(anchor.segIdx + 1, coords.length - 1)],
-          );
+          // Bounds-guarded read: a reroute that shortens the route leaves
+          // `anchor.segIdx` past the end, and this frame runs from a native
+          // RAF callback where a throw is fatal in a release build.
+          const routeBearingGuess = routeBearingAt(coords, anchor.segIdx);
           const gpsDisagrees =
             gpsCourse != null &&
-            (isWrongWayDriving() || angleDifferenceDeg(routeBearingGuess, gpsCourse) > 90);
+            (isWrongWayDriving() ||
+              (routeBearingGuess !== null &&
+                angleDifferenceDeg(routeBearingGuess, gpsCourse) > 90));
           if (gpsDisagrees && gpsCourse != null) {
             curPos = anchor.pos;
             curSegIdx = anchor.segIdx;
@@ -514,11 +517,11 @@ export default function NavigationScreen() {
             // turns animate naturally without a visible snap.
             // Only restart interpolation when the target changes meaningfully
             // (>0.5°) to avoid micro-restarts from floating-point drift.
-            const rawBearing = computeBearing(
-              coords[curSegIdx],
-              coords[Math.min(curSegIdx + 1, coords.length - 1)],
-            );
-            if (Math.abs(shortestAngleDelta(bearingTarget, rawBearing)) > 0.5) {
+            const rawBearing = routeBearingAt(coords, curSegIdx);
+            if (
+              rawBearing !== null &&
+              Math.abs(shortestAngleDelta(bearingTarget, rawBearing)) > 0.5
+            ) {
               bearingStart = smoothBearingRef.current;
               bearingTarget = rawBearing;
               bearingStartTime = now;
@@ -580,7 +583,28 @@ export default function NavigationScreen() {
           publishIdRef.current,
         );
       }
-      interpolationRafRef.current = requestAnimationFrame(interpolate);
+    };
+
+    /**
+     * RAF driver for {@link interpolateFrame}.
+     *
+     * Two hard requirements make this wrapper necessary:
+     *  - the frame reads the live route every tick and a reroute can invalidate
+     *    an index mid-drive, so a throw would escape into the native
+     *    `requestAnimationFrame` callback — fatal in a release build;
+     *  - the re-arm must happen even when a frame fails, otherwise the puck
+     *    freezes for the rest of the drive.
+     */
+    const interpolate = (now: number) => {
+      try {
+        interpolateFrame(now);
+      } catch (error) {
+        logDiagnostic('navigation', 'error', 'interpolation frame failed', {
+          message: error instanceof Error ? error.message : String(error),
+        });
+      } finally {
+        interpolationRafRef.current = requestAnimationFrame(interpolate);
+      }
     };
 
     interpolationRafRef.current = requestAnimationFrame(interpolate);
@@ -601,7 +625,17 @@ export default function NavigationScreen() {
               timeInterval: 1000,
             },
             (location) => {
-              processFix(location);
+              // Runs from the native location callback: the surrounding `try`
+              // only covers the `await` above, so a throw here would reach the
+              // bridge and terminate a release build. One malformed fix must
+              // never kill the pipeline (mirrors the headless task).
+              try {
+                processFix(location);
+              } catch (error) {
+                logDiagnostic('navigation', 'error', 'foreground fix failed', {
+                  message: error instanceof Error ? error.message : String(error),
+                });
+              }
             },
           );
           if (cancelled) {

@@ -17,14 +17,59 @@ export function angleDifferenceDeg(a: number, b: number): number {
 
 /** Approximate distance in meters between two [lng, lat] points (Haversine). */
 export function haversineMeters(a: [number, number], b: [number, number]): number {
+  return haversineMetersLngLat(a[0], a[1], b[0], b[1]);
+}
+
+/**
+ * Same Haversine distance as {@link haversineMeters}, taking plain coordinates.
+ * Lets hot loops (route projection, interpolation) avoid allocating a tuple per
+ * call.
+ */
+export function haversineMetersLngLat(
+  lng1: number,
+  lat1: number,
+  lng2: number,
+  lat2: number,
+): number {
   const toRad = (d: number) => (d * Math.PI) / 180;
   const R = 6_371_000;
-  const dLat = toRad(b[1] - a[1]);
-  const dLng = toRad(b[0] - a[0]);
+  const dLat = toRad(lat2 - lat1);
+  const dLng = toRad(lng2 - lng1);
   const sinLat = Math.sin(dLat / 2);
   const sinLng = Math.sin(dLng / 2);
-  const h = sinLat * sinLat + Math.cos(toRad(a[1])) * Math.cos(toRad(b[1])) * sinLng * sinLng;
+  const h = sinLat * sinLat + Math.cos(toRad(lat1)) * Math.cos(toRad(lat2)) * sinLng * sinLng;
   return 2 * R * Math.asin(Math.sqrt(h));
+}
+
+/**
+ * Polyline vertex at `index`, or `null` when the route is shorter than that.
+ *
+ * Callers re-read the live route every frame; a reroute that shortens it makes
+ * a previously valid index `undefined`. Native-invoked callbacks (RAF, location
+ * watchers) must not throw in release builds, so the access is guarded and
+ * "no point" becomes "nothing to compute".
+ */
+export function routePointAt(
+  coords: ReadonlyArray<[number, number]>,
+  index: number,
+): [number, number] | null {
+  if (!Number.isInteger(index) || index < 0 || index >= coords.length) return null;
+  const point = coords[index];
+  return point ?? null;
+}
+
+/**
+ * Bearing from vertex `index` to `index + 1`, or `null` when either end is
+ * missing (see {@link routePointAt}).
+ */
+export function routeBearingAt(
+  coords: ReadonlyArray<[number, number]>,
+  index: number,
+): number | null {
+  const from = routePointAt(coords, index);
+  const to = routePointAt(coords, index + 1);
+  if (!from || !to) return null;
+  return computeBearing(from, to);
 }
 
 /** Snap result: the projected point, its bearing, segment index and offset. */
