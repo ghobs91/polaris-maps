@@ -40,6 +40,7 @@ import { syncOsmWebsiteFromRedirect } from '../../services/osm/websiteRedirectSe
 import { findOsmPlaceMatch } from '../../services/poi/osmFetcher';
 import { isOsmNodePoi, osmTagsFromPoi, placeToOsmTags } from '../../utils/placeToOsmPoi';
 import { groupChargingConnections, isChargingPoi } from '../../utils/chargingPoi';
+import { isParkingPoi } from '../../utils/parkingPoi';
 import { resolveOsmEditAction } from '../../utils/osmEditAction';
 import { type MergedRating } from '../../services/poi/reviewRanking';
 import { buildPlaceLink } from '../../services/places/shareService';
@@ -1385,22 +1386,46 @@ export function POIInfoCard() {
         primary: true,
       },
     ];
+
+    // Car parks: the tagged website is almost always the operator's booking
+    // surface, so one "Book Parking" pill replaces the generic Website link.
+    // A reserve/order action detected on that site wins over the homepage.
+    const parkingWebsite = isParkingPoi(cardPoi)
+      ? parsed?.website
+        ? normalizeWebsiteUrl(parsed.website)
+        : null
+      : null;
+    const parkingAction = parkingWebsite
+      ? websiteActions.find((action) => action.kind === 'reserve' || action.kind === 'order')
+      : undefined;
+    const bookParkingUrl = parkingAction?.url ?? parkingWebsite;
+    if (bookParkingUrl) {
+      items.push({
+        key: 'book-parking',
+        icon: 'calendar-outline',
+        label: 'Book Parking',
+        onPress: () => openActionUrl(bookParkingUrl, 'Book Parking'),
+      });
+    }
+
     if (parsed?.phone)
       items.push({ key: 'call', icon: 'call', label: 'Call', onPress: handlePhone });
-    if (parsed?.website)
+    if (parsed?.website && !bookParkingUrl)
       items.push({ key: 'website', icon: 'globe', label: 'Website', onPress: handleWebsite });
 
     // Order / reserve / menu detected on the venue website, then the OSM menu.
     const detected = new Map(websiteActions.map((action) => [action.kind, action] as const));
-    for (const kind of ['order', 'reserve'] as const) {
-      const action = detected.get(kind);
-      if (action) {
-        items.push({
-          key: action.kind,
-          icon: WEBSITE_ACTION_ICONS[kind],
-          label: WEBSITE_ACTION_LABELS[kind],
-          onPress: () => openActionUrl(action.url, WEBSITE_ACTION_LABELS[kind]),
-        });
+    if (!bookParkingUrl) {
+      for (const kind of ['order', 'reserve'] as const) {
+        const action = detected.get(kind);
+        if (action) {
+          items.push({
+            key: action.kind,
+            icon: WEBSITE_ACTION_ICONS[kind],
+            label: WEBSITE_ACTION_LABELS[kind],
+            onPress: () => openActionUrl(action.url, WEBSITE_ACTION_LABELS[kind]),
+          });
+        }
       }
     }
     const detectedMenu = detected.get('menu');
@@ -1452,6 +1477,7 @@ export function POIInfoCard() {
     parsed?.phone,
     parsed?.website,
     parsed?.menuUrl,
+    cardPoi,
     websiteActions,
     streetViewThumb,
     streetViewFound,

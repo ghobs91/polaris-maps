@@ -479,6 +479,16 @@ export default function POIDetailScreen() {
           contentContainerStyle={styles.actions}
         >
           <Button title="Directions" onPress={handleDirectionsPress} variant="primary" />
+          {/* Car parks: the tagged website is usually the operator's booking
+              page, so surface it as a one-tap shortcut the way restaurants get
+              an Order/Reserve action. */}
+          {selectedPlace.category === 'parking' && selectedPlace.website && (
+            <Button
+              title="Book Parking"
+              onPress={() => safeOpenURL(selectedPlace.website!)}
+              variant="primary"
+            />
+          )}
           <Button
             title="Write Review"
             onPress={() =>
