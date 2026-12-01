@@ -1,4 +1,8 @@
-import { resolveSheetSnap, snapTopsForFractions } from '../../src/utils/sheetSnap';
+import {
+  fractionIndexForSnapTop,
+  resolveSheetSnap,
+  snapTopsForFractions,
+} from '../../src/utils/sheetSnap';
 
 const H = 1000;
 const snapTops = snapTopsForFractions([0.35, 0.6, 0.92], H); // [80, 400, 650]
@@ -47,5 +51,16 @@ describe('resolveSheetSnap', () => {
 
   it('treats an empty snap set as a dismissal', () => {
     expect(resolve({ snapTops: [] })).toEqual({ dismiss: true, index: 0 });
+  });
+});
+
+describe('fractionIndexForSnapTop', () => {
+  it('mirrors the ascending-top index back to the ascending-fraction index', () => {
+    // snapTops [80, 400, 650] belong to fractions [0.92, 0.6, 0.35]:
+    // top 80 (tallest) is fraction index 2, top 650 (shortest) is index 0.
+    expect(fractionIndexForSnapTop(0, 3)).toBe(2);
+    expect(fractionIndexForSnapTop(1, 3)).toBe(1);
+    expect(fractionIndexForSnapTop(2, 3)).toBe(0);
+    expect(fractionIndexForSnapTop(1, 2)).toBe(0);
   });
 });

@@ -20,7 +20,11 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { GlassView } from './GlassView';
 import { borderRadius, sheet as sheetTokens } from '../../constants/theme';
 import { useTheme } from '../../contexts/ThemeContext';
-import { resolveSheetSnap, snapTopsForFractions } from '../../utils/sheetSnap';
+import {
+  fractionIndexForSnapTop,
+  resolveSheetSnap,
+  snapTopsForFractions,
+} from '../../utils/sheetSnap';
 import { hapticSelection, hapticWarning } from '../../utils/haptics';
 
 const SCREEN_HEIGHT = Dimensions.get('window').height;
@@ -80,6 +84,8 @@ export function BottomSheet({
     [snapPoints],
   );
   const snapTops = useMemo(() => snapTopsForFractions(fractions, SCREEN_HEIGHT), [fractions]);
+  // Tallest sheet the drag may grow to (fractions are ascending by height).
+  const maxHeight = fractions[fractions.length - 1] * SCREEN_HEIGHT;
   const controlled = snapIndex !== undefined;
   const [internalIndex, setInternalIndex] = useState(initialSnapIndex ?? fractions.length - 1);
   const activeIndex = controlled ? Math.min(snapIndex, fractions.length - 1) : internalIndex;
@@ -88,6 +94,7 @@ export function BottomSheet({
   const height = useSharedValue(restingHeight);
   const translateY = useSharedValue(SCREEN_HEIGHT);
   const dragStart = useSharedValue(0);
+  const dragStartHeight = useSharedValue(restingHeight);
 
   useEffect(() => {
     if (visible) {
@@ -118,12 +125,25 @@ export function BottomSheet({
         .enabled(visible)
         .onStart(() => {
           dragStart.value = translateY.value;
+          dragStartHeight.value = height.value;
         })
         .onUpdate((event) => {
-          translateY.value = Math.max(0, dragStart.value + event.translationY);
+          const dy = event.translationY;
+          if (dy < 0) {
+            // Dragging up grows the sheet (its bottom stays anchored), so the
+            // top edge tracks the finger instead of the drag being a no-op.
+            translateY.value = 0;
+            height.value = Math.min(maxHeight, dragStartHeight.value - dy);
+          } else {
+            height.value = dragStartHeight.value;
+            translateY.value = Math.max(0, dragStart.value + dy);
+          }
         })
         .onEnd((event) => {
           if (!dismissable) {
+            // Undo any height the drag grew, so a non-dismissable sheet always
+            // returns to its snap height instead of staying stretched.
+            height.value = withSpring(restingHeight, sheetTokens.spring);
             translateY.value = withSpring(0, sheetTokens.spring);
             return;
           }
@@ -142,13 +162,30 @@ export function BottomSheet({
             runOnJS(hapticWarning)();
             runOnJS(onClose)();
           } else {
-            height.value = withSpring(fractions[result.index] * SCREEN_HEIGHT, sheetTokens.spring);
+            // `resolveSheetSnap` indexes `snapTops`, which is sorted ascending
+            // (tallest sheet first), while `fractions` is ascending by height.
+            // Mirror the index or dragging up snaps back to the smallest size.
+            const target = fractionIndexForSnapTop(result.index, fractions.length);
+            height.value = withSpring(fractions[target] * SCREEN_HEIGHT, sheetTokens.spring);
             translateY.value = withSpring(0, sheetTokens.spring);
             runOnJS(hapticSelection)();
-            runOnJS(commitSnap)(result.index);
+            runOnJS(commitSnap)(target);
           }
         }),
-    [snapTops, fractions, dismissable, visible, onClose, commitSnap, height, translateY, dragStart],
+    [
+      snapTops,
+      fractions,
+      maxHeight,
+      restingHeight,
+      dismissable,
+      visible,
+      onClose,
+      commitSnap,
+      height,
+      translateY,
+      dragStart,
+      dragStartHeight,
+    ],
   );
 
   const handleTap = useMemo(

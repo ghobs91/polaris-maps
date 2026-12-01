@@ -31,8 +31,16 @@ export function snapTopsForFractions(fractions: readonly number[], screenHeight:
  * Pick the snap target (or dismissal) for a released drag. A fast downward
  * fling, or a release projected below the lowest snap, dismisses; otherwise the
  * nearest snap to the velocity-projected position wins.
+ *
+ * Runs on the UI runtime (`'worklet'`): it is called from the sheet's pan
+ * `onEnd`, and a plain function there throws "Tried to synchronously call a
+ * Remote Function" and takes the whole app down. Because `snapTops` is sorted
+ * *ascending* (tallest sheet first) while `snapPoints`/`fractions` are
+ * ascending by height, the returned `index` addresses `snapTops`, not
+ * `fractions` — callers with a `fractions` array must mirror it.
  */
 export function resolveSheetSnap(input: ResolveSheetSnapInput): SheetSnapResult {
+  'worklet';
   const { currentTop, snapTops, velocityY, screenHeight } = input;
   const dismissVelocity = input.dismissVelocity ?? 900;
   const dismissFraction = input.dismissFraction ?? 0.25;
@@ -58,4 +66,17 @@ export function resolveSheetSnap(input: ResolveSheetSnapInput): SheetSnapResult 
     }
   }
   return { dismiss: false, index };
+}
+
+/**
+ * Map a `resolveSheetSnap` index (into ascending `snapTops`, i.e. tallest sheet
+ * first) back to the index of the matching `fractions`/`snapPoints` entry
+ * (ascending by height). Without this mirror a drag upward resolves to the
+ * tallest snap but then applies the *smallest* fraction.
+ *
+ * Worklet, for the same reason as `resolveSheetSnap`.
+ */
+export function fractionIndexForSnapTop(index: number, count: number): number {
+  'worklet';
+  return count - 1 - index;
 }
