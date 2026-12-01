@@ -42,7 +42,6 @@ import { isOsmNodePoi, osmTagsFromPoi, placeToOsmTags } from '../../utils/placeT
 import { groupChargingConnections, isChargingPoi } from '../../utils/chargingPoi';
 import { isParkingPoi } from '../../utils/parkingPoi';
 import { resolveOsmEditAction } from '../../utils/osmEditAction';
-import { type MergedRating } from '../../services/poi/reviewRanking';
 import { buildPlaceLink } from '../../services/places/shareService';
 import { normalizeWebsiteUrl } from '../../services/poi/websitePhotosService';
 import {
@@ -672,7 +671,6 @@ export function POIInfoCard() {
   // Reactive so a reconnect re-runs enrichment while a cached snapshot is shown.
   const isOnline = usePeerStore((s) => s.isOnline);
   const [cachedAt, setCachedAt] = useState<number | null>(null);
-  const [communityRating, setCommunityRating] = useState<MergedRating | null>(null);
   const rawParsed = useMemo(() => (cardPoi ? parsePoi(cardPoi) : null), [cardPoi]);
 
   // Gate the two heavy sections (hidden WebViews + page fetches) until the
@@ -1166,31 +1164,28 @@ export function POIInfoCard() {
   }, [selectedPoi, osmAccessToken, osmLogin, router]);
 
   // Resolve the local place (if any) once per selected POI so the Reviews
-  // affordance can show the on-device review count, and surface the community
-  // rating from the aggregate already stored on the place row. No network call
-  // on this path — reading `getReviewsForPlace` here made every POI tap wait on
-  // a PDS round-trip just to render a star rating.
+  // affordance can show the on-device review count. No network call on this
+  // path — reading `getReviewsForPlace` here made every POI tap wait on a PDS
+  // round-trip just to render a star rating.
+  //
+  // The aggregate itself is deliberately *not* mirrored above the action pills:
+  // every review this table can hold is a Mangrove review, so that row only
+  // repeated the count the Reviews section already shows one inch lower.
   useEffect(() => {
     if (!poi) {
       setDetailsTarget(null);
-      setCommunityRating(null);
       return;
     }
     let cancelled = false;
     (async () => {
       const placeId = await findPlaceIdNear(poi.lat, poi.lng, poi.name).catch(() => null);
       let reviewCount = 0;
-      let merged: MergedRating | null = null;
       if (placeId) {
         const place = await getPlaceById(placeId).catch(() => null);
         reviewCount = place?.reviewCount ?? 0;
-        if (place && reviewCount > 0) {
-          merged = { average: place.avgRating ?? 0, count: reviewCount };
-        }
       }
       if (!cancelled) {
         setDetailsTarget({ placeId, reviewCount });
-        setCommunityRating(merged);
       }
     })();
     return () => {
@@ -1403,7 +1398,7 @@ export function POIInfoCard() {
       items.push({
         key: 'book-parking',
         icon: 'calendar-outline',
-        label: 'Book Parking',
+        label: 'Book',
         onPress: () => openActionUrl(bookParkingUrl, 'Book Parking'),
       });
     }
@@ -1592,29 +1587,6 @@ export function POIInfoCard() {
                   style={styles.heroImage}
                   resizeMode="cover"
                 />
-              )}
-
-              {communityRating && communityRating.count > 0 && (
-                <View
-                  style={{
-                    flexDirection: 'row',
-                    alignItems: 'center',
-                    gap: 6,
-                    paddingHorizontal: spacing.md,
-                    paddingTop: spacing.sm,
-                  }}
-                  accessibilityRole="text"
-                  accessibilityLabel={`Community rating ${communityRating.average.toFixed(1)} from ${communityRating.count} reviews`}
-                >
-                  <Ionicons name="star" size={14} color="#FFB300" />
-                  <Text style={{ color: textColor, fontWeight: '600' }}>
-                    {communityRating.average.toFixed(1)}
-                  </Text>
-                  <Text style={{ color: subtextColor, fontSize: 12 }}>
-                    · {communityRating.count} community review
-                    {communityRating.count === 1 ? '' : 's'}
-                  </Text>
-                </View>
               )}
 
               {cachedAt != null && (

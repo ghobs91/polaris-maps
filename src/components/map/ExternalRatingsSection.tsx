@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef } from 'react';
 import { ActivityIndicator, Pressable, StyleSheet, Text, View } from 'react-native';
-import { MaterialCommunityIcons } from '@expo/vector-icons';
+import { Ionicons, MaterialCommunityIcons } from '@expo/vector-icons';
 import { useTheme } from '../../contexts/ThemeContext';
 import { GlassView } from '../common/GlassView';
 import {
@@ -292,14 +292,35 @@ function CombinedRatingBlock({
         {sources.map((summary) => {
           const label = PROVIDER_LABEL[summary.provider];
           const isMangrove = summary.provider === 'mangrove';
+          const onPress = () =>
+            isMangrove && onOpenMangrove ? onOpenMangrove() : openListing(summary.listingUrl);
+          // Mangrove is the review network the review list itself reads and
+          // writes, so it gets a disclosure chevron instead of a provider-name
+          // pill: the row is the way in, not an outbound attribution link.
+          if (isMangrove) {
+            return (
+              <Pressable
+                key={summary.provider}
+                onPress={onPress}
+                accessibilityRole="button"
+                accessibilityLabel="Open Mangrove reviews"
+                hitSlop={8}
+                style={({ pressed }) => [
+                  styles.chevronButton,
+                  { borderColor: colors.border, opacity: pressed ? 0.6 : 1 },
+                ]}
+                testID={`external-ratings-pill-${summary.provider}`}
+              >
+                <Ionicons name="chevron-forward" size={15} color={colors.textSecondary} />
+              </Pressable>
+            );
+          }
           return (
             <Pressable
               key={summary.provider}
-              onPress={() =>
-                isMangrove && onOpenMangrove ? onOpenMangrove() : openListing(summary.listingUrl)
-              }
+              onPress={onPress}
               accessibilityRole="link"
-              accessibilityLabel={isMangrove ? 'Open Mangrove reviews' : `Open ${label} listing`}
+              accessibilityLabel={`Open ${label} listing`}
               hitSlop={6}
               style={({ pressed }) => [
                 styles.pill,
@@ -465,6 +486,14 @@ const styles = StyleSheet.create({
     ...typography.label,
     fontSize: 13,
     fontWeight: '600',
+  },
+  chevronButton: {
+    width: 26,
+    height: 26,
+    borderRadius: borderRadius.round,
+    borderWidth: StyleSheet.hairlineWidth,
+    alignItems: 'center',
+    justifyContent: 'center',
   },
   statusRow: {
     flexDirection: 'row',
