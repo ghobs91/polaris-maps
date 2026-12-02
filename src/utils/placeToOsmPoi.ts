@@ -4,8 +4,11 @@ import type { SavedPlace } from '../models/placeList';
 
 /**
  * Category → OSM tag type/subtype mapping for rendering in POILayer.
+ *
+ * Exported so the match-score module can build the inverse (OSM type/subtype →
+ * category) from the same table instead of keeping a second list in sync.
  */
-const CATEGORY_TO_OSM: Record<string, { type: string; subtype: string }> = {
+export const CATEGORY_TO_OSM: Record<string, { type: string; subtype: string }> = {
   restaurant: { type: 'amenity', subtype: 'restaurant' },
   cafe: { type: 'amenity', subtype: 'cafe' },
   bar: { type: 'amenity', subtype: 'bar' },

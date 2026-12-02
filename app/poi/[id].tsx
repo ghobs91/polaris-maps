@@ -27,6 +27,12 @@ import { getImageryNearby } from '../../src/services/imagery/browseService';
 import { ReviewCard } from '../../src/components/poi/ReviewCard';
 import { RatingWidget } from '../../src/components/poi/RatingWidget';
 import { Button, LoadingSpinner, ErrorBoundary, Modal } from '../../src/components/common';
+import { MatchScoreBadge } from '../../src/components/match/MatchScoreBadge';
+import { MatchBreakdown } from '../../src/components/match/MatchBreakdown';
+import { VibeSelector } from '../../src/components/match/VibeSelector';
+import { usePlaceMatch } from '../../src/hooks/usePlaceMatch';
+import { getCachedPlaceMatchAttributes } from '../../src/services/match/placeMatchSessionCache';
+import { useMatchPreferenceStore } from '../../src/stores/matchPreferenceStore';
 import { SaveToListSheet } from '../../src/components/places';
 import { spacing, typography, borderRadius } from '../../src/constants/theme';
 import { useTheme } from '../../src/contexts/ThemeContext';
@@ -124,6 +130,17 @@ export default function POIDetailScreen() {
   // another device's place) must leave the loading state, otherwise the screen
   // spins forever with no way out.
   const [placeMissing, setPlaceMissing] = useState(false);
+
+  // Match score: this screen only has the SQLite row (no cuisine/price/amenity
+  // columns), so it reads the attributes the map sheet cached on navigation.
+  // Opening a place from anywhere else simply shows no score.
+  const matchAttributes = React.useMemo(
+    () => (selectedPlace ? getCachedPlaceMatchAttributes(selectedPlace.uuid) : null),
+    [selectedPlace?.uuid],
+  );
+  const match = usePlaceMatch(matchAttributes);
+  const setDomainVibe = useMatchPreferenceStore((state) => state.setDomainVibe);
+  const [showMatchSheet, setShowMatchSheet] = useState(false);
 
   const loadPlace = useCallback(async () => {
     if (!id) {
@@ -355,6 +372,27 @@ export default function POIDetailScreen() {
           </Text>
         </View>
 
+        {match.hasScore && match.result ? (
+          <View style={styles.matchRow}>
+            <MatchScoreBadge
+              domain={match.domain}
+              vibeId={match.vibeId}
+              result={match.result}
+              showVibe
+              onPress={() => setShowMatchSheet(true)}
+            />
+            {match.domain ? (
+              <VibeSelector
+                domain={match.domain}
+                vibeId={match.vibeId}
+                onChange={(vibe) => setDomainVibe(match.domain!.id, vibe)}
+                hideCaption
+                label="Occasion"
+              />
+            ) : null}
+          </View>
+        ) : null}
+
         <View style={styles.statusRow}>
           <View
             style={[
@@ -555,6 +593,25 @@ export default function POIDetailScreen() {
           Signed with your device key.
         </Text>
 
+        <Modal
+          visible={showMatchSheet}
+          onClose={() => setShowMatchSheet(false)}
+          title="Match score"
+        >
+          {match.domain && match.result ? (
+            <MatchBreakdown
+              domain={match.domain}
+              vibeId={match.vibeId}
+              result={match.result}
+              onVibeChange={(vibe) => setDomainVibe(match.domain!.id, vibe)}
+              onEditPreferences={() => {
+                setShowMatchSheet(false);
+                router.push('/settings/match-preferences');
+              }}
+            />
+          ) : null}
+        </Modal>
+
         <Modal visible={showSaveSheet} onClose={() => setShowSaveSheet(false)} title="Save to List">
           <SaveToListSheet
             poiUuid={selectedPlace.uuid}
@@ -689,6 +746,13 @@ const createStyles = ({ colors }: Theme) =>
       gap: spacing.sm,
     },
     ratingLabel: { ...typography.body, color: colors.textSecondary },
+    matchRow: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: spacing.sm,
+      flexWrap: 'wrap',
+      marginBottom: spacing.md,
+    },
     statusRow: { flexDirection: 'row', alignItems: 'center', marginBottom: spacing.md },
     statusDot: { width: 10, height: 10, borderRadius: 5, marginRight: spacing.xs },
     open: { backgroundColor: colors.success },

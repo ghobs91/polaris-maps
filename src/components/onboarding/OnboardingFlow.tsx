@@ -8,6 +8,8 @@ import { spacing, typography, borderRadius } from '@/constants/theme';
 import { useTheme } from '@/contexts/ThemeContext';
 import { useMapStore } from '@/stores/mapStore';
 import { useReviewImportStore } from '@/stores/reviewImportStore';
+import { useMatchPreferenceStore } from '@/stores/matchPreferenceStore';
+import { MatchPreferencesStep } from '@/components/match/MatchPreferencesStep';
 import { TAKEOUT_ONBOARDING_STEPS } from '@/components/reviews/takeoutCopy';
 import {
   applyConsentChoices,
@@ -85,7 +87,7 @@ function FeatureRow({ icon, title, description }: FeatureRowProps) {
   );
 }
 
-const FIRST_RUN_STEPS = 4;
+const FIRST_RUN_STEPS = 5;
 
 function StepProgress({ step }: { step: number }) {
   const { colors } = useTheme();
@@ -116,6 +118,7 @@ export function OnboardingFlow({ initialStep = 0, onComplete }: OnboardingFlowPr
   );
   const setViewport = useMapStore((s) => s.setViewport);
   const snoozeTakeoutReminder = useReviewImportStore((s) => s.snoozeTakeoutReminder);
+  const markMatchOnboarded = useMatchPreferenceStore((s) => s.markOnboarded);
   const router = useRouter();
   /** First-run starts at the welcome step; re-consent entries start later. */
   const isFirstRun = initialStep === 0;
@@ -169,8 +172,14 @@ export function OnboardingFlow({ initialStep = 0, onComplete }: OnboardingFlowPr
 
   const remindMeLater = useCallback(() => {
     snoozeTakeoutReminder();
+    if (isFirstRun) setStep(4);
+    else completeOnboarding();
+  }, [snoozeTakeoutReminder, completeOnboarding, isFirstRun]);
+
+  const finishMatchStep = useCallback(() => {
+    markMatchOnboarded();
     completeOnboarding();
-  }, [snoozeTakeoutReminder, completeOnboarding]);
+  }, [markMatchOnboarded, completeOnboarding]);
 
   return (
     <SafeAreaView style={styles.container}>
@@ -295,7 +304,18 @@ export function OnboardingFlow({ initialStep = 0, onComplete }: OnboardingFlowPr
             </View>
             <Text style={styles.hint}>Google usually emails your export within a few hours.</Text>
             <Button title="Remind me tomorrow" onPress={remindMeLater} />
-            <Button title="Maybe later" onPress={completeOnboarding} variant="ghost" />
+            <Button title="Maybe later" onPress={remindMeLater} variant="ghost" />
+          </GlassView>
+        )}
+
+        {step === 4 && (
+          <GlassView material="regular" style={styles.card}>
+            {isFirstRun && <StepProgress step={step} />}
+            <MatchPreferencesStep />
+            <View style={styles.matchActions}>
+              <Button title="Done" onPress={finishMatchStep} />
+              <Button title="Skip for now" onPress={finishMatchStep} variant="ghost" />
+            </View>
           </GlassView>
         )}
       </ScrollView>
@@ -323,6 +343,10 @@ const createStyles = (colors: ReturnType<typeof useTheme>['colors']) =>
       borderRadius: borderRadius.xl,
       borderCurve: 'continuous',
       overflow: 'hidden',
+    },
+    matchActions: {
+      gap: spacing.sm,
+      marginTop: spacing.md,
     },
     progressRow: {
       flexDirection: 'row',

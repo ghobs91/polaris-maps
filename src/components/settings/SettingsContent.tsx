@@ -15,6 +15,9 @@ import {
 import { useRouter } from 'expo-router';
 import { Ionicons, MaterialCommunityIcons } from '@expo/vector-icons';
 import { useSettingsStore, type ThemeMode } from '../../stores/settingsStore';
+import { useMatchPreferenceStore } from '../../stores/matchPreferenceStore';
+import { MATCH_DOMAINS } from '../../services/match/matchCatalog';
+import { configuredDomains } from '../../services/match/preferenceDocument';
 import { useTrafficStore } from '../../stores/trafficStore';
 import { summarizeTrafficBreakdown } from '../../services/traffic/trafficCoverage';
 import {
@@ -56,6 +59,7 @@ const NAV_SECTIONS: SettingsSection[] = [
   { id: 'street-imagery', label: 'Street imagery' },
   { id: 'dash-cam', label: 'Dash cam' },
   { id: 'accounts', label: 'Accounts' },
+  { id: 'match', label: 'Place matching' },
   { id: 'privacy', label: 'Privacy' },
   { id: 'developer', label: 'Developer' },
   { id: 'about', label: 'About' },
@@ -108,6 +112,8 @@ export function SettingsContent({
   const { colors, isDark } = useTheme();
   const router = useRouter();
   const styles = useMemo(() => createStyles(isDark), [isDark]);
+  const matchPreferences = useMatchPreferenceStore((state) => state.preferences);
+  const configuredMatchDomains = configuredDomains(matchPreferences).length;
   /**
    * Keep the pack mirror base filled without asking. The Archive item rolls over
    * monthly (`polaris-maps-map-data-YYYY-MM`), so a value the developer typed
@@ -415,6 +421,24 @@ export function SettingsContent({
                 </View>
               )}
             </View>
+          </SettingsGroup>
+        </View>
+
+        <View onLayout={handleSectionLayout('match')} style={groupStyle('match')}>
+          <SettingsGroup
+            header="Place matching"
+            icon={rowIcon('sparkles-outline')}
+            footer="Scores a place against your own tastes using its listing data. Category by category, and per occasion for restaurants."
+          >
+            <SettingsRow
+              title="Match preferences"
+              value={
+                configuredMatchDomains === 0
+                  ? 'Not set up'
+                  : `${configuredMatchDomains} of ${MATCH_DOMAINS.length} categories`
+              }
+              onPress={() => router.push('/settings/match-preferences')}
+            />
           </SettingsGroup>
         </View>
 

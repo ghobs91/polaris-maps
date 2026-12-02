@@ -73,6 +73,14 @@ export const SETTINGS_CATEGORIES: readonly SettingsCategory[] = [
     sections: ['accounts'],
   },
   {
+    id: 'places',
+    title: 'Places',
+    subtitle: 'Match score preferences',
+    icon: 'sparkles-outline',
+    tint: '#5E5CE6',
+    sections: ['match'],
+  },
+  {
     id: 'privacy',
     title: 'Privacy & permissions',
     subtitle: 'What this device contributes',

@@ -18,6 +18,14 @@ import { useRouter } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
 import { GlassView } from '../common/GlassView';
 import { BottomSheet } from '../common/BottomSheet';
+import { Modal } from '../common/Modal';
+import { MatchScoreBadge } from '../match/MatchScoreBadge';
+import { MatchBreakdown } from '../match/MatchBreakdown';
+import { VibeSelector } from '../match/VibeSelector';
+import { usePlaceMatch } from '../../hooks/usePlaceMatch';
+import { attributesFromOsmPoi } from '../../services/match/placeMatchAttributes';
+import { cachePlaceMatchAttributes } from '../../services/match/placeMatchSessionCache';
+import { useMatchPreferenceStore } from '../../stores/matchPreferenceStore';
 import { useOsmPoiStore } from '../../stores/osmPoiStore';
 import { useMapStore } from '../../stores/mapStore';
 import { usePeerStore } from '../../stores/peerStore';
@@ -662,6 +670,16 @@ export function POIInfoCard() {
     return () => clearTimeout(timer);
   }, [selectedPoi]);
   const cardPoi = selectedPoi ?? retainedPoi;
+
+  // Match score: derived from the POI's own tags. The attributes are cached so
+  // the detail screen (which only has the SQLite row) can show the same score.
+  const matchAttributes = useMemo(
+    () => (cardPoi ? attributesFromOsmPoi(cardPoi) : null),
+    [cardPoi],
+  );
+  const match = usePlaceMatch(matchAttributes);
+  const setDomainVibe = useMatchPreferenceStore((state) => state.setDomainVibe);
+  const [showMatchSheet, setShowMatchSheet] = useState(false);
   // Charging stations are usually labelled generically ("Charging Station");
   // prefer the network/operator name (EVgo, ChargePoint, …) when OCM has it.
   const poiDisplayName = chargingData?.operator ?? cardPoi?.name ?? '';
@@ -1012,6 +1030,9 @@ export function POIInfoCard() {
   const handleOpenDetails = useCallback(async () => {
     if (!poi) return;
     const placeId = detailsTarget?.placeId ?? (await findPlaceIdNear(poi.lat, poi.lng, poi.name));
+    // Hand the tag-derived attributes to the detail screen before the sheet
+    // clears its selection; the SQLite place row carries no cuisine/price data.
+    if (placeId && matchAttributes) cachePlaceMatchAttributes(placeId, matchAttributes);
     setSelectedPoi(null);
     if (placeId) {
       router.push(`/poi/${placeId}`);
@@ -1629,6 +1650,30 @@ export function POIInfoCard() {
                 ))}
               </ScrollView>
 
+              {/* ── Match score: how well this place fits the user's tastes ── */}
+              {match.hasScore && match.result ? (
+                <View style={styles.matchBlock}>
+                  <View style={styles.matchBadgeRow}>
+                    <MatchScoreBadge
+                      domain={match.domain}
+                      vibeId={match.vibeId}
+                      result={match.result}
+                      showVibe
+                      onPress={() => setShowMatchSheet(true)}
+                    />
+                    {match.domain ? (
+                      <VibeSelector
+                        domain={match.domain}
+                        vibeId={match.vibeId}
+                        onChange={(vibe) => setDomainVibe(match.domain!.id, vibe)}
+                        hideCaption
+                        label="Occasion"
+                      />
+                    ) : null}
+                  </View>
+                </View>
+              ) : null}
+
               {/* ── Reviews: Mangrove + TripAdvisor + Yelp aggregates ─────── */}
               <ExternalRatingsSection
                 poi={cardPoi}
@@ -1652,6 +1697,25 @@ export function POIInfoCard() {
                 enabled={heavySectionsEnabled}
                 onWebsiteResolved={handleWebsiteResolved}
               />
+
+              <Modal
+                visible={showMatchSheet}
+                onClose={() => setShowMatchSheet(false)}
+                title="Match score"
+              >
+                {match.domain && match.result ? (
+                  <MatchBreakdown
+                    domain={match.domain}
+                    vibeId={match.vibeId}
+                    result={match.result}
+                    onVibeChange={(vibe) => setDomainVibe(match.domain!.id, vibe)}
+                    onEditPreferences={() => {
+                      setShowMatchSheet(false);
+                      router.push('/settings/match-preferences');
+                    }}
+                  />
+                ) : null}
+              </Modal>
 
               <RNModal
                 visible={showSaveSheet}
@@ -1893,6 +1957,16 @@ const styles = StyleSheet.create({
   },
   actionsRow: {
     marginBottom: spacing.md,
+  },
+  matchBlock: {
+    paddingHorizontal: spacing.md,
+    paddingBottom: spacing.sm,
+  },
+  matchBadgeRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: spacing.sm,
+    flexWrap: 'wrap',
   },
   actionsContent: {
     flexDirection: 'row',

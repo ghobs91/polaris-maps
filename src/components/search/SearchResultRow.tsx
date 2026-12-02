@@ -8,6 +8,9 @@ import { borderRadius, spacing, typography } from '../../constants/theme';
 import { useTheme } from '../../contexts/ThemeContext';
 import { useThemedStyles, type Theme } from '../../hooks/useThemedStyles';
 import { usePlaceThumbnail } from '../../hooks/usePlaceThumbnail';
+import { usePlaceMatch } from '../../hooks/usePlaceMatch';
+import { MatchScoreBadge } from '../match/MatchScoreBadge';
+import { attributesFromOsmPoi } from '../../services/match/placeMatchAttributes';
 import type { UnifiedSearchResult } from '../../services/search/unifiedSearch';
 
 interface SearchResultRowProps {
@@ -38,7 +41,18 @@ export const SearchResultRow = memo(function SearchResultRow({
   if (result.brand && result.brand !== result.name) subtitleParts.push(result.brand);
   if (result.city) subtitleParts.push(result.city);
   const subtitle = subtitleParts.length > 0 ? subtitleParts.join(' · ') : result.subtitle;
+  // The category the row is filed under: a station, or the POI's own subtype
+  // ("Cafe", "Hardware Store"). The icon in front of the subtitle makes it
+  // readable at a glance instead of only as text.
+  const categoryIcon = isStation
+    ? ('train' as keyof typeof Ionicons.glyphMap)
+    : (icon as keyof typeof Ionicons.glyphMap);
   const hasDistance = result.distanceKm > 0;
+  const matchAttributes = React.useMemo(
+    () => (result.poi ? attributesFromOsmPoi(result.poi) : null),
+    [result.poi],
+  );
+  const match = usePlaceMatch(matchAttributes);
 
   return (
     <Pressable
@@ -50,6 +64,7 @@ export const SearchResultRow = memo(function SearchResultRow({
         subtitle,
         result.rating != null ? `${result.rating.toFixed(1)} stars` : null,
         result.openNow === false ? 'closed' : result.openNow === true ? 'open' : null,
+        match.hasScore && match.result ? `${match.result.score} percent match` : null,
         hasDistance ? `${formatDistance(result.distanceKm * 1000)} away` : null,
       ]
         .filter(Boolean)
@@ -81,9 +96,18 @@ export const SearchResultRow = memo(function SearchResultRow({
           {result.name}
         </Text>
         {subtitle ? (
-          <Text style={styles.subtitle} numberOfLines={1}>
-            {subtitle}
-          </Text>
+          <View style={styles.subtitleRow}>
+            <Ionicons
+              name={categoryIcon}
+              size={12}
+              color={color}
+              accessibilityElementsHidden
+              importantForAccessibility="no"
+            />
+            <Text style={styles.subtitle} numberOfLines={1}>
+              {subtitle}
+            </Text>
+          </View>
         ) : null}
         <View style={styles.metaRow}>
           {result.rating != null ? (
@@ -99,6 +123,15 @@ export const SearchResultRow = memo(function SearchResultRow({
           ) : null}
           {result.priceLevel != null ? (
             <Text style={styles.metaText}>{priceLabel(result.priceLevel)}</Text>
+          ) : null}
+          {match.hasScore && match.result ? (
+            <MatchScoreBadge
+              domain={match.domain}
+              vibeId={match.vibeId}
+              result={match.result}
+              compact
+              showVibe
+            />
           ) : null}
           {hasDistance ? (
             <Text style={styles.metaText}>{formatDistance(result.distanceKm * 1000)}</Text>
@@ -135,7 +168,8 @@ const createStyles = ({ colors }: Theme) =>
     thumbnail: { width: 44, height: 44 },
     body: { flex: 1, marginRight: spacing.sm },
     name: { ...typography.body, color: colors.text, fontWeight: '500' },
-    subtitle: { ...typography.caption, color: colors.textSecondary, marginTop: 2 },
+    subtitleRow: { flexDirection: 'row', alignItems: 'center', gap: 4, marginTop: 2 },
+    subtitle: { ...typography.caption, color: colors.textSecondary, flexShrink: 1 },
     metaRow: { flexDirection: 'row', alignItems: 'center', gap: 8, marginTop: 3 },
     metaItem: { flexDirection: 'row', alignItems: 'center', gap: 2 },
     metaText: { ...typography.caption, color: colors.textSecondary },
