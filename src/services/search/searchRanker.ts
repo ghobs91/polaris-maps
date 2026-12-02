@@ -73,7 +73,24 @@ export function scoreAndRank(
   const members = new Map<number, boolean>();
   for (const result of scored) members.set(result.poi.id, memberOfQuery(result.poi));
 
+  // Name searches: a transit station that carries the typed name is the most
+  // likely destination. "Hicksville" is the LIRR station *and* a dozen
+  // businesses whose names contain the town; popularity and address
+  // enrichment decide between them, which put the station behind a laser
+  // clinic. When the station's own name is what the user typed (exact or
+  // prefix — not a mere word mention), it goes first.
+  const isNameQuery = !isCategoryQuery && parsed.isNameSearch;
+  const stations = new Map<number, boolean>();
+  for (const result of scored) {
+    stations.set(result.poi.id, isNameQuery && isNamedTransitStation(result.poi, parsed));
+  }
+
   scored.sort((a, b) => {
+    if (isNameQuery) {
+      const aStation = stations.get(a.poi.id) === true;
+      const bStation = stations.get(b.poi.id) === true;
+      if (aStation !== bStation) return aStation ? -1 : 1;
+    }
     if (isCategoryQuery) {
       const aMember = members.get(a.poi.id) === true;
       const bMember = members.get(b.poi.id) === true;
@@ -231,6 +248,32 @@ export function poiMatchesQueryCategory(poi: OsmPoi, parsed: ParsedSearchQuery):
     }
   }
   return false;
+}
+
+/** True when the POI is a railway / public-transport station. */
+export function isTransitStation(poi: OsmPoi): boolean {
+  const type = (poi.type ?? '').toLowerCase();
+  const subtype = (poi.subtype ?? '').toLowerCase();
+  if (type === 'railway' && (subtype === 'station' || subtype === 'halt')) return true;
+  if (type === 'public_transport' && (subtype === 'station' || subtype === 'platform')) return true;
+  if (poi.tags['railway'] === 'station' || poi.tags['railway'] === 'halt') return true;
+  if (poi.tags['public_transport'] === 'station') return true;
+  return false;
+}
+
+/**
+ * A station whose own name is what the user typed.
+ *
+ * `STATION_NAME_MATCH` is the exact/prefix tier of `baseTextMatchScore` (1.0
+ * exact, 0.85 name starts with the query). A station that merely *mentions* the
+ * query somewhere in its name — "Central" inside "Grand Central Terminal" —
+ * does not qualify: that is a weak signal that would hoist every station in the
+ * area ahead of a better text match.
+ */
+const STATION_NAME_MATCH = 0.85;
+
+export function isNamedTransitStation(poi: OsmPoi, parsed: ParsedSearchQuery): boolean {
+  return isTransitStation(poi) && textMatchScore(poi, parsed) >= STATION_NAME_MATCH;
 }
 
 /** Legal suffixes that say nothing about what a business does. */

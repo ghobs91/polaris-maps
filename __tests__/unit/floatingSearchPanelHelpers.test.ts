@@ -4,6 +4,7 @@ import {
   geocodingResultToSearchResult,
   isSameDestination,
   preferNearbyResults,
+  prioritizeTransitStations,
   selectSearchPins,
   shouldFrameResults,
 } from '../../src/components/map/floatingSearchPanelHelpers';
@@ -375,6 +376,44 @@ describe('floatingSearchPanelHelpers', () => {
       );
 
       expect(visible.map((r) => r.entry.id)).toEqual([1]);
+    });
+  });
+
+  describe('prioritizeTransitStations', () => {
+    function stationRow(id: number, text: string): GeocodingResult {
+      const base = destinationToGeocodingResult({ lat: 40.7682, lng: -73.5251, name: text });
+      return { ...base, entry: { ...base.entry, id, type: 'station' } };
+    }
+
+    function placeRow(id: number, text: string): GeocodingResult {
+      const base = destinationToGeocodingResult({ lat: 40.7681, lng: -73.525, name: text });
+      return { ...base, entry: { ...base.entry, id } };
+    }
+
+    it('pins transit station rows to the top of a relevance list', () => {
+      const rows = [
+        placeRow(1, 'Hicksville Pro Shop'),
+        stationRow(-1000000, 'Hicksville'),
+        placeRow(2, 'Hicksville Laundry'),
+      ];
+
+      expect(prioritizeTransitStations(rows, 'relevance').map((r) => r.entry.id)).toEqual([
+        -1000000, 1, 2,
+      ]);
+    });
+
+    it('leaves explicit distance sorting alone', () => {
+      const rows = [placeRow(1, 'Hicksville Pro Shop'), stationRow(-1000000, 'Hicksville')];
+
+      expect(prioritizeTransitStations(rows, 'distance').map((r) => r.entry.id)).toEqual([
+        1, -1000000,
+      ]);
+    });
+
+    it('is a no-op when there are no station rows', () => {
+      const rows = [placeRow(1, 'A'), placeRow(2, 'B')];
+
+      expect(prioritizeTransitStations(rows, 'relevance')).toBe(rows);
     });
   });
 });

@@ -25,6 +25,7 @@ jest.mock('../../src/services/identity/keypair', () => ({
 import {
   scoreAndRank,
   deduplicateResults,
+  isNamedTransitStation,
   poiMatchesQueryCategory,
   queryRelevanceScore,
   textMatchScore,
@@ -166,6 +167,61 @@ describe('scoreAndRank', () => {
 
     expect(results[0].distanceKm).toBeGreaterThan(0);
     expect(typeof results[0].distanceKm).toBe('number');
+  });
+});
+
+// ---------------------------------------------------------------------------
+// transit station priority
+// ---------------------------------------------------------------------------
+
+describe('transit station priority on name searches', () => {
+  function station(name: string, lat: number, lng: number): OsmPoi {
+    return makePoi({
+      name,
+      lat,
+      lng,
+      type: 'railway',
+      subtype: 'station',
+      tags: { name, railway: 'station' },
+    });
+  }
+
+  it('ranks a station named after the query above a nearer business', () => {
+    // "hicksville": the LIRR station is the destination; the pro shop is a
+    // business that happens to mention the town in its name. The station is
+    // further away and scores lower on points, so only the station rule can
+    // put it first.
+    const pois = [
+      makePoi({
+        name: 'Hicksville Pro Shop',
+        lat: 40.7681,
+        lng: -73.525,
+        tags: { name: 'Hicksville Pro Shop', rating: '4.9', reviews: '500' },
+      }),
+      station('Hicksville', 40.82, -73.6),
+    ];
+    const parsed = parseSearchQuery('hicksville');
+    const results = scoreAndRank(pois, parsed, 40.7682, -73.5251);
+
+    expect(results[0].poi.name).toBe('Hicksville');
+    // The station wins on ordering, not on points.
+    expect(results[0].score).toBeLessThan(results[1].score);
+  });
+
+  it('only promotes a station whose name starts with the query', () => {
+    const parsed = parseSearchQuery('central');
+
+    expect(isNamedTransitStation(station('Central', 40.75, -73.99), parsed)).toBe(true);
+    expect(isNamedTransitStation(station('Central Station', 40.75, -73.99), parsed)).toBe(true);
+    // A mere mention is not enough: "Grand Central Terminal" also contains
+    // every other station named "... Central".
+    expect(isNamedTransitStation(station('Grand Central Terminal', 40.75, -73.99), parsed)).toBe(
+      false,
+    );
+    // A shop with the perfect name is still not a station.
+    expect(isNamedTransitStation(makePoi({ name: 'Central', subtype: 'shop' }), parsed)).toBe(
+      false,
+    );
   });
 });
 

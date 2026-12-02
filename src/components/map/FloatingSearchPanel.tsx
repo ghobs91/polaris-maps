@@ -91,6 +91,7 @@ import {
   horizonFrameBounds,
   isSameDestination,
   preferNearbyResults,
+  prioritizeTransitStations,
   selectSearchPins,
   shouldFrameResults,
 } from './floatingSearchPanelHelpers';
@@ -810,7 +811,10 @@ export function FloatingSearchPanel({
     const anchor = bounds
       ? { lat: (bounds.minLat + bounds.maxLat) / 2, lng: (bounds.minLng + bounds.maxLng) / 2 }
       : userLocationRef.current;
-    return applySearchView(rows, searchMetaRef.current, anchor, effective, sort);
+    return prioritizeTransitStations(
+      applySearchView(rows, searchMetaRef.current, anchor, effective, sort),
+      sort,
+    );
   }, []);
 
   const applyMergedResults = useCallback(

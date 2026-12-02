@@ -283,6 +283,27 @@ export function applySearchView(
 }
 
 /**
+ * Keep auxiliary transit-station rows pinned to the top of a relevance list.
+ *
+ * The panel fetches transit stops separately (`searchOtpStops`): they are
+ * ranked exact-name first, then prefix, then distance, and are held ahead of
+ * the place rows. The filter/sort pass then re-sorts the merged list by score,
+ * and those rows have no ranked payload of their own, so their priority has to
+ * be re-applied afterwards. An explicit distance/rating sort is left alone —
+ * there the user overrode relevance.
+ */
+export function prioritizeTransitStations(
+  rows: GeocodingResult[],
+  sort: SortOption,
+): GeocodingResult[] {
+  if (sort !== 'relevance') return rows;
+  const stations = rows.filter((row) => row.entry.type === 'station');
+  if (stations.length === 0 || stations.length === rows.length) return rows;
+  const stationIds = new Set(stations.map((row) => row.entry.id));
+  return [...stations, ...rows.filter((row) => !stationIds.has(row.entry.id))];
+}
+
+/**
  * Whether a submitted search may move the camera to frame these pins.
  *
  * Place/brand/address lookups may frame a distant match (that is the intent).
