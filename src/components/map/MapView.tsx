@@ -22,6 +22,7 @@ import { placeToOsmPoi } from '../../utils/placeToOsmPoi';
 import { decodePolyline } from '../../utils/polyline';
 import { colors } from '../../constants/theme';
 import { useTheme } from '../../contexts/ThemeContext';
+import { useMeasurableLayout } from '../../hooks/useMeasurableLayout';
 import { TrafficOverlay } from './TrafficOverlay';
 import { TrafficRouteLayer } from './TrafficRouteLayer';
 import { TrafficControlLayer } from './TrafficControlLayer';
@@ -282,6 +283,13 @@ export const MapView = forwardRef<MapViewHandle, MapViewProps>(function MapView(
   // Rounded center cell driving offline-pack lookups (stable across GPS ticks).
   const [lookupCell, setLookupCell] = useState<string | null>(null);
   const viewport = useMapStore((s) => s.viewport);
+
+  // Never create the native map view before the container has a real size.
+  // A map mounted at 0x0 (a tab screen that stays mounted while hidden — the
+  // CarPlay-initiated navigation screen is one) aborts inside
+  // `mbgl::EdgeInsets` while applying its initial camera, and a map created
+  // while empty never paints tiles once it grows.
+  const { onLayout: handleLayout, isMeasurable: mapIsMeasurable } = useMeasurableLayout();
   const mapStylePref = useMapStore((s) => s.mapStyle);
   const selectedLocation = useMapStore((s) => s.selectedLocation);
   const stopSearchMarkers = useMapStore((s) => s.stopSearchMarkers);
@@ -1128,8 +1136,12 @@ export const MapView = forwardRef<MapViewHandle, MapViewProps>(function MapView(
     };
   }, [navigationMode, navPosition, navBearing, currentZoom]);
 
+  if (!mapIsMeasurable) {
+    return <View style={styles.container} onLayout={handleLayout} />;
+  }
+
   return (
-    <View style={styles.container}>
+    <View style={styles.container} onLayout={handleLayout}>
       <MapLibreGL.MapView
         ref={mapRef}
         style={styles.map}
