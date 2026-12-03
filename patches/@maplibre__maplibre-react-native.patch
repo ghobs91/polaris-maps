@@ -1,3 +1,83 @@
+diff --git a/ios/MLRN/CameraUpdateItem.m b/ios/MLRN/CameraUpdateItem.m
+index 7511c45dd0fb2e9a01312badab075d9890087963..27323a35c70bf0c1477375aabf76a44722dbfd6e 100644
+--- a/ios/MLRN/CameraUpdateItem.m
++++ b/ios/MLRN/CameraUpdateItem.m
+@@ -80,20 +80,38 @@ - (MLRNCameraWithPadding *)_makeCamera:(MLRNMapView *)mapView {
+ 
+   bool hasSetAltitude = false;
+ 
++  // Guard: the bounds-fitting camera API aborts the process (SIGABRT inside
++  // mbgl::EdgeInsets) when the map view has no size yet — the viewport math
++  // divides by a zero frame. That happens on cold start, inside a hidden
++  // (unfocused) tab, and in the headless root view CarPlay uses. Position the
++  // center directly instead; -[MLRNMapView layoutSubviews] re-applies the
++  // initial camera through -[MLRNCamera initialLayout] once the view has a size.
++  BOOL mapHasLayout = mapView.frame.size.width > 0 && mapView.frame.size.height > 0;
++
+   if ([self _isCoordValid:_cameraStop.coordinate]) {
+-    MLNCoordinateBounds boundsFromCoord = {.sw = _cameraStop.coordinate,
+-                                           .ne = _cameraStop.coordinate};
+-    MLNMapCamera *boundsCamera = [mapView camera:nextCamera
+-                         fittingCoordinateBounds:boundsFromCoord
+-                                     edgePadding:padding];
+-    nextCamera.centerCoordinate = boundsCamera.centerCoordinate;
++    if (mapHasLayout) {
++      MLNCoordinateBounds boundsFromCoord = {.sw = _cameraStop.coordinate,
++                                             .ne = _cameraStop.coordinate};
++      MLNMapCamera *boundsCamera = [mapView camera:nextCamera
++                           fittingCoordinateBounds:boundsFromCoord
++                                       edgePadding:padding];
++      nextCamera.centerCoordinate = boundsCamera.centerCoordinate;
++    } else {
++      nextCamera.centerCoordinate = _cameraStop.coordinate;
++    }
+   } else if ([self _areBoundsValid:_cameraStop.bounds]) {
+-    MLNMapCamera *boundsCamera = [mapView camera:nextCamera
+-                         fittingCoordinateBounds:_cameraStop.bounds
+-                                     edgePadding:padding];
+-    nextCamera.centerCoordinate = boundsCamera.centerCoordinate;
+-    nextCamera.altitude = boundsCamera.altitude;
+-    hasSetAltitude = true;
++    if (mapHasLayout) {
++      MLNMapCamera *boundsCamera = [mapView camera:nextCamera
++                           fittingCoordinateBounds:_cameraStop.bounds
++                                       edgePadding:padding];
++      nextCamera.centerCoordinate = boundsCamera.centerCoordinate;
++      nextCamera.altitude = boundsCamera.altitude;
++      hasSetAltitude = true;
++    } else {
++      nextCamera.centerCoordinate = CLLocationCoordinate2DMake(
++          (_cameraStop.bounds.sw.latitude + _cameraStop.bounds.ne.latitude) / 2.0,
++          (_cameraStop.bounds.sw.longitude + _cameraStop.bounds.ne.longitude) / 2.0);
++    }
+   }
+ 
+   if (_cameraStop.pitch != nil) {
+@@ -104,7 +122,9 @@ - (MLRNCameraWithPadding *)_makeCamera:(MLRNMapView *)mapView {
+     nextCamera.heading = [_cameraStop.heading floatValue];
+   }
+ 
+-  if (_cameraStop.zoom != nil && hasSetAltitude == false) {
++  // altitudeFromZoom: converts through the map view's frame, so it is only
++  // meaningful once the view has been laid out.
++  if (_cameraStop.zoom != nil && hasSetAltitude == false && mapHasLayout) {
+     nextCamera.altitude = [mapView altitudeFromZoom:[_cameraStop.zoom doubleValue]
+                                          atLatitude:nextCamera.centerCoordinate.latitude
+                                             atPitch:nextCamera.pitch];
+@@ -118,6 +138,13 @@ - (MLRNCameraWithPadding *)_makeCamera:(MLRNMapView *)mapView {
+ 
+ - (UIEdgeInsets)_clippedPadding:(UIEdgeInsets)padding forView:(MLRNMapView *)mapView {
+   UIEdgeInsets result = padding;
++  CGSize viewSize = mapView.frame.size;
++  // Not laid out yet: the clipping math below divides by the padding total,
++  // which is 0 when no padding was requested (0 / 0 = NaN). NaN insets reach
++  // mbgl::EdgeInsets, which throws std::domain_error and aborts the process.
++  if (viewSize.width <= 0 || viewSize.height <= 0) {
++    return UIEdgeInsetsZero;
++  }
+   if ((padding.top + padding.bottom) >= mapView.frame.size.height) {
+     double totalPadding = padding.top + padding.bottom;
+     double extra = totalPadding - mapView.frame.size.height + 1.0;
 diff --git a/ios/MLRN/CameraStop.h b/ios/MLRN/CameraStop.h
 index 26d77b07281a6fc8735942c3fe61cd8df2a4d6ff..a4329e22fec3b5dd4c6f1c2e82fc5bc76b6fbef7 100644
 --- a/ios/MLRN/CameraStop.h
@@ -403,3 +483,21 @@ index d8d37d7c0529b4482c5a465e42b45afafd4fa537..d949ec11e8b764c79f52ded0fdbd0600
 +    }
 +  }
  }
+diff --git a/ios/MLRN/MLRNMapView.m b/ios/MLRN/MLRNMapView.m
+index 28c79d501db6296ad488e76fafe6a471d05af54a..b1f634cffcebc108afd7895c3ecdfa16c532f659 100644
+--- a/ios/MLRN/MLRNMapView.m
++++ b/ios/MLRN/MLRNMapView.m
+@@ -35,6 +35,13 @@ - (instancetype)initWithFrame:(CGRect)frame {
+ 
+ - (void)layoutSubviews {
+   [super layoutSubviews];
++  // Keep the initial camera pending until the view has a real size. A map that
++  // is mounted inside a zero-sized (off-screen) container would otherwise
++  // consume the pending camera at 0x0 and never apply it once it becomes
++  // visible, leaving the map on the style's default camera.
++  if (self.frame.size.width <= 0 || self.frame.size.height <= 0) {
++    return;
++  }
+   if (_pendingInitialLayout) {
+     _pendingInitialLayout = NO;
+ 

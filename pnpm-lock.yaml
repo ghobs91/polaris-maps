@@ -5,7 +5,7 @@ settings:
   excludeLinksFromLockfile: false
 
 patchedDependencies:
-  '@maplibre/maplibre-react-native': b4a396491372ba6281405e0330120a54aa5187686846882444196b5b89fda1f1
+  '@maplibre/maplibre-react-native': 96edc7ba2a4f98fac8922bd806c95e8a89ec8eb2fc8246c70d5746f856290e1f
   react-native-bare-kit@0.13.3: 6fa7f35433a2483c1d8da10684cfa9fdd2ab957564c6c8bdff114eacda9f14d1
   react-native-webview@13.16.1: b4d7636a289c928600af472c491ee870e807fc384d9f15c0558dfae36b06b9f1
 
@@ -33,7 +33,7 @@ importers:
         version: 2.0.4
       '@maplibre/maplibre-react-native':
         specifier: 10.4.2
-        version: 10.4.2(patch_hash=b4a396491372ba6281405e0330120a54aa5187686846882444196b5b89fda1f1)(@expo/config-plugins@57.0.11(supports-color@8.1.1)(typescript@6.0.3))(@types/geojson@7946.0.16)(@types/react@19.2.17)(react-native@0.86.3(@babel/core@7.29.0(supports-color@8.1.1))(@react-native-community/cli@20.2.0(supports-color@8.1.1)(typescript@6.0.3))(@react-native/jest-preset@0.86.3(@babel/core@7.29.0(supports-color@8.1.1))(react@19.2.3)(supports-color@8.1.1))(@react-native/metro-config@0.86.3(@babel/core@7.29.0(supports-color@8.1.1))(supports-color@8.1.1))(@types/react@19.2.17)(react@19.2.3)(supports-color@8.1.1))(react@19.2.3)
+        version: 10.4.2(patch_hash=96edc7ba2a4f98fac8922bd806c95e8a89ec8eb2fc8246c70d5746f856290e1f)(@expo/config-plugins@57.0.11(supports-color@8.1.1)(typescript@6.0.3))(@types/geojson@7946.0.16)(@types/react@19.2.17)(react-native@0.86.3(@babel/core@7.29.0(supports-color@8.1.1))(@react-native-community/cli@20.2.0(supports-color@8.1.1)(typescript@6.0.3))(@react-native/jest-preset@0.86.3(@babel/core@7.29.0(supports-color@8.1.1))(react@19.2.3)(supports-color@8.1.1))(@react-native/metro-config@0.86.3(@babel/core@7.29.0(supports-color@8.1.1))(supports-color@8.1.1))(@types/react@19.2.17)(react@19.2.3)(supports-color@8.1.1))(react@19.2.3)
       '@noble/curves':
         specifier: 1.8.0
         version: 1.8.0
@@ -8172,7 +8172,7 @@ snapshots:
       '@types/geojson': 7946.0.16
       pbf: 4.0.1
 
-  '@maplibre/maplibre-react-native@10.4.2(patch_hash=b4a396491372ba6281405e0330120a54aa5187686846882444196b5b89fda1f1)(@expo/config-plugins@57.0.11(supports-color@8.1.1)(typescript@6.0.3))(@types/geojson@7946.0.16)(@types/react@19.2.17)(react-native@0.86.3(@babel/core@7.29.0(supports-color@8.1.1))(@react-native-community/cli@20.2.0(supports-color@8.1.1)(typescript@6.0.3))(@react-native/jest-preset@0.86.3(@babel/core@7.29.0(supports-color@8.1.1))(react@19.2.3)(supports-color@8.1.1))(@react-native/metro-config@0.86.3(@babel/core@7.29.0(supports-color@8.1.1))(supports-color@8.1.1))(@types/react@19.2.17)(react@19.2.3)(supports-color@8.1.1))(react@19.2.3)':
+  '@maplibre/maplibre-react-native@10.4.2(patch_hash=96edc7ba2a4f98fac8922bd806c95e8a89ec8eb2fc8246c70d5746f856290e1f)(@expo/config-plugins@57.0.11(supports-color@8.1.1)(typescript@6.0.3))(@types/geojson@7946.0.16)(@types/react@19.2.17)(react-native@0.86.3(@babel/core@7.29.0(supports-color@8.1.1))(@react-native-community/cli@20.2.0(supports-color@8.1.1)(typescript@6.0.3))(@react-native/jest-preset@0.86.3(@babel/core@7.29.0(supports-color@8.1.1))(react@19.2.3)(supports-color@8.1.1))(@react-native/metro-config@0.86.3(@babel/core@7.29.0(supports-color@8.1.1))(supports-color@8.1.1))(@types/react@19.2.17)(react@19.2.3)(supports-color@8.1.1))(react@19.2.3)':
     dependencies:
       '@turf/distance': 7.3.4
       '@turf/helpers': 7.3.4
