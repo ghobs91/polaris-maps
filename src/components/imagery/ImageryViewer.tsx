@@ -84,7 +84,7 @@ export function ImageryViewer({
             {currentIndex + 1} / {images.length}
           </Text>
         </View>
-        <Text style={styles.provenance}>Peer-shared · privacy-blurred · Schnorr-signed</Text>
+        <Text style={styles.provenance}>Peer-shared · Schnorr-signed</Text>
 
         {onClose && (
           <Pressable style={styles.closeBtn} onPress={onClose}>

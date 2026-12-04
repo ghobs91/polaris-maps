@@ -19,6 +19,13 @@ export async function uploadImage(
 
   // 1. Blur faces/plates
   const blurResult = await blurImage(localUri);
+  if (!blurResult.blurred) {
+    // The P2P feed is public. Publishing an unblurred photo of a bystander is
+    // irreversible, so refuse rather than trust the placeholder.
+    throw new Error(
+      'On-device blurring is not implemented yet, so this photo cannot be shared on the P2P feed.',
+    );
+  }
 
   // 2. Compute hash of blurred image
   const imageHash = await computeImageHash(blurResult.outputUri);

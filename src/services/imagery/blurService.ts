@@ -3,13 +3,14 @@ import { manipulateAsync } from 'expo-image-manipulator';
 import { digestStringAsync, CryptoDigestAlgorithm } from 'expo-crypto';
 
 /**
- * Blur service for face and license plate privacy.
+ * Street-imagery post-processing.
  *
- * In production, this would use an on-device ML model (e.g., TFLite face detection
- * + YOLO plate detection) to identify regions and apply Gaussian blur.
- *
- * For the initial implementation, we apply a full-image compression quality reduction
- * as a placeholder. The detection model integration is tracked separately.
+ * There is NO on-device face or plate blurring here. Implementing it needs an
+ * on-device ML detector (e.g. TFLite face detection + a plate detector) that
+ * returns bounding boxes, and nothing in this module does that. `blurImage`
+ * only re-encodes the photo, so it reports `blurred: false` and callers must
+ * refuse to publish unblurred imagery. The Mapillary capture path does not use
+ * this function at all: Mapillary blurs faces and plates on its servers.
  */
 
 export interface BlurResult {
@@ -19,10 +20,13 @@ export interface BlurResult {
   blurred: boolean;
 }
 
+/**
+ * Re-encodes an image. It does not blur anything and always reports
+ * `blurred: false`, because claiming otherwise is what lets unblurred photos of
+ * bystanders reach a public feed.
+ */
 export async function blurImage(inputUri: string): Promise<BlurResult> {
-  // Placeholder: re-save the image with high quality
-  // In production, ML detection would identify face/plate bounding boxes
-  // and selectively blur those regions before saving.
+  // No transform: without a detector there is no region to blur.
 
   const result = await manipulateAsync(
     inputUri,
@@ -34,7 +38,7 @@ export async function blurImage(inputUri: string): Promise<BlurResult> {
     outputUri: result.uri,
     facesDetected: 0,
     platesDetected: 0,
-    blurred: true, // Mark as processed even without detections
+    blurred: false,
   };
 }
 

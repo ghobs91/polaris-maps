@@ -77,7 +77,7 @@ export default function CaptureScreen() {
               <Text style={styles.statText}>Uploaded: {uploadCount}</Text>
               <Text style={styles.statText}>Queue: {queueSize}</Text>
             </View>
-            <Text style={styles.statSub}>Privacy blur on-device · Schnorr-signed · shared P2P</Text>
+            <Text style={styles.statSub}>Schnorr-signed · shared P2P</Text>
             <Text style={styles.statSub}>Auto interval 5s · appended to your Hypercore feed</Text>
           </View>
 

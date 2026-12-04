@@ -1,13 +1,13 @@
 # Street-Level Imagery
 
-Crowd-sourced street imagery capture, privacy-preserving blur, P2P sharing via Hypercore, and spatial browsing.
+Crowd-sourced street imagery capture, Mapillary upload, P2P sharing via Hypercore, and spatial browsing.
 
 ## Overview
 
 The imagery service enables users to contribute street-level photos to the decentralized map:
 
 1. **Capture** — camera viewfinder with configurable interval (5s default), each image stamped with GPS coordinates, heading, geohash, and a Schnorr signature from the user's keypair
-2. **Privacy blur** — placeholder face/license-plate detection (designed for future on-device ML) that re-saves images via expo-image-manipulator
+2. **Privacy blur** — NOT implemented on-device: `blurService.blurImage` only re-encodes and reports `blurred: false`, and `uploadService.uploadImage` refuses to publish anything unblurred. Mapillary blurs faces and plates on its servers; the P2P feed path stays disabled until a real detector exists.
 3. **Upload pipeline** — blur → compute hash → append to Hypercore feed → sign metadata → publish to Gun.js for peer discovery
 4. **Browse** — query stored imagery by spatial proximity (lat/lng + radius), geohash, or ID from the `street_imagery` SQLite table
 

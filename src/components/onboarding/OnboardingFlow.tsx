@@ -249,7 +249,7 @@ export function OnboardingFlow({ initialStep = 0, onComplete }: OnboardingFlowPr
               <ConsentToggle
                 icon="camera-outline"
                 label="Street Imagery"
-                description="Share photos with faces and plates blurred."
+                description="Upload road photos to Mapillary, which blurs faces and plates before publishing."
                 value={consent.imagerySharingEnabled}
                 onToggle={(v) => updateConsent('imagerySharingEnabled', v)}
               />
