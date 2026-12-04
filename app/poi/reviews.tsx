@@ -5,6 +5,7 @@ import {
   StyleSheet,
   TextInput,
   Alert,
+  Pressable,
   KeyboardAvoidingView,
   Platform,
 } from 'react-native';
@@ -17,9 +18,19 @@ import {
   reportReviewMedia,
   hideReviewMedia,
 } from '../../src/services/poi/reviewService';
+import {
+  BLOCKED_TEXT_ERROR,
+  REPORT_REASONS,
+  blockReviewAuthor,
+  reportReview,
+  visibleReviews,
+} from '../../src/services/moderation/moderationService';
+import { containsObjectionableLanguage } from '../../src/services/moderation/contentFilter';
+import type { MangroveAbuseReason } from '../../src/services/mangrove/mangroveReviewService';
 import { getMangroveIdentity } from '../../src/services/mangrove/mangroveIdentity';
 import { MANGROVE_OPINION_MAX_LENGTH } from '../../src/services/mangrove/mangroveReviewService';
 import { ReviewCard } from '../../src/components/poi/ReviewCard';
+import { BottomSheet } from '../../src/components/common/BottomSheet';
 import { RatingWidget } from '../../src/components/poi/RatingWidget';
 import { Button, LoadingSpinner, ErrorBoundary } from '../../src/components/common';
 import { colors, spacing, typography, borderRadius } from '../../src/constants/theme';
@@ -40,6 +51,8 @@ export default function ReviewsScreen() {
   const [rating, setRating] = useState(0);
   const [body, setBody] = useState('');
   const [reviewerId, setReviewerId] = useState<string | null>(null);
+  const [reportTarget, setReportTarget] = useState<Review | null>(null);
+  const [reporting, setReporting] = useState(false);
   // Guards a late background Mangrove merge from overwriting the list after
   // the user has navigated to a different place.
   const activeIdRef = useRef(id);
@@ -96,6 +109,11 @@ export default function ReviewsScreen() {
 
     setSubmitting(true);
     try {
+      if (body.trim() && containsObjectionableLanguage(body)) {
+        Alert.alert('Review blocked', BLOCKED_TEXT_ERROR);
+        return;
+      }
+
       const review = await createOrUpdateReview(id, rating, body.trim() || undefined, placeContext);
       setRating(0);
       setBody('');
@@ -139,12 +157,65 @@ export default function ReviewsScreen() {
     [loadReviews],
   );
 
+  const handleBlock = useCallback((review: Review) => {
+    Alert.alert(
+      'Block this reviewer?',
+      'Their reviews will be hidden on this device. You can unblock them in Settings → Community & safety.',
+      [
+        { text: 'Cancel', style: 'cancel' },
+        {
+          text: 'Block',
+          style: 'destructive',
+          onPress: () => {
+            blockReviewAuthor(review.authorPubkey);
+            setReviews((current) => visibleReviews(current));
+          },
+        },
+      ],
+    );
+  }, []);
+
+  const handleReport = useCallback((review: Review) => {
+    setReportTarget(review);
+  }, []);
+
+  const submitReport = useCallback(
+    async (reason: MangroveAbuseReason) => {
+      const target = reportTarget;
+      if (!target) return;
+      setReporting(true);
+      try {
+        const outcome = await reportReview(target, reason);
+        setReportTarget(null);
+        Alert.alert(
+          'Report sent',
+          outcome === 'already_reported'
+            ? 'You already reported this review. Our moderators have it.'
+            : 'Thank you. The report goes to the Mangrove Reviews moderators, who remove content that breaks the community guidelines.',
+        );
+      } catch (e) {
+        Alert.alert('Could not send report', (e as Error).message);
+      } finally {
+        setReporting(false);
+      }
+    },
+    [reportTarget],
+  );
+
   const renderReviewItem = useCallback(
     ({ item }: { item: Review }) => (
-      <ReviewCard review={item} onReportPhoto={handleReportPhoto} onHidePhoto={handleHidePhoto} />
+      <ReviewCard
+        review={item}
+        onReportPhoto={handleReportPhoto}
+        onHidePhoto={handleHidePhoto}
+        onReport={handleReport}
+        onBlock={handleBlock}
+      />
     ),
-    [handleReportPhoto, handleHidePhoto],
+    [handleReportPhoto, handleHidePhoto, handleReport, handleBlock],
   );
+
+  const visibleReviewList = useMemo(() => visibleReviews(reviews), [reviews]);
 
   return (
     <ErrorBoundary>
@@ -198,7 +269,7 @@ export default function ReviewsScreen() {
           </View>
         ) : (
           <FlashList
-            data={reviews}
+            data={visibleReviewList}
             keyExtractor={(item) => `${item.poiUuid}-${item.authorPubkey}`}
             renderItem={renderReviewItem}
             contentContainerStyle={styles.listContent}
@@ -209,6 +280,26 @@ export default function ReviewsScreen() {
             }
           />
         )}
+
+        <BottomSheet visible={reportTarget !== null} onClose={() => setReportTarget(null)}>
+          <View style={styles.reportSheet}>
+            <Text style={styles.reportTitle}>Report this review</Text>
+            <Text style={[styles.reportHint, { color: colors.textSecondary }]}>
+              Reports are published to Mangrove Reviews, the public review network this app uses.
+            </Text>
+            {REPORT_REASONS.map((reason) => (
+              <Pressable
+                key={reason.id}
+                disabled={reporting}
+                onPress={() => submitReport(reason.id)}
+                style={styles.reportRow}
+                accessibilityRole="button"
+              >
+                <Text style={styles.reportRowText}>{reason.label}</Text>
+              </Pressable>
+            ))}
+          </View>
+        </BottomSheet>
       </KeyboardAvoidingView>
     </ErrorBoundary>
   );
@@ -246,5 +337,26 @@ const styles = StyleSheet.create({
   },
   identityText: {
     ...typography.caption,
+  },
+  reportSheet: {
+    padding: spacing.lg,
+    gap: spacing.sm,
+  },
+  reportTitle: {
+    ...typography.subtitle,
+    color: colors.text,
+  },
+  reportHint: {
+    ...typography.caption,
+    marginBottom: spacing.sm,
+  },
+  reportRow: {
+    paddingVertical: spacing.md,
+    borderTopWidth: StyleSheet.hairlineWidth,
+    borderTopColor: colors.border,
+  },
+  reportRowText: {
+    ...typography.body,
+    color: colors.text,
   },
 });

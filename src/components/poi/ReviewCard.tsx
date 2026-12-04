@@ -1,21 +1,32 @@
-import React, { memo } from 'react';
-import { View, Text, StyleSheet } from 'react-native';
+import React, { memo, useState } from 'react';
+import { View, Text, StyleSheet, Pressable } from 'react-native';
 import { MaterialCommunityIcons } from '@expo/vector-icons';
 import { colors, spacing, typography, borderRadius } from '../../constants/theme';
 import { ReviewPhotoGallery } from './ReviewPhotoGallery';
+import {
+  containsObjectionableLanguage,
+  MASKED_CONTENT_PLACEHOLDER,
+} from '../../services/moderation/contentFilter';
 import type { Review } from '../../models/review';
 
 interface ReviewCardProps {
   review: Review;
   onReportPhoto?: (reviewId: string, hash: string) => void;
   onHidePhoto?: (reviewId: string, hash: string) => void;
+  /** Opens the report sheet (Guideline 1.2). Omitted for reviews we cannot report. */
+  onReport?: (review: Review) => void;
+  /** Blocks the reviewer, hiding all of their reviews. */
+  onBlock?: (review: Review) => void;
 }
 
 export const ReviewCard = memo(function ReviewCard({
   review,
   onReportPhoto,
   onHidePhoto,
+  onReport,
+  onBlock,
 }: ReviewCardProps) {
+  const [revealed, setRevealed] = useState(false);
   const date = new Date(review.createdAt * 1000);
   const dateStr = date.toLocaleDateString(undefined, {
     year: 'numeric',
@@ -25,6 +36,8 @@ export const ReviewCard = memo(function ReviewCard({
 
   const isMangrove = review.source === 'mangrove';
   const isAtproto = review.source === 'atproto';
+  const masked = !revealed && containsObjectionableLanguage(review.text ?? '');
+  const canReport = Boolean(onReport && review.signature && !review.pendingPublish);
   const authorLabel = isMangrove
     ? shortenReviewerId(review.authorHandle ?? review.authorPubkey)
     : isAtproto
@@ -56,7 +69,19 @@ export const ReviewCard = memo(function ReviewCard({
         <Text style={styles.date}>{dateStr}</Text>
       </View>
 
-      {review.text && <Text style={styles.body}>{review.text}</Text>}
+      {review.text &&
+        (masked ? (
+          <View style={styles.maskedRow}>
+            <Text style={[styles.maskedText, { color: colors.textSecondary }]}>
+              {MASKED_CONTENT_PLACEHOLDER}
+            </Text>
+            <Pressable onPress={() => setRevealed(true)} hitSlop={8} accessibilityRole="button">
+              <Text style={styles.action}>Show</Text>
+            </Pressable>
+          </View>
+        ) : (
+          <Text style={styles.body}>{review.text}</Text>
+        ))}
 
       {review.media && review.media.length > 0 && (
         <ReviewPhotoGallery
@@ -71,6 +96,21 @@ export const ReviewCard = memo(function ReviewCard({
         <Text style={[styles.author, { color: authorColor }]}>{authorLabel}</Text>
         <Text style={styles.signed}>{provenance}</Text>
       </View>
+
+      {(canReport || onBlock) && (
+        <View style={styles.actions}>
+          {canReport && (
+            <Pressable onPress={() => onReport?.(review)} hitSlop={8} accessibilityRole="button">
+              <Text style={styles.action}>Report</Text>
+            </Pressable>
+          )}
+          {onBlock && (
+            <Pressable onPress={() => onBlock(review)} hitSlop={8} accessibilityRole="button">
+              <Text style={[styles.action, styles.destructive]}>Block reviewer</Text>
+            </Pressable>
+          )}
+        </View>
+      )}
     </View>
   );
 });
@@ -127,5 +167,29 @@ const styles = StyleSheet.create({
     ...typography.caption,
     color: colors.textSecondary,
     fontSize: 11,
+  },
+  maskedRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: spacing.sm,
+    marginBottom: spacing.sm,
+  },
+  maskedText: {
+    ...typography.caption,
+    flex: 1,
+    fontStyle: 'italic',
+  },
+  actions: {
+    flexDirection: 'row',
+    gap: spacing.md,
+    marginTop: spacing.sm,
+  },
+  action: {
+    ...typography.caption,
+    color: colors.primary,
+  },
+  destructive: {
+    color: colors.error,
   },
 });

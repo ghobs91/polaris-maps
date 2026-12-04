@@ -90,6 +90,54 @@ export function buildMangroveDeletePayload(originalSignature: string): MangroveJ
   };
 }
 
+/** The reasons the app offers in its report sheet (Guideline 1.2). */
+export type MangroveAbuseReason =
+  | 'spam'
+  | 'harassment'
+  | 'hate'
+  | 'sexual'
+  | 'violence'
+  | 'false_information'
+  | 'other';
+
+const ABUSE_REASON_LABELS: Record<MangroveAbuseReason, string> = {
+  spam: 'Spam or advertising',
+  harassment: 'Harassment or bullying',
+  hate: 'Hate speech',
+  sexual: 'Sexually explicit content',
+  violence: 'Violence or dangerous content',
+  false_information: 'False information',
+  other: 'Other',
+};
+
+/**
+ * A `report_abuse` claim pointing at the offending review.
+ *
+ * Mangrove treats the reported claim's `sub` (`urn:maresi:<signature>`) as the
+ * report's subject and keeps the claim in the public dataset, where the place
+ * owner and Mangrove's moderators can see it. `opinion` carries the human
+ * readable reason, `metadata.reason` the stable machine value, so the app does
+ * not have to parse prose back out.
+ */
+export function buildMangroveAbuseReportPayload(
+  reportedSignature: string,
+  reason: MangroveAbuseReason,
+  note?: string,
+): MangroveJwtPayload {
+  const trimmedNote = note?.trim();
+  const opinion = trimmedNote
+    ? `${ABUSE_REASON_LABELS[reason]}: ${trimmedNote}`
+    : ABUSE_REASON_LABELS[reason];
+
+  return {
+    iat: nowSeconds(),
+    sub: maresiUri(reportedSignature),
+    action: 'report_abuse',
+    opinion: normalizeOpinion(opinion),
+    metadata: { client_id: MANGROVE_CLIENT_ID, reason },
+  };
+}
+
 export async function publishMangroveReview(
   payload: MangroveJwtPayload,
   identity: MangroveIdentity,
@@ -104,6 +152,22 @@ export async function deleteMangroveReview(
   identity: MangroveIdentity,
 ): Promise<void> {
   await publishMangroveReview(buildMangroveDeletePayload(originalSignature), identity);
+}
+
+/**
+ * Publish an abuse report for an existing review. Returns the report's own
+ * signature (third JWT segment), which is what the local dedupe store keys on.
+ */
+export async function reportMangroveReview(
+  reportedSignature: string,
+  reason: MangroveAbuseReason,
+  note: string | undefined,
+  identity: MangroveIdentity,
+): Promise<string> {
+  return publishMangroveReview(
+    buildMangroveAbuseReportPayload(reportedSignature, reason, note),
+    identity,
+  );
 }
 
 /**
