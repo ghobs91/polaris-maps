@@ -1,6 +1,42 @@
 import React from 'react';
 import { fireEvent, render } from '@testing-library/react-native';
 
+jest.mock('react-native-safe-area-context', () => ({
+  useSafeAreaInsets: () => ({ top: 0, bottom: 0, left: 0, right: 0 }),
+}));
+
+// `react-native-reanimated/mock` still loads the native module (loadUnpackers),
+// so stub the handful of APIs BottomSheet actually calls.
+jest.mock('react-native-reanimated', () => {
+  const mockReact = jest.requireActual('react') as typeof React;
+  const { View } = jest.requireActual('react-native');
+  const AnimatedView = ({ children, ...props }: { children?: React.ReactNode }) =>
+    mockReact.createElement(View, props, children);
+  return {
+    __esModule: true,
+    default: { View: AnimatedView, Text: AnimatedView },
+    Extrapolation: { CLAMP: 'clamp', EXTEND: 'extend', IDENTITY: 'identity' },
+    interpolate: () => 0,
+    runOnJS: (fn: unknown) => fn,
+    useAnimatedStyle: () => ({}),
+    useSharedValue: (value: unknown) => ({ value }),
+    withSpring: (value: unknown) => value,
+    withTiming: (value: unknown) => value,
+  };
+});
+
+// Settings now mounts the blocked-reviewers sheet, which uses gesture-handler
+// and reanimated; neither has a native side under Jest.
+jest.mock('react-native-gesture-handler', () => {
+  // Every builder method in the gesture API returns the gesture, so a chainable
+  // stub is enough for a sheet that is never actually dragged in a test.
+  const chainable = (): unknown => new Proxy({}, { get: () => () => chainable() });
+  return {
+    GestureDetector: ({ children }: { children: React.ReactNode }) => children,
+    Gesture: new Proxy({}, { get: () => () => chainable() }),
+  };
+});
+
 jest.mock('expo-router', () => ({
   useRouter: () => ({ push: jest.fn(), back: jest.fn() }),
   // Settings sections refresh on focus; in a bare render there is no navigator.
@@ -19,18 +55,14 @@ jest.mock('@expo/vector-icons', () => ({
   MaterialCommunityIcons: () => null,
 }));
 
-jest.mock('../../src/contexts/ThemeContext', () => ({
-  useTheme: () => ({
-    isDark: false,
-    colors: {
-      primary: '#0A84FF',
-      text: '#000000',
-      textSecondary: '#666666',
-      border: '#CCCCCC',
-      surface: '#F2F2F7',
-    },
-  }),
-}));
+// The full palette, not a hand-picked subset: the blocked-reviewers sheet and
+// its glass background read tokens the old stub never defined.
+jest.mock('../../src/contexts/ThemeContext', () => {
+  const { colors } = jest.requireActual('../../src/constants/theme') as {
+    colors: Record<string, unknown>;
+  };
+  return { useTheme: () => ({ isDark: false, colors }) };
+});
 
 jest.mock('../../src/services/places/placeDetailCache', () => ({
   clearPlaceDetailCache: jest.fn().mockResolvedValue(undefined),

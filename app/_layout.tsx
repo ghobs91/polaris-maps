@@ -10,6 +10,8 @@ import { OnboardingFlow } from '@/components/onboarding/OnboardingFlow';
 import { ThemeProvider, useTheme } from '@/contexts/ThemeContext';
 import { ToastProvider } from '@/contexts/ToastContext';
 import { hasCompletedConsent } from '@/services/identity/consent';
+import { revokeBlueskyAccountAccess } from '@/services/atproto/atprotoAuthService';
+import { setSessionRevoker } from '@/services/privacy/dataDeletionService';
 import { useSettingsStore } from '@/stores/settingsStore';
 import { initCarPlay } from '@/services/carplay/carPlayManager';
 import { initNavigationVoice } from '@/services/tts/navigationVoice';
@@ -76,6 +78,13 @@ function RootLayoutInner() {
   // Previously this only ran while the My Places tab was mounted, so edits
   // made elsewhere (e.g. Home/Work favorites) never synced.
   useICloudSync();
+
+  // "Delete my data" revokes the Bluesky session through this hook instead of
+  // importing the ESM-only OAuth client from every Settings screen.
+  useEffect(() => {
+    setSessionRevoker(revokeBlueskyAccountAccess);
+    return () => setSessionRevoker(null);
+  }, []);
 
   useEffect(() => {
     // Portrait-first app: only the navigation screen unlocks landscape.

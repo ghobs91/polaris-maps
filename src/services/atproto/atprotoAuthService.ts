@@ -167,12 +167,61 @@ export async function loginWithBluesky(): Promise<AtprotoSession> {
   }
 }
 
-/** Log out and discard all stored tokens. */
+/** Log out, revoking the server-side session first. */
 export async function logoutBluesky(): Promise<void> {
+  await revokeServerSession();
+  await clearLocalSession();
+}
+
+async function clearLocalSession(): Promise<void> {
   await SecureStore.deleteItemAsync(DID_KEY);
   agent = null;
   currentHandle = '';
   oauthClient = null;
+}
+
+/**
+ * Revoke the stored OAuth session at the authorization server.
+ *
+ * Deleting only the local DID left the refresh token valid, so "Disconnect" in
+ * Settings did not actually disconnect: the token could keep minting access
+ * tokens until it expired. Best-effort — an offline disconnect must still clear
+ * the device.
+ */
+async function revokeServerSession(): Promise<boolean> {
+  let did = agent?.did ?? '';
+  if (!did) {
+    try {
+      did = (await SecureStore.getItemAsync(DID_KEY)) ?? '';
+    } catch {
+      did = '';
+    }
+  }
+  if (!did) return false;
+
+  try {
+    await getClient().revoke(did);
+    console.log('[bsky-oauth] Revoked session for', did);
+    return true;
+  } catch (err) {
+    console.warn('[bsky-oauth] Session revocation failed:', describeError(err));
+    return false;
+  }
+}
+
+/**
+ * Delete the user's Bluesky session and local data.
+ *
+ * The app only signs in to an existing Bluesky account (it never creates one),
+ * so account deletion is not offered here — the OAuth scope has no
+ * deleteAccount capability and Bluesky requires the account password for it.
+ * Returning `revoked` lets the UI tell the user whether the server-side session
+ * was actually terminated or only removed locally.
+ */
+export async function revokeBlueskyAccountAccess(): Promise<{ revoked: boolean }> {
+  const revoked = await revokeServerSession();
+  await clearLocalSession();
+  return { revoked };
 }
 
 /**

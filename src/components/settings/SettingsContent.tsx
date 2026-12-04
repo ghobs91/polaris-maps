@@ -25,8 +25,11 @@ import {
   countPlaceDetailCache,
 } from '../../services/places/placeDetailCache';
 import { useAtprotoAuthStore } from '../../stores/atprotoAuthStore';
+import { useModerationStore } from '../../stores/moderationStore';
+import { deleteAllLocalData } from '../../services/privacy/dataDeletionService';
 import { useOsmAuthStore } from '../../stores/osmAuthStore';
 import { Button, SettingsChoiceRow, SettingsGroup, SettingsRow, SFSymbol } from '../common';
+import { BottomSheet } from '../common/BottomSheet';
 import { StreetViewSettings } from './StreetViewSettings';
 import {
   derivedPackMirrorBase,
@@ -37,7 +40,7 @@ import { DashCamSettings } from './DashCamSettings';
 import { OfflineMapsSection } from './OfflineMapsSection';
 import { SettingsSectionNav, type SettingsSection } from './SettingsSectionNav';
 import { spacing, typography, iosListGroup } from '../../constants/theme';
-import { PRIVACY_POLICY_URL, TERMS_OF_SERVICE_URL } from '../../constants/config';
+import { PRIVACY_POLICY_URL, SUPPORT_URL, TERMS_OF_SERVICE_URL } from '../../constants/config';
 import { useTheme } from '../../contexts/ThemeContext';
 
 const THEME_OPTIONS: { label: string; value: ThemeMode }[] = [
@@ -136,6 +139,10 @@ export function SettingsContent({
   const [identityPubkey, setIdentityPubkey] = useState<string | null>(null);
   /** Content offsets of each settings group, for the "jump to" strip. */
   const [sectionOffsets, setSectionOffsets] = useState<Record<string, number>>({});
+  const blockedAuthors = useModerationStore((state) => state.blockedAuthors);
+  const unblockAuthor = useModerationStore((state) => state.unblockAuthor);
+  const [blockedSheetVisible, setBlockedSheetVisible] = useState(false);
+  const [deleting, setDeleting] = useState(false);
   const [activeSection, setActiveSection] = useState<string>(NAV_SECTIONS[0].id);
   const scrollRef = useRef<ScrollView>(null);
 
@@ -172,6 +179,39 @@ export function SettingsContent({
   );
 
   const diagnosticsVisible = devMode || __DEV__;
+
+  const runDelete = useCallback(async () => {
+    setDeleting(true);
+    try {
+      const report = await deleteAllLocalData();
+      const lines = [
+        `${report.storageKeysRemoved} stored settings and history entries`,
+        `${report.databasesRemoved.length} local databases`,
+        `${report.directoriesRemoved.length} media folders`,
+      ];
+      const failures =
+        report.failures.length > 0 ? `\n\nCould not remove:\n${report.failures.join('\n')}` : '';
+      Alert.alert(
+        'Data deleted',
+        `Removed ${lines.join(', ')}.${failures}\n\nRestart the app to finish clearing what is still in memory.`,
+      );
+    } catch (error) {
+      Alert.alert('Delete failed', error instanceof Error ? error.message : String(error));
+    } finally {
+      setDeleting(false);
+    }
+  }, []);
+
+  const handleDeleteMyData = useCallback(() => {
+    Alert.alert(
+      'Delete all local data?',
+      'This removes saved places and lists, reviews kept on this device and their photos, search history, recorded traffic incidents, dashcam clips and street-level captures. Reviews already published to Mangrove Reviews cannot be recalled from here, and traffic probes already shared with peers cannot be withdrawn. This cannot be undone.',
+      [
+        { text: 'Cancel', style: 'cancel' },
+        { text: 'Delete', style: 'destructive', onPress: () => void runDelete() },
+      ],
+    );
+  }, [runDelete]);
 
   useEffect(() => {
     countPlaceDetailCache()
@@ -505,7 +545,52 @@ export function SettingsContent({
               }
               onPress={() => router.push('/onboarding?step=1')}
             />
+            <SettingsRow
+              title="Blocked reviewers"
+              value={blockedAuthors.length === 0 ? 'None' : String(blockedAuthors.length)}
+              onPress={() => setBlockedSheetVisible(true)}
+            />
+            <SettingsRow
+              title="Community guidelines & support"
+              rightAdornment={
+                <Ionicons name="chevron-forward" size={16} color={colors.textSecondary} />
+              }
+              onPress={() => {
+                Linking.openURL(SUPPORT_URL).catch(() => {
+                  Alert.alert('Could not open the support page', SUPPORT_URL);
+                });
+              }}
+            />
+            <SettingsRow
+              title={deleting ? 'Deleting…' : 'Delete my data'}
+              destructive
+              onPress={deleting ? undefined : handleDeleteMyData}
+            />
           </SettingsGroup>
+
+          <BottomSheet visible={blockedSheetVisible} onClose={() => setBlockedSheetVisible(false)}>
+            <View style={styles.blockedSheet}>
+              <Text style={styles.blockedTitle}>Blocked reviewers</Text>
+              {blockedAuthors.length === 0 ? (
+                <Text style={styles.blockedEmpty}>
+                  You have not blocked anyone. Block a reviewer from their review card.
+                </Text>
+              ) : (
+                blockedAuthors.map((author) => (
+                  <View key={author} style={styles.blockedRow}>
+                    <Text style={styles.blockedId} numberOfLines={1}>
+                      {shortenId(author)}
+                    </Text>
+                    <Button
+                      title="Unblock"
+                      variant="secondary"
+                      onPress={() => unblockAuthor(author)}
+                    />
+                  </View>
+                ))
+              )}
+            </View>
+          </BottomSheet>
         </View>
 
         <View onLayout={handleSectionLayout('developer')} style={groupStyle('developer')}>
@@ -757,6 +842,12 @@ export function SettingsContent({
   );
 }
 
+function shortenId(id: string): string {
+  const prefix = 'did:key:';
+  const body = id.startsWith(prefix) ? id.slice(prefix.length) : id;
+  return body.length > 20 ? `${body.slice(0, 10)}…${body.slice(-6)}` : body;
+}
+
 const createStyles = (isDark: boolean) => {
   const pageBg = isDark ? iosListGroup.pageBackground : '#F2F2F7';
   const headingColor = isDark ? '#FFFFFF' : '#000000';
@@ -768,6 +859,31 @@ const createStyles = (isDark: boolean) => {
     // A group outside the current category: keeps the tree structure (and the
     // section offset bookkeeping) without rendering anything.
     hidden: { display: 'none' },
+    blockedSheet: {
+      padding: spacing.lg,
+      gap: spacing.sm,
+    },
+    blockedTitle: {
+      ...typography.subtitle,
+      color: isDark ? '#FFFFFF' : '#000000',
+    },
+    blockedEmpty: {
+      ...typography.caption,
+      color: captionColor,
+    },
+    blockedRow: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'space-between',
+      gap: spacing.md,
+      paddingVertical: spacing.xs,
+    },
+    blockedId: {
+      ...typography.caption,
+      color: primaryTextColor,
+      fontFamily: 'monospace',
+      flexShrink: 1,
+    },
     content: {
       paddingHorizontal: spacing.md,
       paddingTop: spacing.sm,
