@@ -1,8 +1,10 @@
 {
   "expo.jsEngine": "hermes",
-  "EXPO_USE_PRECOMPILED_MODULES": "false",
   "EX_DEV_CLIENT_NETWORK_INSPECTOR": "true",
   "expo.inlineModules.watchedDirectories": "[]",
   "expo.inlineModules.xcodeProjectTargets": "{\"mainTarget\":\"PolarisMaps\",\"targets\":[]}",
-  "expo-image.disable-libdav1d": "false"
+  "expo-image.disable-libdav1d": "false",
+  "ios.forceStaticLinking": "[]",
+  "apple.privacyManifestAggregationEnabled": "true",
+  "EXPO_USE_PRECOMPILED_MODULES": "false"
 }

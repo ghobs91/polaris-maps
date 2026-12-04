@@ -28,13 +28,19 @@
 			<key>CFBundleURLSchemes</key>
 			<array>
 				<string>polaris-maps</string>
-				<string>com.polarismaps.app</string>
 				<string>app.polarismaps.app</string>
+				<string>com.polarismaps.app</string>
+			</array>
+		</dict>
+		<dict>
+			<key>CFBundleURLSchemes</key>
+			<array>
+				<string>exp+polaris-maps</string>
 			</array>
 		</dict>
 	</array>
 	<key>CFBundleVersion</key>
-	<string>520</string>
+	<string>1</string>
 	<key>ITSAppUsesNonExemptEncryption</key>
 	<false/>
 	<key>LSMinimumSystemVersion</key>
@@ -46,14 +52,18 @@
 		<key>NSAllowsLocalNetworking</key>
 		<true/>
 	</dict>
+	<key>NSBonjourServices</key>
+	<array>
+		<string>_expo._tcp</string>
+	</array>
 	<key>NSCameraUsageDescription</key>
-	<string>Polaris Maps uses the camera to capture street-level imagery during navigation, which you can upload to Mapillary.</string>
+	<string>Polaris Maps uses the camera to capture street-level imagery.</string>
 	<key>NSFaceIDUsageDescription</key>
 	<string>Allow $(PRODUCT_NAME) to access your Face ID biometric data.</string>
 	<key>NSLocalNetworkUsageDescription</key>
 	<string>Polaris Maps shares map data and traffic reports directly with other Polaris devices on your local network, without a central server.</string>
 	<key>NSLocationAlwaysAndWhenInUseUsageDescription</key>
-	<string>Polaris Maps uses your location in the background to keep turn-by-turn guidance running while the screen is locked or another app is open. Traffic data is only contributed while the app is in the foreground.</string>
+	<string>Polaris Maps uses your location in the background to contribute anonymous traffic data.</string>
 	<key>NSLocationAlwaysUsageDescription</key>
 	<string>Allow $(PRODUCT_NAME) to access your location</string>
 	<key>NSLocationWhenInUseUsageDescription</key>
@@ -66,10 +76,16 @@
 	<string>Polaris Maps needs access to your photo library to save and share maps, routes, and locations.</string>
 	<key>NSSpeechRecognitionUsageDescription</key>
 	<string>Polaris Maps uses speech recognition to enable voice commands for hands-free navigation.</string>
+	<key>NSSupportsLiveActivities</key>
+	<true/>
+	<key>NSSupportsLiveActivitiesFrequentUpdates</key>
+	<true/>
 	<key>NSUserActivityTypes</key>
 	<array>
 		<string>$(PRODUCT_BUNDLE_IDENTIFIER).expo.index_route</string>
 	</array>
+	<key>RCTMetroPort</key>
+	<string>$(RCT_METRO_PORT)</string>
 	<key>RCTNewArchEnabled</key>
 	<true/>
 	<key>UIApplicationSceneManifest</key>
@@ -128,6 +144,7 @@
 	<array>
 		<string>location</string>
 		<string>audio</string>
+		<string>fetch</string>
 	</array>
 	<key>UILaunchStoryboardName</key>
 	<string>SplashScreen</string>

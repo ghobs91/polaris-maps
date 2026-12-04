@@ -33,8 +33,8 @@
       "kind" : "remoteSourceControl",
       "location" : "https://github.com/Rallista/valhalla-mobile.git",
       "state" : {
-        "revision" : "fe12a51499db3be67ed03ae20a974be6ffdbd867",
-        "version" : "0.5.1"
+        "revision" : "d03c3f51925f9e0211013a6e90a69dd216654810",
+        "version" : "0.6.6"
       }
     },
     {
@@ -42,8 +42,8 @@
       "kind" : "remoteSourceControl",
       "location" : "https://github.com/Rallista/valhalla-openapi-models-swift.git",
       "state" : {
-        "revision" : "440addd4a9f5b07c44c4c2e8c9eb18e6e9334687",
-        "version" : "0.2.2"
+        "revision" : "a6e37f5e2c0c6a5e5f29721dfd420ffd0d4fcbb4",
+        "version" : "0.6.0"
       }
     }
   ],

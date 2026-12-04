@@ -7,71 +7,106 @@
 	objects = {
 
 /* Begin PBXBuildFile section */
-		00E2165128204D189D821A6E /* CarPlaySceneDelegate.swift in Sources */ = {isa = PBXBuildFile; fileRef = 81BC51C5C667473C94D28910 /* CarPlaySceneDelegate.swift */; };
-		108BD7555BD0469A9E414660 /* PolarisValhalla.m in Sources */ = {isa = PBXBuildFile; fileRef = 50CDF40BACBB47688A156721 /* PolarisValhalla.m */; };
+		09732AD5C1CD409CA330C730 /* PolarisValhalla.m in Sources */ = {isa = PBXBuildFile; fileRef = 6091832F9A26485BB7636539 /* PolarisValhalla.m */; };
 		13B07FBF1A68108700A75B9A /* Images.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = 13B07FB51A68108700A75B9A /* Images.xcassets */; };
-		251037C88B0DD2D3BACA85F4 /* ExpoModulesProvider.swift in Sources */ = {isa = PBXBuildFile; fileRef = B2695298DCC18139FAC9BC29 /* ExpoModulesProvider.swift */; };
+		155FA9512CA545F88BA058E0 /* CarPlaySceneDelegate.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2B1F203A3A9C4D8486B4B59B /* CarPlaySceneDelegate.swift */; };
+		1E17D8C0FE684B169FC00376 /* PolarisValhalla.swift in Sources */ = {isa = PBXBuildFile; fileRef = 12A8CA041C4B4E8BB8CAA7D5 /* PolarisValhalla.swift */; };
+		2FECFB990AB54E198EE4483B /* PolarisCloudStore.m in Sources */ = {isa = PBXBuildFile; fileRef = FF17AE9CC94746AEAE0A4F65 /* PolarisCloudStore.m */; };
+		3306662005C44B5FAFF86E3E /* PolarisMapAccessibility.m in Sources */ = {isa = PBXBuildFile; fileRef = CF4F71D4113A45B787746748 /* PolarisMapAccessibility.m */; };
+		36393BDB8DE4EB0B6372E052 /* libPods-PolarisMaps.a in Frameworks */ = {isa = PBXBuildFile; fileRef = 47A92D338C2416C098C52D89 /* libPods-PolarisMaps.a */; };
+		363F16E6D4F24E8898F22D92 /* NavigationAttributes.swift in Sources */ = {isa = PBXBuildFile; fileRef = 212F3AFE0571488390BAE8DD /* NavigationAttributes.swift */; };
 		3E461D99554A48A4959DE609 /* SplashScreen.storyboard in Resources */ = {isa = PBXBuildFile; fileRef = AA286B85B6C04FC6940260E9 /* SplashScreen.storyboard */; };
-		46E7E3615A6344C3A2DBA2AD /* PolarisMapKit.m in Sources */ = {isa = PBXBuildFile; fileRef = F2BC011838D044099F21DB03 /* PolarisMapKit.m */; };
-		798B29C6D800420097AEC665 /* PolarisCloudStore.m in Sources */ = {isa = PBXBuildFile; fileRef = F9AAF86F5164452D9C019405 /* PolarisCloudStore.m */; };
-		7A1B2C3D4E5F60718293A4B5 /* PolarisTileServer.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9B2C3D4E5F60718293A4B6 /* PolarisTileServer.swift */; };
-		7A1B2C3D4E5F60718293A4B7 /* PolarisTileServer.m in Sources */ = {isa = PBXBuildFile; fileRef = 9B2C3D4E5F60718293A4B8 /* PolarisTileServer.m */; };
-		7A1B2C3D4E5F60718293A4C5 /* PolarisPmtiles.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9B2C3D4E5F60718293A4C6 /* PolarisPmtiles.swift */; };
-		7E6924E762F07D85B3E8E9A8 /* PolarisMapAccessibility.m in Sources */ = {isa = PBXBuildFile; fileRef = 5F4F941ECA18E1F241A3C051 /* PolarisMapAccessibility.m */; };
-		7EA1AA519E894A2DB548AECF /* AppIcon.icon in Resources */ = {isa = PBXBuildFile; fileRef = C150EED025F748F8992F5872 /* AppIcon.icon */; };
-		89DE569169794743B4107EDC /* PolarisCarPlay-Bridging.m in Sources */ = {isa = PBXBuildFile; fileRef = AA6FC0D57BA542408502D402 /* PolarisCarPlay-Bridging.m */; };
-		A8738780907C4ACBA0B11839 /* PolarisCarPlay.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7DA763B5FDB8454DABC656F3 /* PolarisCarPlay.swift */; };
+		4199964D8A9B4FC19CF4B5E7 /* PolarisCarPlay-Bridging.m in Sources */ = {isa = PBXBuildFile; fileRef = 2743C604D46C418B94A3DDBE /* PolarisCarPlay-Bridging.m */; };
+		5A25A67D64944BE29C8D5EF5 /* PolarisPmtiles.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3D772B48A5D14873A94A4273 /* PolarisPmtiles.swift */; };
+		5EA5972464D944E9A4506B79 /* AppIcon.icon in Resources */ = {isa = PBXBuildFile; fileRef = F33DEA58B9614A1BB54BAFA6 /* AppIcon.icon */; };
+		6DB00344CD36457482833E1C /* PolarisCloudStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = E1E7F6C78D14421BB1F0D4EC /* PolarisCloudStore.swift */; };
+		7999891CC66340C3BF2C79CA /* PolarisTileServer.swift in Sources */ = {isa = PBXBuildFile; fileRef = F367B6BA1DF74815AD02A872 /* PolarisTileServer.swift */; };
+		80873E4A5D6D0DA9A520CBED /* ExpoModulesProvider.swift in Sources */ = {isa = PBXBuildFile; fileRef = E27EEF09589810F9E8D9CA9D /* ExpoModulesProvider.swift */; };
+		850B779D05A847ABA11B7FBC /* NavigationAttributes.swift in Sources */ = {isa = PBXBuildFile; fileRef = 212F3AFE0571488390BAE8DD /* NavigationAttributes.swift */; };
+		8A35189F5D134CFFAF92E65D /* DownloadAttributes.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9DF0B8478765483691195D3B /* DownloadAttributes.swift */; };
+		90B021962A6F4A43817927D3 /* PolarisLiveActivity.swift in Sources */ = {isa = PBXBuildFile; fileRef = F6C2F06676834AD48E721311 /* PolarisLiveActivity.swift */; };
+		9BFA4ED9006C49AAB8045825 /* PolarisLiveActivity.m in Sources */ = {isa = PBXBuildFile; fileRef = 2B2EFEA9AC094F34B7BBEAA8 /* PolarisLiveActivity.m */; };
+		9F2FEE7F993F49AB80D7A9E1 /* PolarisMapsLiveActivity.appex in Copy Files */ = {isa = PBXBuildFile; fileRef = FA4F8F7FBB1F4790B37DE10F /* PolarisMapsLiveActivity.appex */; };
+		A352B8891A92495AA25E9AD7 /* PrivacyInfo.xcprivacy in Resources */ = {isa = PBXBuildFile; fileRef = 014CB457F62745AB98436ACB /* PrivacyInfo.xcprivacy */; };
+		A680AF75AB984CCD826B1F73 /* PolarisTileServer.m in Sources */ = {isa = PBXBuildFile; fileRef = 1D5BD4B3682245EBB09F1EEF /* PolarisTileServer.m */; };
+		AB6B21BAB2A3433A88E838E9 /* PolarisMapKit.m in Sources */ = {isa = PBXBuildFile; fileRef = 5DBAB97D245341B1AC9C87B5 /* PolarisMapKit.m */; };
+		AF9B48B8054B4B40AEC593C0 /* PolarisCarPlay.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5E6094AFE8884473890B3B5C /* PolarisCarPlay.swift */; };
+		B341B86E61A9402093EB11E3 /* DownloadAttributes.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9DF0B8478765483691195D3B /* DownloadAttributes.swift */; };
+		B9EC14E244CB45E49D2373C1 /* PolarisMapsLiveActivityBundle.swift in Sources */ = {isa = PBXBuildFile; fileRef = AC778CF7A876421A9CE8E5C9 /* PolarisMapsLiveActivityBundle.swift */; };
 		BB2F792D24A3F905000567C9 /* Expo.plist in Resources */ = {isa = PBXBuildFile; fileRef = BB2F792C24A3F905000567C9 /* Expo.plist */; };
-		BF3891B60B8448B7B274AE55 /* PolarisMapKit.swift in Sources */ = {isa = PBXBuildFile; fileRef = F8BAE8712525453CAFB56E92 /* PolarisMapKit.swift */; };
-		C218887D19024D78AC887B1F /* PolarisCloudStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = A7C249A01B174863BEC8C7C5 /* PolarisCloudStore.swift */; };
-		C7BF509CF6DCEB99EE54D734 /* libPods-PolarisMaps.a in Frameworks */ = {isa = PBXBuildFile; fileRef = CD204D124A01011F5E3A87AB /* libPods-PolarisMaps.a */; };
-		C8E527243021E11200BD26C2 /* Valhalla in Frameworks */ = {isa = PBXBuildFile; productRef = 76F2133035B6B2C740D34F2F /* Valhalla */; };
-		C8E527253021E11200BD26C2 /* MapLibre in Frameworks */ = {isa = PBXBuildFile; productRef = 838A88DACD4E7CCF27A7DDD9 /* MapLibre */; };
-		EABDB6B50692C76B52E3C947 /* PrivacyInfo.xcprivacy in Resources */ = {isa = PBXBuildFile; fileRef = 3F75807B8FDCCC4527CA7482 /* PrivacyInfo.xcprivacy */; };
+		BC56F0F1CD3A4325B947725F /* PolarisMapKit.swift in Sources */ = {isa = PBXBuildFile; fileRef = B3EA9447F4B343C1BAC61C59 /* PolarisMapKit.swift */; };
+		E7D33E50DBF34D6FBA392A36 /* NavigationLiveActivity.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7B44594626B94DDE9888D50F /* NavigationLiveActivity.swift */; };
 		F11748422D0307B40044C1D9 /* AppDelegate.swift in Sources */ = {isa = PBXBuildFile; fileRef = F11748412D0307B40044C1D9 /* AppDelegate.swift */; };
-		F4EDE64A52B5496F8063BA93 /* PolarisValhalla.swift in Sources */ = {isa = PBXBuildFile; fileRef = 49A191FD963F4EDAB1DF3E46 /* PolarisValhalla.swift */; };
-		F99902B155154B2CBFCC7BCC /* PolarisCarPlayMapView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 20C1F7F547D543FCAFB897F2 /* PolarisCarPlayMapView.swift */; };
+		F5516F2A02574399AE1EC1C0 /* DownloadLiveActivity.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2F2A4DADD8E142A789D2C3CC /* DownloadLiveActivity.swift */; };
+		F613073D01FC43D092E2EA9F /* PolarisCarPlayMapView.swift in Sources */ = {isa = PBXBuildFile; fileRef = C22EBC0CB3BA4D8DA3891827 /* PolarisCarPlayMapView.swift */; };
 /* End PBXBuildFile section */
 
+/* Begin PBXCopyFilesBuildPhase section */
+		926ABFF0E01F4594BF48DFD0 /* Copy Files */ = {
+			isa = PBXCopyFilesBuildPhase;
+			buildActionMask = 2147483647;
+			dstPath = "";
+			dstSubfolderSpec = 13;
+			files = (
+				9F2FEE7F993F49AB80D7A9E1 /* PolarisMapsLiveActivity.appex in Copy Files */,
+			);
+			name = "Copy Files";
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXCopyFilesBuildPhase section */
+
 /* Begin PBXFileReference section */
+		014CB457F62745AB98436ACB /* PrivacyInfo.xcprivacy */ = {isa = PBXFileReference; explicitFileType = undefined; fileEncoding = undefined; includeInIndex = 0; lastKnownFileType = unknown; name = PrivacyInfo.xcprivacy; path = PolarisMaps/PrivacyInfo.xcprivacy; sourceTree = "<group>"; };
+		12A8CA041C4B4E8BB8CAA7D5 /* PolarisValhalla.swift */ = {isa = PBXFileReference; explicitFileType = undefined; fileEncoding = 4; includeInIndex = 0; lastKnownFileType = sourcecode.swift; name = PolarisValhalla.swift; path = PolarisMaps/PolarisValhalla.swift; sourceTree = "<group>"; };
 		13B07F961A680F5B00A75B9A /* PolarisMaps.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = PolarisMaps.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		13B07FB51A68108700A75B9A /* Images.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; name = Images.xcassets; path = PolarisMaps/Images.xcassets; sourceTree = "<group>"; };
 		13B07FB61A68108700A75B9A /* Info.plist */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = text.plist.xml; name = Info.plist; path = PolarisMaps/Info.plist; sourceTree = "<group>"; };
-		20C1F7F547D543FCAFB897F2 /* PolarisCarPlayMapView.swift */ = {isa = PBXFileReference; explicitFileType = undefined; fileEncoding = 4; includeInIndex = 0; lastKnownFileType = sourcecode.swift; name = PolarisCarPlayMapView.swift; path = PolarisMaps/PolarisCarPlayMapView.swift; sourceTree = "<group>"; };
-		3F75807B8FDCCC4527CA7482 /* PrivacyInfo.xcprivacy */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = text.xml; name = PrivacyInfo.xcprivacy; path = PolarisMaps/PrivacyInfo.xcprivacy; sourceTree = "<group>"; };
-		49A191FD963F4EDAB1DF3E46 /* PolarisValhalla.swift */ = {isa = PBXFileReference; explicitFileType = undefined; fileEncoding = 4; includeInIndex = 0; lastKnownFileType = sourcecode.swift; name = PolarisValhalla.swift; path = PolarisMaps/PolarisValhalla.swift; sourceTree = "<group>"; };
-		50CDF40BACBB47688A156721 /* PolarisValhalla.m */ = {isa = PBXFileReference; explicitFileType = undefined; fileEncoding = 4; includeInIndex = 0; lastKnownFileType = sourcecode.c.objc; name = PolarisValhalla.m; path = PolarisMaps/PolarisValhalla.m; sourceTree = "<group>"; };
-		5F4F941ECA18E1F241A3C051 /* PolarisMapAccessibility.m */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.c.objc; path = PolarisMaps/PolarisMapAccessibility.m; sourceTree = SOURCE_ROOT; };
-		6C8746B7B7646DAD423CABAE /* Pods-PolarisMaps.release.xcconfig */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = text.xcconfig; name = "Pods-PolarisMaps.release.xcconfig"; path = "Target Support Files/Pods-PolarisMaps/Pods-PolarisMaps.release.xcconfig"; sourceTree = "<group>"; };
-		7B6C823B929822DC91B94F3B /* Pods-PolarisMaps.debug.xcconfig */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = text.xcconfig; name = "Pods-PolarisMaps.debug.xcconfig"; path = "Target Support Files/Pods-PolarisMaps/Pods-PolarisMaps.debug.xcconfig"; sourceTree = "<group>"; };
-		7DA763B5FDB8454DABC656F3 /* PolarisCarPlay.swift */ = {isa = PBXFileReference; explicitFileType = undefined; fileEncoding = 4; includeInIndex = 0; lastKnownFileType = sourcecode.swift; name = PolarisCarPlay.swift; path = PolarisMaps/PolarisCarPlay.swift; sourceTree = "<group>"; };
-		81BC51C5C667473C94D28910 /* CarPlaySceneDelegate.swift */ = {isa = PBXFileReference; explicitFileType = undefined; fileEncoding = 4; includeInIndex = 0; lastKnownFileType = sourcecode.swift; name = CarPlaySceneDelegate.swift; path = PolarisMaps/CarPlaySceneDelegate.swift; sourceTree = "<group>"; };
-		9B2C3D4E5F60718293A4B6 /* PolarisTileServer.swift */ = {isa = PBXFileReference; explicitFileType = undefined; fileEncoding = 4; includeInIndex = 0; lastKnownFileType = sourcecode.swift; name = PolarisTileServer.swift; path = PolarisMaps/PolarisTileServer.swift; sourceTree = "<group>"; };
-		9B2C3D4E5F60718293A4B8 /* PolarisTileServer.m */ = {isa = PBXFileReference; explicitFileType = undefined; fileEncoding = 4; includeInIndex = 0; lastKnownFileType = sourcecode.c.objc; name = PolarisTileServer.m; path = PolarisMaps/PolarisTileServer.m; sourceTree = "<group>"; };
-		9B2C3D4E5F60718293A4C6 /* PolarisPmtiles.swift */ = {isa = PBXFileReference; explicitFileType = undefined; fileEncoding = 4; includeInIndex = 0; lastKnownFileType = sourcecode.swift; name = PolarisPmtiles.swift; path = PolarisMaps/PolarisPmtiles.swift; sourceTree = "<group>"; };
-		A7C249A01B174863BEC8C7C5 /* PolarisCloudStore.swift */ = {isa = PBXFileReference; explicitFileType = undefined; fileEncoding = 4; includeInIndex = 0; lastKnownFileType = sourcecode.swift; name = PolarisCloudStore.swift; path = PolarisMaps/PolarisCloudStore.swift; sourceTree = "<group>"; };
+		1D5BD4B3682245EBB09F1EEF /* PolarisTileServer.m */ = {isa = PBXFileReference; explicitFileType = undefined; fileEncoding = 4; includeInIndex = 0; lastKnownFileType = sourcecode.c.objc; name = PolarisTileServer.m; path = PolarisMaps/PolarisTileServer.m; sourceTree = "<group>"; };
+		212F3AFE0571488390BAE8DD /* NavigationAttributes.swift */ = {isa = PBXFileReference; explicitFileType = undefined; fileEncoding = 4; includeInIndex = 0; lastKnownFileType = sourcecode.swift; name = NavigationAttributes.swift; path = PolarisMaps/NavigationAttributes.swift; sourceTree = "<group>"; };
+		2743C604D46C418B94A3DDBE /* PolarisCarPlay-Bridging.m */ = {isa = PBXFileReference; explicitFileType = undefined; fileEncoding = 4; includeInIndex = 0; lastKnownFileType = sourcecode.c.objc; name = "PolarisCarPlay-Bridging.m"; path = "PolarisMaps/PolarisCarPlay-Bridging.m"; sourceTree = "<group>"; };
+		2B1F203A3A9C4D8486B4B59B /* CarPlaySceneDelegate.swift */ = {isa = PBXFileReference; explicitFileType = undefined; fileEncoding = 4; includeInIndex = 0; lastKnownFileType = sourcecode.swift; name = CarPlaySceneDelegate.swift; path = PolarisMaps/CarPlaySceneDelegate.swift; sourceTree = "<group>"; };
+		2B2EFEA9AC094F34B7BBEAA8 /* PolarisLiveActivity.m */ = {isa = PBXFileReference; explicitFileType = undefined; fileEncoding = 4; includeInIndex = 0; lastKnownFileType = sourcecode.c.objc; name = PolarisLiveActivity.m; path = PolarisMaps/PolarisLiveActivity.m; sourceTree = "<group>"; };
+		2F2A4DADD8E142A789D2C3CC /* DownloadLiveActivity.swift */ = {isa = PBXFileReference; explicitFileType = undefined; fileEncoding = 4; includeInIndex = 0; lastKnownFileType = sourcecode.swift; name = DownloadLiveActivity.swift; path = PolarisMapsLiveActivity/DownloadLiveActivity.swift; sourceTree = "<group>"; };
+		3432E4455CE96B6E737A5760 /* Pods-PolarisMaps.release.xcconfig */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = text.xcconfig; name = "Pods-PolarisMaps.release.xcconfig"; path = "Target Support Files/Pods-PolarisMaps/Pods-PolarisMaps.release.xcconfig"; sourceTree = "<group>"; };
+		3D772B48A5D14873A94A4273 /* PolarisPmtiles.swift */ = {isa = PBXFileReference; explicitFileType = undefined; fileEncoding = 4; includeInIndex = 0; lastKnownFileType = sourcecode.swift; name = PolarisPmtiles.swift; path = PolarisMaps/PolarisPmtiles.swift; sourceTree = "<group>"; };
+		47A92D338C2416C098C52D89 /* libPods-PolarisMaps.a */ = {isa = PBXFileReference; explicitFileType = archive.ar; includeInIndex = 0; path = "libPods-PolarisMaps.a"; sourceTree = BUILT_PRODUCTS_DIR; };
+		5DBAB97D245341B1AC9C87B5 /* PolarisMapKit.m */ = {isa = PBXFileReference; explicitFileType = undefined; fileEncoding = 4; includeInIndex = 0; lastKnownFileType = sourcecode.c.objc; name = PolarisMapKit.m; path = PolarisMaps/PolarisMapKit.m; sourceTree = "<group>"; };
+		5E6094AFE8884473890B3B5C /* PolarisCarPlay.swift */ = {isa = PBXFileReference; explicitFileType = undefined; fileEncoding = 4; includeInIndex = 0; lastKnownFileType = sourcecode.swift; name = PolarisCarPlay.swift; path = PolarisMaps/PolarisCarPlay.swift; sourceTree = "<group>"; };
+		6091832F9A26485BB7636539 /* PolarisValhalla.m */ = {isa = PBXFileReference; explicitFileType = undefined; fileEncoding = 4; includeInIndex = 0; lastKnownFileType = sourcecode.c.objc; name = PolarisValhalla.m; path = PolarisMaps/PolarisValhalla.m; sourceTree = "<group>"; };
+		7B44594626B94DDE9888D50F /* NavigationLiveActivity.swift */ = {isa = PBXFileReference; explicitFileType = undefined; fileEncoding = 4; includeInIndex = 0; lastKnownFileType = sourcecode.swift; name = NavigationLiveActivity.swift; path = PolarisMapsLiveActivity/NavigationLiveActivity.swift; sourceTree = "<group>"; };
+		9025C9F60E5596C22FFFAC53 /* Pods-PolarisMaps.debug.xcconfig */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = text.xcconfig; name = "Pods-PolarisMaps.debug.xcconfig"; path = "Target Support Files/Pods-PolarisMaps/Pods-PolarisMaps.debug.xcconfig"; sourceTree = "<group>"; };
+		9DF0B8478765483691195D3B /* DownloadAttributes.swift */ = {isa = PBXFileReference; explicitFileType = undefined; fileEncoding = 4; includeInIndex = 0; lastKnownFileType = sourcecode.swift; name = DownloadAttributes.swift; path = PolarisMaps/DownloadAttributes.swift; sourceTree = "<group>"; };
 		AA286B85B6C04FC6940260E9 /* SplashScreen.storyboard */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = file.storyboard; name = SplashScreen.storyboard; path = PolarisMaps/SplashScreen.storyboard; sourceTree = "<group>"; };
-		AA6FC0D57BA542408502D402 /* PolarisCarPlay-Bridging.m */ = {isa = PBXFileReference; explicitFileType = undefined; fileEncoding = 4; includeInIndex = 0; lastKnownFileType = sourcecode.c.objc; name = "PolarisCarPlay-Bridging.m"; path = "PolarisMaps/PolarisCarPlay-Bridging.m"; sourceTree = "<group>"; };
-		B2695298DCC18139FAC9BC29 /* ExpoModulesProvider.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = ExpoModulesProvider.swift; path = "Pods/Target Support Files/Pods-PolarisMaps/ExpoModulesProvider.swift"; sourceTree = "<group>"; };
+		AC778CF7A876421A9CE8E5C9 /* PolarisMapsLiveActivityBundle.swift */ = {isa = PBXFileReference; explicitFileType = undefined; fileEncoding = 4; includeInIndex = 0; lastKnownFileType = sourcecode.swift; name = PolarisMapsLiveActivityBundle.swift; path = PolarisMapsLiveActivity/PolarisMapsLiveActivityBundle.swift; sourceTree = "<group>"; };
+		B3EA9447F4B343C1BAC61C59 /* PolarisMapKit.swift */ = {isa = PBXFileReference; explicitFileType = undefined; fileEncoding = 4; includeInIndex = 0; lastKnownFileType = sourcecode.swift; name = PolarisMapKit.swift; path = PolarisMaps/PolarisMapKit.swift; sourceTree = "<group>"; };
 		BB2F792C24A3F905000567C9 /* Expo.plist */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = text.plist.xml; path = Expo.plist; sourceTree = "<group>"; };
-		C150EED025F748F8992F5872 /* AppIcon.icon */ = {isa = PBXFileReference; explicitFileType = undefined; fileEncoding = 535455747385; includeInIndex = 0; lastKnownFileType = unknown; name = AppIcon.icon; path = PolarisMaps/AppIcon.icon; sourceTree = "<group>"; };
-		CD204D124A01011F5E3A87AB /* libPods-PolarisMaps.a */ = {isa = PBXFileReference; explicitFileType = archive.ar; includeInIndex = 0; path = "libPods-PolarisMaps.a"; sourceTree = BUILT_PRODUCTS_DIR; };
+		C22EBC0CB3BA4D8DA3891827 /* PolarisCarPlayMapView.swift */ = {isa = PBXFileReference; explicitFileType = undefined; fileEncoding = 4; includeInIndex = 0; lastKnownFileType = sourcecode.swift; name = PolarisCarPlayMapView.swift; path = PolarisMaps/PolarisCarPlayMapView.swift; sourceTree = "<group>"; };
+		CF4F71D4113A45B787746748 /* PolarisMapAccessibility.m */ = {isa = PBXFileReference; explicitFileType = undefined; fileEncoding = 4; includeInIndex = 0; lastKnownFileType = sourcecode.c.objc; name = PolarisMapAccessibility.m; path = PolarisMaps/PolarisMapAccessibility.m; sourceTree = "<group>"; };
+		E1E7F6C78D14421BB1F0D4EC /* PolarisCloudStore.swift */ = {isa = PBXFileReference; explicitFileType = undefined; fileEncoding = 4; includeInIndex = 0; lastKnownFileType = sourcecode.swift; name = PolarisCloudStore.swift; path = PolarisMaps/PolarisCloudStore.swift; sourceTree = "<group>"; };
+		E27EEF09589810F9E8D9CA9D /* ExpoModulesProvider.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = ExpoModulesProvider.swift; path = "Pods/Target Support Files/Pods-PolarisMaps/ExpoModulesProvider.swift"; sourceTree = "<group>"; };
 		ED297162215061F000B7C4FE /* JavaScriptCore.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = JavaScriptCore.framework; path = System/Library/Frameworks/JavaScriptCore.framework; sourceTree = SDKROOT; };
 		F11748412D0307B40044C1D9 /* AppDelegate.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = AppDelegate.swift; path = PolarisMaps/AppDelegate.swift; sourceTree = "<group>"; };
 		F11748442D0722820044C1D9 /* PolarisMaps-Bridging-Header.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; name = "PolarisMaps-Bridging-Header.h"; path = "PolarisMaps/PolarisMaps-Bridging-Header.h"; sourceTree = "<group>"; };
-		F2BC011838D044099F21DB03 /* PolarisMapKit.m */ = {isa = PBXFileReference; explicitFileType = undefined; fileEncoding = 4; includeInIndex = 0; lastKnownFileType = sourcecode.c.objc; name = PolarisMapKit.m; path = PolarisMaps/PolarisMapKit.m; sourceTree = "<group>"; };
-		F8BAE8712525453CAFB56E92 /* PolarisMapKit.swift */ = {isa = PBXFileReference; explicitFileType = undefined; fileEncoding = 4; includeInIndex = 0; lastKnownFileType = sourcecode.swift; name = PolarisMapKit.swift; path = PolarisMaps/PolarisMapKit.swift; sourceTree = "<group>"; };
-		F9AAF86F5164452D9C019405 /* PolarisCloudStore.m */ = {isa = PBXFileReference; explicitFileType = undefined; fileEncoding = 4; includeInIndex = 0; lastKnownFileType = sourcecode.c.objc; name = PolarisCloudStore.m; path = PolarisMaps/PolarisCloudStore.m; sourceTree = "<group>"; };
+		F33DEA58B9614A1BB54BAFA6 /* AppIcon.icon */ = {isa = PBXFileReference; explicitFileType = undefined; fileEncoding = undefined; includeInIndex = 0; lastKnownFileType = unknown; name = AppIcon.icon; path = PolarisMaps/AppIcon.icon; sourceTree = "<group>"; };
+		F367B6BA1DF74815AD02A872 /* PolarisTileServer.swift */ = {isa = PBXFileReference; explicitFileType = undefined; fileEncoding = 4; includeInIndex = 0; lastKnownFileType = sourcecode.swift; name = PolarisTileServer.swift; path = PolarisMaps/PolarisTileServer.swift; sourceTree = "<group>"; };
+		F6C2F06676834AD48E721311 /* PolarisLiveActivity.swift */ = {isa = PBXFileReference; explicitFileType = undefined; fileEncoding = 4; includeInIndex = 0; lastKnownFileType = sourcecode.swift; name = PolarisLiveActivity.swift; path = PolarisMaps/PolarisLiveActivity.swift; sourceTree = "<group>"; };
+		FA4F8F7FBB1F4790B37DE10F /* PolarisMapsLiveActivity.appex */ = {isa = PBXFileReference; explicitFileType = "wrapper.app-extension"; fileEncoding = undefined; includeInIndex = 0; lastKnownFileType = undefined; name = PolarisMapsLiveActivity.appex; path = PolarisMapsLiveActivity.appex; sourceTree = BUILT_PRODUCTS_DIR; };
+		FF17AE9CC94746AEAE0A4F65 /* PolarisCloudStore.m */ = {isa = PBXFileReference; explicitFileType = undefined; fileEncoding = 4; includeInIndex = 0; lastKnownFileType = sourcecode.c.objc; name = PolarisCloudStore.m; path = PolarisMaps/PolarisCloudStore.m; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
+		0A92262BDC1A47E7984E6DDE /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 		13B07F8C1A680F5B00A75B9A /* Frameworks */ = {
 			isa = PBXFrameworksBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
-				C8E527253021E11200BD26C2 /* MapLibre in Frameworks */,
-				C8E527243021E11200BD26C2 /* Valhalla in Frameworks */,
-				C7BF509CF6DCEB99EE54D734 /* libPods-PolarisMaps.a in Frameworks */,
+				36393BDB8DE4EB0B6372E052 /* libPods-PolarisMaps.a in Frameworks */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -87,32 +122,37 @@
 				13B07FB51A68108700A75B9A /* Images.xcassets */,
 				13B07FB61A68108700A75B9A /* Info.plist */,
 				AA286B85B6C04FC6940260E9 /* SplashScreen.storyboard */,
-				49A191FD963F4EDAB1DF3E46 /* PolarisValhalla.swift */,
-				50CDF40BACBB47688A156721 /* PolarisValhalla.m */,
-				F8BAE8712525453CAFB56E92 /* PolarisMapKit.swift */,
-				F2BC011838D044099F21DB03 /* PolarisMapKit.m */,
-				9B2C3D4E5F60718293A4B6 /* PolarisTileServer.swift */,
-				9B2C3D4E5F60718293A4C6 /* PolarisPmtiles.swift */,
-				9B2C3D4E5F60718293A4B8 /* PolarisTileServer.m */,
-				3F75807B8FDCCC4527CA7482 /* PrivacyInfo.xcprivacy */,
-				A7C249A01B174863BEC8C7C5 /* PolarisCloudStore.swift */,
-				F9AAF86F5164452D9C019405 /* PolarisCloudStore.m */,
-				7DA763B5FDB8454DABC656F3 /* PolarisCarPlay.swift */,
-				20C1F7F547D543FCAFB897F2 /* PolarisCarPlayMapView.swift */,
-				81BC51C5C667473C94D28910 /* CarPlaySceneDelegate.swift */,
-				C150EED025F748F8992F5872 /* AppIcon.icon */,
-				AA6FC0D57BA542408502D402 /* PolarisCarPlay-Bridging.m */,
-				5F4F941ECA18E1F241A3C051 /* PolarisMapAccessibility.m */,
+				014CB457F62745AB98436ACB /* PrivacyInfo.xcprivacy */,
+				F33DEA58B9614A1BB54BAFA6 /* AppIcon.icon */,
+				1D5BD4B3682245EBB09F1EEF /* PolarisTileServer.m */,
+				F367B6BA1DF74815AD02A872 /* PolarisTileServer.swift */,
+				3D772B48A5D14873A94A4273 /* PolarisPmtiles.swift */,
+				CF4F71D4113A45B787746748 /* PolarisMapAccessibility.m */,
+				212F3AFE0571488390BAE8DD /* NavigationAttributes.swift */,
+				9DF0B8478765483691195D3B /* DownloadAttributes.swift */,
+				F6C2F06676834AD48E721311 /* PolarisLiveActivity.swift */,
+				2B2EFEA9AC094F34B7BBEAA8 /* PolarisLiveActivity.m */,
+				12A8CA041C4B4E8BB8CAA7D5 /* PolarisValhalla.swift */,
+				6091832F9A26485BB7636539 /* PolarisValhalla.m */,
+				B3EA9447F4B343C1BAC61C59 /* PolarisMapKit.swift */,
+				5DBAB97D245341B1AC9C87B5 /* PolarisMapKit.m */,
+				5E6094AFE8884473890B3B5C /* PolarisCarPlay.swift */,
+				C22EBC0CB3BA4D8DA3891827 /* PolarisCarPlayMapView.swift */,
+				2B1F203A3A9C4D8486B4B59B /* CarPlaySceneDelegate.swift */,
+				2743C604D46C418B94A3DDBE /* PolarisCarPlay-Bridging.m */,
+				E1E7F6C78D14421BB1F0D4EC /* PolarisCloudStore.swift */,
+				FF17AE9CC94746AEAE0A4F65 /* PolarisCloudStore.m */,
 			);
 			name = PolarisMaps;
 			sourceTree = "<group>";
 		};
-		185F203CFDCEDD0961E91836 /* Pods */ = {
+		26C61F9E9F95D4EB5EE82E91 /* Pods */ = {
 			isa = PBXGroup;
 			children = (
-				7B6C823B929822DC91B94F3B /* Pods-PolarisMaps.debug.xcconfig */,
-				6C8746B7B7646DAD423CABAE /* Pods-PolarisMaps.release.xcconfig */,
+				9025C9F60E5596C22FFFAC53 /* Pods-PolarisMaps.debug.xcconfig */,
+				3432E4455CE96B6E737A5760 /* Pods-PolarisMaps.release.xcconfig */,
 			);
+			name = Pods;
 			path = Pods;
 			sourceTree = "<group>";
 		};
@@ -120,7 +160,7 @@
 			isa = PBXGroup;
 			children = (
 				ED297162215061F000B7C4FE /* JavaScriptCore.framework */,
-				CD204D124A01011F5E3A87AB /* libPods-PolarisMaps.a */,
+				47A92D338C2416C098C52D89 /* libPods-PolarisMaps.a */,
 			);
 			name = Frameworks;
 			sourceTree = "<group>";
@@ -139,8 +179,8 @@
 				832341AE1AAA6A7D00B99B32 /* Libraries */,
 				83CBBA001A601CBA00E9B192 /* Products */,
 				2D16E6871FA4F8E400B85C8A /* Frameworks */,
-				185F203CFDCEDD0961E91836 /* Pods */,
-				A2977E0147F41AAFBA4568AC /* ExpoModulesProviders */,
+				26C61F9E9F95D4EB5EE82E91 /* Pods */,
+				F068BCB993FD922320874E2D /* ExpoModulesProviders */,
 			);
 			indentWidth = 2;
 			sourceTree = "<group>";
@@ -151,16 +191,9 @@
 			isa = PBXGroup;
 			children = (
 				13B07F961A680F5B00A75B9A /* PolarisMaps.app */,
+				FA4F8F7FBB1F4790B37DE10F /* PolarisMapsLiveActivity.appex */,
 			);
 			name = Products;
-			sourceTree = "<group>";
-		};
-		A2977E0147F41AAFBA4568AC /* ExpoModulesProviders */ = {
-			isa = PBXGroup;
-			children = (
-				D7EF4E50D31F4E0ACEC4B340 /* PolarisMaps */,
-			);
-			name = ExpoModulesProviders;
 			sourceTree = "<group>";
 		};
 		BB2F792B24A3F905000567C9 /* Supporting */ = {
@@ -172,12 +205,20 @@
 			path = PolarisMaps/Supporting;
 			sourceTree = "<group>";
 		};
-		D7EF4E50D31F4E0ACEC4B340 /* PolarisMaps */ = {
+		BC24532B775ED14ABD047DD3 /* PolarisMaps */ = {
 			isa = PBXGroup;
 			children = (
-				B2695298DCC18139FAC9BC29 /* ExpoModulesProvider.swift */,
+				E27EEF09589810F9E8D9CA9D /* ExpoModulesProvider.swift */,
 			);
 			name = PolarisMaps;
+			sourceTree = "<group>";
+		};
+		F068BCB993FD922320874E2D /* ExpoModulesProviders */ = {
+			isa = PBXGroup;
+			children = (
+				BC24532B775ED14ABD047DD3 /* PolarisMaps */,
+			);
+			name = ExpoModulesProviders;
 			sourceTree = "<group>";
 		};
 /* End PBXGroup section */
@@ -188,14 +229,16 @@
 			buildConfigurationList = 13B07F931A680F5B00A75B9A /* Build configuration list for PBXNativeTarget "PolarisMaps" */;
 			buildPhases = (
 				08A4A3CD28434E44B6B9DE2E /* [CP] Check Pods Manifest.lock */,
-				F2675C63FF2C4A364E8C54C2 /* [Expo] Configure project */,
+				F02576C7E684795ADC2E6605 /* [Expo] Configure project */,
 				13B07F871A680F5B00A75B9A /* Sources */,
 				13B07F8C1A680F5B00A75B9A /* Frameworks */,
 				13B07F8E1A680F5B00A75B9A /* Resources */,
 				00DD1BFF1BD5951E006B06BC /* Bundle React Native code and images */,
 				800E24972A6A228C8D4807E9 /* [CP] Copy Pods Resources */,
-				D2ED8CD84D08409BB99AAD0E /* Remove signature files (Xcode workaround) */,
-				379550D7A120DAEE991D1785 /* [CP] Embed Pods Frameworks */,
+				F5F086CFA38C46E59BA061E3 /* [Expo Dev Launcher] Strip Local Network Keys for Release */,
+				C6A63951C86940D1875A102C /* Remove signature files (Xcode workaround) */,
+				926ABFF0E01F4594BF48DFD0 /* Copy Files */,
+				C30870C152932FBF8C51B8AD /* [CP] Embed Pods Frameworks */,
 			);
 			buildRules = (
 			);
@@ -203,12 +246,29 @@
 			);
 			name = PolarisMaps;
 			packageProductDependencies = (
-				76F2133035B6B2C740D34F2F /* Valhalla */,
-				838A88DACD4E7CCF27A7DDD9 /* MapLibre */,
+				87CB9AB6271CE2F121441882 /* Valhalla */,
+				8F71DEDE6F3961C47DF5B34C /* MapLibre */,
 			);
 			productName = PolarisMaps;
 			productReference = 13B07F961A680F5B00A75B9A /* PolarisMaps.app */;
 			productType = "com.apple.product-type.application";
+		};
+		6A6BD177C65541838DE6239B /* PolarisMapsLiveActivity */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = 19432D32F3E7493288027F86 /* Build configuration list for PBXNativeTarget "PolarisMapsLiveActivity" */;
+			buildPhases = (
+				76E58DDD53374BEDA06B5243 /* Sources */,
+				0A92262BDC1A47E7984E6DDE /* Frameworks */,
+				99B79FB5086A42B6A791264C /* Resources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			name = PolarisMapsLiveActivity;
+			productName = PolarisMapsLiveActivity;
+			productReference = FA4F8F7FBB1F4790B37DE10F /* PolarisMapsLiveActivity.appex */;
+			productType = "com.apple.product-type.app-extension";
 		};
 /* End PBXNativeTarget section */
 
@@ -233,14 +293,15 @@
 			);
 			mainGroup = 83CBB9F61A601CBA00E9B192;
 			packageReferences = (
-				52A8F2603B3DF011636B5042 /* XCRemoteSwiftPackageReference "valhalla-mobile" */,
-				21558F1EDE118F4501FFF735 /* XCRemoteSwiftPackageReference "maplibre-gl-native-distribution" */,
+				5418BA0DBE9BB0C13043C1F0 /* XCRemoteSwiftPackageReference "valhalla-mobile" */,
+				FC33ED2E1FED756732566E8D /* XCRemoteSwiftPackageReference "maplibre-gl-native-distribution" */,
 			);
 			productRefGroup = 83CBBA001A601CBA00E9B192 /* Products */;
 			projectDirPath = "";
 			projectRoot = "";
 			targets = (
 				13B07F861A680F5B00A75B9A /* PolarisMaps */,
+				6A6BD177C65541838DE6239B /* PolarisMapsLiveActivity */,
 			);
 		};
 /* End PBXProject section */
@@ -253,8 +314,15 @@
 				BB2F792D24A3F905000567C9 /* Expo.plist in Resources */,
 				13B07FBF1A68108700A75B9A /* Images.xcassets in Resources */,
 				3E461D99554A48A4959DE609 /* SplashScreen.storyboard in Resources */,
-				7EA1AA519E894A2DB548AECF /* AppIcon.icon in Resources */,
-				EABDB6B50692C76B52E3C947 /* PrivacyInfo.xcprivacy in Resources */,
+				A352B8891A92495AA25E9AD7 /* PrivacyInfo.xcprivacy in Resources */,
+				5EA5972464D944E9A4506B79 /* AppIcon.icon in Resources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		99B79FB5086A42B6A791264C /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -300,7 +368,45 @@
 			shellScript = "diff \"${PODS_PODFILE_DIR_PATH}/Podfile.lock\" \"${PODS_ROOT}/Manifest.lock\" > /dev/null\nif [ $? != 0 ] ; then\n    # print error to STDERR\n    echo \"error: The sandbox is not in sync with the Podfile.lock. Run 'pod install' or update your CocoaPods installation.\" >&2\n    exit 1\nfi\n# This output is used by Xcode 'outputs' to avoid re-running this script phase.\necho \"SUCCESS\" > \"${SCRIPT_OUTPUT_FILE_0}\"\n";
 			showEnvVarsInLog = 0;
 		};
-		379550D7A120DAEE991D1785 /* [CP] Embed Pods Frameworks */ = {
+		800E24972A6A228C8D4807E9 /* [CP] Copy Pods Resources */ = {
+			isa = PBXShellScriptBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			inputPaths = (
+				"${PODS_ROOT}/Target Support Files/Pods-PolarisMaps/Pods-PolarisMaps-resources.sh",
+				"${PODS_CONFIGURATION_BUILD_DIR}/EXConstants/EXConstants.bundle",
+				"${PODS_CONFIGURATION_BUILD_DIR}/EXConstants/ExpoConstants_privacy.bundle",
+				"${PODS_CONFIGURATION_BUILD_DIR}/ExpoFileSystem/ExpoFileSystem_privacy.bundle",
+				"${PODS_CONFIGURATION_BUILD_DIR}/ExpoSystemUI/ExpoSystemUI_privacy.bundle",
+				"${PODS_CONFIGURATION_BUILD_DIR}/ExpoTaskManager/ExpoTaskManager_privacy.bundle",
+				"${PODS_CONFIGURATION_BUILD_DIR}/React-Core/React-Core_privacy.bundle",
+				"${PODS_CONFIGURATION_BUILD_DIR}/React-cxxreact/React-cxxreact_privacy.bundle",
+				"${PODS_CONFIGURATION_BUILD_DIR}/React-timing/React-timing_privacy.bundle",
+				"${PODS_CONFIGURATION_BUILD_DIR}/SDWebImage/SDWebImage.bundle",
+				"${PODS_CONFIGURATION_BUILD_DIR}/expo-dev-launcher/EXDevLauncher.bundle",
+				"${PODS_CONFIGURATION_BUILD_DIR}/expo-dev-menu/EXDevMenu.bundle",
+			);
+			name = "[CP] Copy Pods Resources";
+			outputPaths = (
+				"${TARGET_BUILD_DIR}/${UNLOCALIZED_RESOURCES_FOLDER_PATH}/EXConstants.bundle",
+				"${TARGET_BUILD_DIR}/${UNLOCALIZED_RESOURCES_FOLDER_PATH}/ExpoConstants_privacy.bundle",
+				"${TARGET_BUILD_DIR}/${UNLOCALIZED_RESOURCES_FOLDER_PATH}/ExpoFileSystem_privacy.bundle",
+				"${TARGET_BUILD_DIR}/${UNLOCALIZED_RESOURCES_FOLDER_PATH}/ExpoSystemUI_privacy.bundle",
+				"${TARGET_BUILD_DIR}/${UNLOCALIZED_RESOURCES_FOLDER_PATH}/ExpoTaskManager_privacy.bundle",
+				"${TARGET_BUILD_DIR}/${UNLOCALIZED_RESOURCES_FOLDER_PATH}/React-Core_privacy.bundle",
+				"${TARGET_BUILD_DIR}/${UNLOCALIZED_RESOURCES_FOLDER_PATH}/React-cxxreact_privacy.bundle",
+				"${TARGET_BUILD_DIR}/${UNLOCALIZED_RESOURCES_FOLDER_PATH}/React-timing_privacy.bundle",
+				"${TARGET_BUILD_DIR}/${UNLOCALIZED_RESOURCES_FOLDER_PATH}/SDWebImage.bundle",
+				"${TARGET_BUILD_DIR}/${UNLOCALIZED_RESOURCES_FOLDER_PATH}/EXDevLauncher.bundle",
+				"${TARGET_BUILD_DIR}/${UNLOCALIZED_RESOURCES_FOLDER_PATH}/EXDevMenu.bundle",
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+			shellPath = /bin/sh;
+			shellScript = "\"${PODS_ROOT}/Target Support Files/Pods-PolarisMaps/Pods-PolarisMaps-resources.sh\"\n";
+			showEnvVarsInLog = 0;
+		};
+		C30870C152932FBF8C51B8AD /* [CP] Embed Pods Frameworks */ = {
 			isa = PBXShellScriptBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
@@ -350,45 +456,7 @@
 			shellScript = "\"${PODS_ROOT}/Target Support Files/Pods-PolarisMaps/Pods-PolarisMaps-frameworks.sh\"\n";
 			showEnvVarsInLog = 0;
 		};
-		800E24972A6A228C8D4807E9 /* [CP] Copy Pods Resources */ = {
-			isa = PBXShellScriptBuildPhase;
-			buildActionMask = 2147483647;
-			files = (
-			);
-			inputPaths = (
-				"${PODS_ROOT}/Target Support Files/Pods-PolarisMaps/Pods-PolarisMaps-resources.sh",
-				"${PODS_CONFIGURATION_BUILD_DIR}/EXConstants/EXConstants.bundle",
-				"${PODS_CONFIGURATION_BUILD_DIR}/EXConstants/ExpoConstants_privacy.bundle",
-				"${PODS_CONFIGURATION_BUILD_DIR}/ExpoFileSystem/ExpoFileSystem_privacy.bundle",
-				"${PODS_CONFIGURATION_BUILD_DIR}/ExpoSystemUI/ExpoSystemUI_privacy.bundle",
-				"${PODS_CONFIGURATION_BUILD_DIR}/ExpoTaskManager/ExpoTaskManager_privacy.bundle",
-				"${PODS_CONFIGURATION_BUILD_DIR}/React-Core/React-Core_privacy.bundle",
-				"${PODS_CONFIGURATION_BUILD_DIR}/React-cxxreact/React-cxxreact_privacy.bundle",
-				"${PODS_CONFIGURATION_BUILD_DIR}/React-timing/React-timing_privacy.bundle",
-				"${PODS_CONFIGURATION_BUILD_DIR}/SDWebImage/SDWebImage.bundle",
-				"${PODS_CONFIGURATION_BUILD_DIR}/expo-dev-launcher/EXDevLauncher.bundle",
-				"${PODS_CONFIGURATION_BUILD_DIR}/expo-dev-menu/EXDevMenu.bundle",
-			);
-			name = "[CP] Copy Pods Resources";
-			outputPaths = (
-				"${TARGET_BUILD_DIR}/${UNLOCALIZED_RESOURCES_FOLDER_PATH}/EXConstants.bundle",
-				"${TARGET_BUILD_DIR}/${UNLOCALIZED_RESOURCES_FOLDER_PATH}/ExpoConstants_privacy.bundle",
-				"${TARGET_BUILD_DIR}/${UNLOCALIZED_RESOURCES_FOLDER_PATH}/ExpoFileSystem_privacy.bundle",
-				"${TARGET_BUILD_DIR}/${UNLOCALIZED_RESOURCES_FOLDER_PATH}/ExpoSystemUI_privacy.bundle",
-				"${TARGET_BUILD_DIR}/${UNLOCALIZED_RESOURCES_FOLDER_PATH}/ExpoTaskManager_privacy.bundle",
-				"${TARGET_BUILD_DIR}/${UNLOCALIZED_RESOURCES_FOLDER_PATH}/React-Core_privacy.bundle",
-				"${TARGET_BUILD_DIR}/${UNLOCALIZED_RESOURCES_FOLDER_PATH}/React-cxxreact_privacy.bundle",
-				"${TARGET_BUILD_DIR}/${UNLOCALIZED_RESOURCES_FOLDER_PATH}/React-timing_privacy.bundle",
-				"${TARGET_BUILD_DIR}/${UNLOCALIZED_RESOURCES_FOLDER_PATH}/SDWebImage.bundle",
-				"${TARGET_BUILD_DIR}/${UNLOCALIZED_RESOURCES_FOLDER_PATH}/EXDevLauncher.bundle",
-				"${TARGET_BUILD_DIR}/${UNLOCALIZED_RESOURCES_FOLDER_PATH}/EXDevMenu.bundle",
-			);
-			runOnlyForDeploymentPostprocessing = 0;
-			shellPath = /bin/sh;
-			shellScript = "\"${PODS_ROOT}/Target Support Files/Pods-PolarisMaps/Pods-PolarisMaps-resources.sh\"\n";
-			showEnvVarsInLog = 0;
-		};
-		D2ED8CD84D08409BB99AAD0E /* Remove signature files (Xcode workaround) */ = {
+		C6A63951C86940D1875A102C /* Remove signature files (Xcode workaround) */ = {
 			isa = PBXShellScriptBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
@@ -402,7 +470,7 @@
 			shellPath = /bin/sh;
 			shellScript = "\n          echo \"Remove signature files (Xcode workaround)\";\n          rm -rf \"$CONFIGURATION_BUILD_DIR/MapLibre.xcframework-ios.signature\";\n          rm -f \"$TARGET_BUILD_DIR/app-Simulated.xcent\";\n        ";
 		};
-		F2675C63FF2C4A364E8C54C2 /* [Expo] Configure project */ = {
+		F02576C7E684795ADC2E6605 /* [Expo] Configure project */ = {
 			isa = PBXShellScriptBuildPhase;
 			alwaysOutOfDate = 1;
 			buildActionMask = 2147483647;
@@ -426,6 +494,20 @@
 			shellPath = /bin/sh;
 			shellScript = "# This script configures Expo modules and generates the modules provider file.\nbash -l -c \"./Pods/Target\\ Support\\ Files/Pods-PolarisMaps/expo-configure-project.sh\"\n";
 		};
+		F5F086CFA38C46E59BA061E3 /* [Expo Dev Launcher] Strip Local Network Keys for Release */ = {
+			isa = PBXShellScriptBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			inputPaths = (
+			);
+			name = "[Expo Dev Launcher] Strip Local Network Keys for Release";
+			outputPaths = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+			shellPath = /bin/sh;
+			shellScript = "# Strip dev-launcher-specific local network permission keys from non-Debug builds\n# This only removes _expo._tcp Bonjour services and the dev-launcher usage description.\n# Other Bonjour services and custom descriptions are preserved for production use.\n\nif [ \"$CONFIGURATION\" != \"Debug\" ]; then\n  PLIST_PATH=\"${TARGET_BUILD_DIR}/${INFOPLIST_PATH}\"\n  if [ -f \"$PLIST_PATH\" ]; then\n    # Check if NSBonjourServices exists\n    if /usr/libexec/PlistBuddy -c \"Print :NSBonjourServices\" \"$PLIST_PATH\" >/dev/null 2>&1; then\n      # Get the count of services\n      COUNT=$(/usr/libexec/PlistBuddy -c \"Print :NSBonjourServices\" \"$PLIST_PATH\" 2>/dev/null | grep \"^    \" | wc -l | tr -d ' ')\n\n      # Remove _expo._tcp\n      for ((i=COUNT-1; i>=0; i--)); do\n        SERVICE=$(/usr/libexec/PlistBuddy -c \"Print :NSBonjourServices:$i\" \"$PLIST_PATH\" 2>/dev/null || echo \"\")\n        if echo \"$SERVICE\" | grep -q \"_expo._tcp\"; then\n          /usr/libexec/PlistBuddy -c \"Delete :NSBonjourServices:$i\" \"$PLIST_PATH\" 2>/dev/null || true\n        fi\n      done\n\n      # If the array is now empty, remove it entirely\n      REMAINING=$(/usr/libexec/PlistBuddy -c \"Print :NSBonjourServices\" \"$PLIST_PATH\" 2>/dev/null | grep \"^    \" | wc -l | tr -d ' ')\n      if [ \"$REMAINING\" -eq \"0\" ]; then\n        /usr/libexec/PlistBuddy -c \"Delete :NSBonjourServices\" \"$PLIST_PATH\" 2>/dev/null || true\n      fi\n    fi\n\n    # Only delete the description if it matches the dev-launcher default text\n    DESC=$(/usr/libexec/PlistBuddy -c \"Print :NSLocalNetworkUsageDescription\" \"$PLIST_PATH\" 2>/dev/null || echo \"\")\n    if echo \"$DESC\" | grep -q \"Expo Dev Launcher\"; then\n      /usr/libexec/PlistBuddy -c \"Delete :NSLocalNetworkUsageDescription\" \"$PLIST_PATH\" 2>/dev/null || true\n    fi\n  fi\nfi\n";
+		};
 /* End PBXShellScriptBuildPhase section */
 
 /* Begin PBXSourcesBuildPhase section */
@@ -434,21 +516,37 @@
 			buildActionMask = 2147483647;
 			files = (
 				F11748422D0307B40044C1D9 /* AppDelegate.swift in Sources */,
-				F4EDE64A52B5496F8063BA93 /* PolarisValhalla.swift in Sources */,
-				108BD7555BD0469A9E414660 /* PolarisValhalla.m in Sources */,
-				BF3891B60B8448B7B274AE55 /* PolarisMapKit.swift in Sources */,
-				46E7E3615A6344C3A2DBA2AD /* PolarisMapKit.m in Sources */,
-				7A1B2C3D4E5F60718293A4B5 /* PolarisTileServer.swift in Sources */,
-				7A1B2C3D4E5F60718293A4C5 /* PolarisPmtiles.swift in Sources */,
-				7A1B2C3D4E5F60718293A4B7 /* PolarisTileServer.m in Sources */,
-				251037C88B0DD2D3BACA85F4 /* ExpoModulesProvider.swift in Sources */,
-				C218887D19024D78AC887B1F /* PolarisCloudStore.swift in Sources */,
-				798B29C6D800420097AEC665 /* PolarisCloudStore.m in Sources */,
-				A8738780907C4ACBA0B11839 /* PolarisCarPlay.swift in Sources */,
-				F99902B155154B2CBFCC7BCC /* PolarisCarPlayMapView.swift in Sources */,
-				00E2165128204D189D821A6E /* CarPlaySceneDelegate.swift in Sources */,
-				89DE569169794743B4107EDC /* PolarisCarPlay-Bridging.m in Sources */,
-				7E6924E762F07D85B3E8E9A8 /* PolarisMapAccessibility.m in Sources */,
+				A680AF75AB984CCD826B1F73 /* PolarisTileServer.m in Sources */,
+				7999891CC66340C3BF2C79CA /* PolarisTileServer.swift in Sources */,
+				5A25A67D64944BE29C8D5EF5 /* PolarisPmtiles.swift in Sources */,
+				3306662005C44B5FAFF86E3E /* PolarisMapAccessibility.m in Sources */,
+				363F16E6D4F24E8898F22D92 /* NavigationAttributes.swift in Sources */,
+				8A35189F5D134CFFAF92E65D /* DownloadAttributes.swift in Sources */,
+				90B021962A6F4A43817927D3 /* PolarisLiveActivity.swift in Sources */,
+				9BFA4ED9006C49AAB8045825 /* PolarisLiveActivity.m in Sources */,
+				1E17D8C0FE684B169FC00376 /* PolarisValhalla.swift in Sources */,
+				09732AD5C1CD409CA330C730 /* PolarisValhalla.m in Sources */,
+				BC56F0F1CD3A4325B947725F /* PolarisMapKit.swift in Sources */,
+				AB6B21BAB2A3433A88E838E9 /* PolarisMapKit.m in Sources */,
+				AF9B48B8054B4B40AEC593C0 /* PolarisCarPlay.swift in Sources */,
+				F613073D01FC43D092E2EA9F /* PolarisCarPlayMapView.swift in Sources */,
+				155FA9512CA545F88BA058E0 /* CarPlaySceneDelegate.swift in Sources */,
+				4199964D8A9B4FC19CF4B5E7 /* PolarisCarPlay-Bridging.m in Sources */,
+				6DB00344CD36457482833E1C /* PolarisCloudStore.swift in Sources */,
+				2FECFB990AB54E198EE4483B /* PolarisCloudStore.m in Sources */,
+				80873E4A5D6D0DA9A520CBED /* ExpoModulesProvider.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		76E58DDD53374BEDA06B5243 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				E7D33E50DBF34D6FBA392A36 /* NavigationLiveActivity.swift in Sources */,
+				F5516F2A02574399AE1EC1C0 /* DownloadLiveActivity.swift in Sources */,
+				B9EC14E244CB45E49D2373C1 /* PolarisMapsLiveActivityBundle.swift in Sources */,
+				850B779D05A847ABA11B7FBC /* NavigationAttributes.swift in Sources */,
+				B341B86E61A9402093EB11E3 /* DownloadAttributes.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -457,22 +555,20 @@
 /* Begin XCBuildConfiguration section */
 		13B07F941A680F5B00A75B9A /* Debug */ = {
 			isa = XCBuildConfiguration;
-			baseConfigurationReference = 7B6C823B929822DC91B94F3B /* Pods-PolarisMaps.debug.xcconfig */;
+			baseConfigurationReference = 9025C9F60E5596C22FFFAC53 /* Pods-PolarisMaps.debug.xcconfig */;
 			buildSettings = {
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				CLANG_ENABLE_MODULES = YES;
 				CODE_SIGN_ENTITLEMENTS = PolarisMaps/PolarisMaps.Debug.entitlements;
 				"CODE_SIGN_ENTITLEMENTS[sdk=iphonesimulator*]" = PolarisMaps/PolarisMaps.SimulatorCarPlay.entitlements;
-				CURRENT_PROJECT_VERSION = 510;
-				DEVELOPMENT_TEAM = XTXZ3CYRPX;
+				CURRENT_PROJECT_VERSION = 1;
 				ENABLE_BITCODE = NO;
+				ENABLE_USER_SCRIPT_SANDBOXING = NO;
 				GCC_PREPROCESSOR_DEFINITIONS = (
 					"$(inherited)",
 					"FB_SONARKIT_ENABLED=1",
 				);
 				INFOPLIST_FILE = PolarisMaps/Info.plist;
-				INFOPLIST_KEY_CFBundleDisplayName = "Polaris Maps";
-				INFOPLIST_KEY_LSApplicationCategoryType = "public.app-category.navigation";
 				IPHONEOS_DEPLOYMENT_TARGET = 16.4;
 				LD_RUNPATH_SEARCH_PATHS = (
 					"$(inherited)",
@@ -498,18 +594,15 @@
 		};
 		13B07F951A680F5B00A75B9A /* Release */ = {
 			isa = XCBuildConfiguration;
-			baseConfigurationReference = 6C8746B7B7646DAD423CABAE /* Pods-PolarisMaps.release.xcconfig */;
+			baseConfigurationReference = 3432E4455CE96B6E737A5760 /* Pods-PolarisMaps.release.xcconfig */;
 			buildSettings = {
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				CLANG_ENABLE_MODULES = YES;
 				CODE_SIGN_ENTITLEMENTS = PolarisMaps/PolarisMaps.entitlements;
 				"CODE_SIGN_ENTITLEMENTS[sdk=iphonesimulator*]" = PolarisMaps/PolarisMaps.SimulatorCarPlay.entitlements;
-				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 510;
-				DEVELOPMENT_TEAM = XTXZ3CYRPX;
+				CURRENT_PROJECT_VERSION = 1;
+				ENABLE_USER_SCRIPT_SANDBOXING = NO;
 				INFOPLIST_FILE = PolarisMaps/Info.plist;
-				INFOPLIST_KEY_CFBundleDisplayName = "Polaris Maps";
-				INFOPLIST_KEY_LSApplicationCategoryType = "public.app-category.navigation";
 				IPHONEOS_DEPLOYMENT_TARGET = 16.4;
 				LD_RUNPATH_SEARCH_PATHS = (
 					"$(inherited)",
@@ -529,6 +622,32 @@
 				SWIFT_VERSION = 5.0;
 				TARGETED_DEVICE_FAMILY = "1,2";
 				VERSIONING_SYSTEM = "apple-generic";
+			};
+			name = Release;
+		};
+		7D724D4207714A1AB8FEAF04 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CODE_SIGN_STYLE = Manual;
+				CURRENT_PROJECT_VERSION = 1;
+				ENABLE_USER_SCRIPT_SANDBOXING = NO;
+				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_FILE = PolarisMapsLiveActivity/Info.plist;
+				INFOPLIST_KEY_CFBundleDisplayName = "Polaris Maps Live Activity";
+				INFOPLIST_KEY_NSSupportsLiveActivities = YES;
+				INFOPLIST_KEY_NSSupportsLiveActivitiesFrequentUpdates = YES;
+				IPHONEOS_DEPLOYMENT_TARGET = 16.1;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@executable_path/../../Frameworks",
+				);
+				MARKETING_VERSION = 0.1.0;
+				OTHER_SWIFT_FLAGS = "$(inherited) -D EXPO_CONFIGURATION_RELEASE";
+				PRODUCT_BUNDLE_IDENTIFIER = "com.polarismaps.app.live-activity";
+				PRODUCT_NAME = PolarisMapsLiveActivity;
+				SKIP_INSTALL = YES;
+				SWIFT_VERSION = 5.0;
 			};
 			name = Release;
 		};
@@ -560,12 +679,11 @@
 				CLANG_WARN_SUSPICIOUS_MOVE = YES;
 				CLANG_WARN_UNREACHABLE_CODE = YES;
 				CLANG_WARN__DUPLICATE_METHOD_MATCH = YES;
-				CODE_SIGN_ENTITLEMENTS = PolarisMaps/PolarisMaps.Debug.entitlements;
-				"CODE_SIGN_ENTITLEMENTS[sdk=iphonesimulator*]" = PolarisMaps/PolarisMaps.SimulatorCarPlay.entitlements;
 				"CODE_SIGN_IDENTITY[sdk=iphoneos*]" = "iPhone Developer";
 				COPY_PHASE_STRIP = NO;
 				ENABLE_STRICT_OBJC_MSGSEND = YES;
 				ENABLE_TESTABILITY = YES;
+				ENABLE_USER_SCRIPT_SANDBOXING = NO;
 				GCC_C_LANGUAGE_STANDARD = gnu99;
 				GCC_DYNAMIC_NO_PIC = NO;
 				GCC_NO_COMMON_BLOCKS = YES;
@@ -634,12 +752,11 @@
 				CLANG_WARN_SUSPICIOUS_MOVE = YES;
 				CLANG_WARN_UNREACHABLE_CODE = YES;
 				CLANG_WARN__DUPLICATE_METHOD_MATCH = YES;
-				CODE_SIGN_ENTITLEMENTS = PolarisMaps/PolarisMaps.entitlements;
-				"CODE_SIGN_ENTITLEMENTS[sdk=iphonesimulator*]" = PolarisMaps/PolarisMaps.SimulatorCarPlay.entitlements;
 				"CODE_SIGN_IDENTITY[sdk=iphoneos*]" = "iPhone Developer";
 				COPY_PHASE_STRIP = YES;
 				ENABLE_NS_ASSERTIONS = NO;
 				ENABLE_STRICT_OBJC_MSGSEND = YES;
+				ENABLE_USER_SCRIPT_SANDBOXING = NO;
 				GCC_C_LANGUAGE_STANDARD = gnu99;
 				GCC_NO_COMMON_BLOCKS = YES;
 				GCC_WARN_64_TO_32_BIT_CONVERSION = YES;
@@ -672,6 +789,36 @@
 			};
 			name = Release;
 		};
+		996EECD7CA424A149E9A72DE /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CODE_SIGN_STYLE = Manual;
+				CURRENT_PROJECT_VERSION = 1;
+				ENABLE_USER_SCRIPT_SANDBOXING = NO;
+				GCC_PREPROCESSOR_DEFINITIONS = (
+					"DEBUG=1",
+					"$(inherited)",
+				);
+				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_FILE = PolarisMapsLiveActivity/Info.plist;
+				INFOPLIST_KEY_CFBundleDisplayName = "Polaris Maps Live Activity";
+				INFOPLIST_KEY_NSSupportsLiveActivities = YES;
+				INFOPLIST_KEY_NSSupportsLiveActivitiesFrequentUpdates = YES;
+				IPHONEOS_DEPLOYMENT_TARGET = 16.1;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@executable_path/../../Frameworks",
+				);
+				MARKETING_VERSION = 0.1.0;
+				OTHER_SWIFT_FLAGS = "$(inherited) -D EXPO_CONFIGURATION_DEBUG";
+				PRODUCT_BUNDLE_IDENTIFIER = "com.polarismaps.app.live-activity";
+				PRODUCT_NAME = PolarisMapsLiveActivity;
+				SKIP_INSTALL = YES;
+				SWIFT_VERSION = 5.0;
+			};
+			name = Debug;
+		};
 /* End XCBuildConfiguration section */
 
 /* Begin XCConfigurationList section */
@@ -680,6 +827,15 @@
 			buildConfigurations = (
 				13B07F941A680F5B00A75B9A /* Debug */,
 				13B07F951A680F5B00A75B9A /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		19432D32F3E7493288027F86 /* Build configuration list for PBXNativeTarget "PolarisMapsLiveActivity" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				996EECD7CA424A149E9A72DE /* Debug */,
+				7D724D4207714A1AB8FEAF04 /* Release */,
 			);
 			defaultConfigurationIsVisible = 0;
 			defaultConfigurationName = Release;
@@ -696,15 +852,7 @@
 /* End XCConfigurationList section */
 
 /* Begin XCRemoteSwiftPackageReference section */
-		21558F1EDE118F4501FFF735 /* XCRemoteSwiftPackageReference "maplibre-gl-native-distribution" */ = {
-			isa = XCRemoteSwiftPackageReference;
-			repositoryURL = "https://github.com/maplibre/maplibre-gl-native-distribution";
-			requirement = {
-				kind = exactVersion;
-				version = 6.17.1;
-			};
-		};
-		52A8F2603B3DF011636B5042 /* XCRemoteSwiftPackageReference "valhalla-mobile" */ = {
+		5418BA0DBE9BB0C13043C1F0 /* XCRemoteSwiftPackageReference "valhalla-mobile" */ = {
 			isa = XCRemoteSwiftPackageReference;
 			repositoryURL = "https://github.com/Rallista/valhalla-mobile.git";
 			requirement = {
@@ -712,17 +860,25 @@
 				minimumVersion = 0.5.0;
 			};
 		};
+		FC33ED2E1FED756732566E8D /* XCRemoteSwiftPackageReference "maplibre-gl-native-distribution" */ = {
+			isa = XCRemoteSwiftPackageReference;
+			repositoryURL = "https://github.com/maplibre/maplibre-gl-native-distribution";
+			requirement = {
+				kind = exactVersion;
+				version = 6.17.1;
+			};
+		};
 /* End XCRemoteSwiftPackageReference section */
 
 /* Begin XCSwiftPackageProductDependency section */
-		76F2133035B6B2C740D34F2F /* Valhalla */ = {
+		87CB9AB6271CE2F121441882 /* Valhalla */ = {
 			isa = XCSwiftPackageProductDependency;
-			package = 52A8F2603B3DF011636B5042 /* XCRemoteSwiftPackageReference "valhalla-mobile" */;
+			package = 5418BA0DBE9BB0C13043C1F0 /* XCRemoteSwiftPackageReference "valhalla-mobile" */;
 			productName = Valhalla;
 		};
-		838A88DACD4E7CCF27A7DDD9 /* MapLibre */ = {
+		8F71DEDE6F3961C47DF5B34C /* MapLibre */ = {
 			isa = XCSwiftPackageProductDependency;
-			package = 21558F1EDE118F4501FFF735 /* XCRemoteSwiftPackageReference "maplibre-gl-native-distribution" */;
+			package = FC33ED2E1FED756732566E8D /* XCRemoteSwiftPackageReference "maplibre-gl-native-distribution" */;
 			productName = MapLibre;
 		};
 /* End XCSwiftPackageProductDependency section */

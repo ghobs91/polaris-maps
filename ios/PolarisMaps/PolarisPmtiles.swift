@@ -283,7 +283,7 @@ final class PolarisPmtilesArchive {
       let (delta, next) = try readVarint(bytes, pos)
       pos = next
       let (sum, overflow) = lastId.addingReportingOverflow(delta)
-      guard !overflow else { throw PmtilesError.badSection("tile id") }
+      guard !overflow else { throw PmtilesError.badDirectoryCount(count) }
       lastId = sum
       tileIds.append(lastId)
       i += 1
@@ -321,7 +321,7 @@ final class PolarisPmtilesArchive {
       if value == 0 {
         let previous: UInt64 = index > 0 ? lengths[index - 1] : 0
         let (sum, overflow) = lastOffset.addingReportingOverflow(previous)
-        guard !overflow else { throw PmtilesError.badSection("directory offset") }
+        guard !overflow else { throw PmtilesError.badDirectoryCount(count) }
         offset = sum
       } else {
         offset = value - 1

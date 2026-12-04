@@ -251,7 +251,8 @@ class PolarisValhalla: NSObject {
                 domain: "PolarisValhalla", code: -1,
                 userInfo: [NSLocalizedDescriptionKey: "Route request was not UTF-8"])
         }
-        let resultStr = valhalla.route(rawRequest: requestStr)
+        // `route` surfaces failures (unreadable config, unreachable tiles) as throws.
+        let resultStr = try valhalla.route(rawRequest: requestStr)
         guard let resultData = resultStr.data(using: .utf8) else {
             throw NSError(
                 domain: "PolarisValhalla", code: -1,
