@@ -182,6 +182,24 @@ platform :ios do
   # the entitlements file, and nothing checked the result. This is that check:
   # it runs on the exported IPA, not on the project, so plugin ordering bugs and
   # stale `ios/` trees cannot slip through.
+  desc "Download a Development profile that grants the CarPlay entitlement"
+  desc "Used to sign the simulator build for the CarPlay Simulator (see scripts/install-carplay-simulator.sh)."
+  lane :carplay_profile do
+    api_key = app_store_connect_api_key(
+      key_id: ENV["APP_STORE_CONNECT_KEY_ID"],
+      issuer_id: ENV["APP_STORE_CONNECT_ISSUER_ID"],
+      key_filepath: ENV["APP_STORE_CONNECT_KEY_PATH"],
+    )
+    profile = get_provisioning_profile(
+      development: true,
+      app_identifier: "com.polarismaps.app",
+      team_id: "XTXZ3CYRPX",
+      api_key: api_key,
+      force: true,
+    )
+    UI.success("Development profile: #{profile}")
+  end
+
   desc "Verify the exported IPA carries the privacy manifest, entitlements and Info.plist a submission needs"
   lane :verify_release_artifact do
     ipa = File.expand_path("../build_derived_data/PolarisMaps.ipa", __dir__)

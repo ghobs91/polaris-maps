@@ -42,6 +42,13 @@ const CARPLAY_DASHBOARD_SCENE_ROLE = 'CPTemplateApplicationDashboardSceneSession
 const CARPLAY_INSTRUMENT_CLUSTER_SCENE_ROLE =
   'CPTemplateApplicationInstrumentClusterSceneSessionRoleApplication';
 const SIMULATOR_ENTITLEMENTS_SETTING = 'CODE_SIGN_ENTITLEMENTS[sdk=iphonesimulator*]';
+/**
+ * The xcode lib writes build-setting keys verbatim, and a key carrying a
+ * condition (`CODE_SIGN_ENTITLEMENTS[sdk=iphonesimulator*]`) is only valid
+ * pbxproj when it is quoted. Unquoted, the serialized project cannot be parsed
+ * again — which aborted `expo prebuild` in the very next mod that read it.
+ */
+const SIMULATOR_ENTITLEMENTS_KEY = '"CODE_SIGN_ENTITLEMENTS[sdk=iphonesimulator*]"';
 const SIGNATURE_WORKAROUND_PHASE = 'Remove signature files (Xcode workaround)';
 
 function copyFiles() {
@@ -71,7 +78,8 @@ function parseEntitlements(xml) {
   if (!xml) return entries;
   const dict = xml.match(/<dict>([\s\S]*)<\/dict>/);
   if (!dict) return entries;
-  const entryPattern = /<key>([^<]+)<\/key>\s*(<true\s*\/>|<false\s*\/>|<string>[\s\S]*?<\/string>|<array>[\s\S]*?<\/array>)/g;
+  const entryPattern =
+    /<key>([^<]+)<\/key>\s*(<true\s*\/>|<false\s*\/>|<string>[\s\S]*?<\/string>|<array>[\s\S]*?<\/array>)/g;
   let match;
   while ((match = entryPattern.exec(dict[1])) !== null) {
     entries.set(match[1], match[2]);
@@ -80,9 +88,7 @@ function parseEntitlements(xml) {
 }
 
 function serializeEntitlements(entries) {
-  const body = [...entries]
-    .map(([key, value]) => `    <key>${key}</key>\n    ${value}`)
-    .join('\n');
+  const body = [...entries].map(([key, value]) => `    <key>${key}</key>\n    ${value}`).join('\n');
   return `<?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
@@ -153,10 +159,36 @@ function registerNativeFiles(project) {
   }
 }
 
+/**
+ * The app target's Debug/Release configuration UUIDs.
+ *
+ * Scoping matters: the Live Activity extension target is generated with the
+ * same configuration *names*, and applying the app's entitlements to it made
+ * the extension inherit carplay-maps and the iCloud container, which no
+ * extension profile can grant — the device build failed to sign.
+ */
+function appTargetConfigurationIds(project) {
+  const objects = project.hash.project.objects;
+  const targets = objects.PBXNativeTarget || {};
+  for (const [key, target] of Object.entries(targets)) {
+    if (key.endsWith('_comment') || !target || !target.buildConfigurationList) continue;
+    const isExtension = target.productType && String(target.productType).includes('app-extension');
+    const name = String(target.name || '');
+    if (isExtension || (name && name !== 'PolarisMaps')) continue;
+    const list =
+      objects.XCConfigurationList && objects.XCConfigurationList[target.buildConfigurationList];
+    if (!list || !Array.isArray(list.buildConfigurations)) continue;
+    return new Set(list.buildConfigurations.map((entry) => entry.value));
+  }
+  return null;
+}
+
 function applyBuildSettings(project) {
   const section = project.pbxXCBuildConfigurationSection();
+  const appConfigIds = appTargetConfigurationIds(project);
   for (const [key, config] of Object.entries(section)) {
     if (key.endsWith('_comment') || !config || !config.name) continue;
+    if (appConfigIds && !appConfigIds.has(key)) continue;
     const settings = config.buildSettings;
 
     if (config.name === 'Debug') {
@@ -165,8 +197,8 @@ function applyBuildSettings(project) {
     if (config.name === 'Release') {
       settings.CODE_SIGN_ENTITLEMENTS = '"PolarisMaps/PolarisMaps.entitlements"';
     }
-    settings[SIMULATOR_ENTITLEMENTS_SETTING] =
-      '"PolarisMaps/PolarisMaps.SimulatorCarPlay.entitlements"';
+    delete settings[SIMULATOR_ENTITLEMENTS_SETTING];
+    settings[SIMULATOR_ENTITLEMENTS_KEY] = 'PolarisMaps/PolarisMaps.SimulatorCarPlay.entitlements';
   }
 }
 
@@ -225,8 +257,10 @@ function normalizePbxprojText() {
   let content = fs.readFileSync(PBXPROJ_PATH, 'utf8');
   const original = content;
 
+  // Canonical form: quoted key (a condition makes the bare key invalid
+  // pbxproj) with a bare value. Covers both historical spellings.
   content = content.replace(
-    /^(\s*)CODE_SIGN_ENTITLEMENTS\[sdk=iphonesimulator\*\] = "([^"]+)";$/gm,
+    /^(\s*)"?CODE_SIGN_ENTITLEMENTS\[sdk=iphonesimulator\*\]"? = "?([^";\n]+)"?;$/gm,
     '$1"CODE_SIGN_ENTITLEMENTS[sdk=iphonesimulator*]" = $2;',
   );
 

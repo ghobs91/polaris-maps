@@ -68,6 +68,135 @@ function copyFiles() {
   }
 }
 
+/**
+ * `project.addTarget(..., 'app_extension', ...)` leaves the new native target
+ * with an empty `buildPhases` array, so its sources silently landed in the app
+ * target. Give the extension the phases it needs before anything is added.
+ */
+function ensureBuildPhase(project, targetUuid, isa, name) {
+  const objects = project.hash.project.objects;
+  const section = (objects[isa] = objects[isa] || {});
+  const nativeTarget = (objects.PBXNativeTarget || {})[targetUuid];
+  if (!nativeTarget) return null;
+  nativeTarget.buildPhases = nativeTarget.buildPhases || [];
+
+  const existing = nativeTarget.buildPhases.find((entry) => {
+    const uuid = typeof entry === 'string' ? entry : entry && entry.value;
+    return uuid && section[uuid];
+  });
+  if (existing) {
+    const uuid = typeof existing === 'string' ? existing : existing.value;
+    return uuid;
+  }
+
+  const uuid = project.generateUuid();
+  section[uuid] = {
+    isa,
+    buildActionMask: 2147483647,
+    files: [],
+    runOnlyForDeploymentPostprocessing: 0,
+  };
+  section[`${uuid}_comment`] = name;
+  nativeTarget.buildPhases.push({ value: uuid, comment: name });
+  return uuid;
+}
+
+/**
+ * Split extension sources out of the app target.
+ *
+ * `addSourceFile(..., { target })` and `pbxSourcesBuildPhaseObj(target)` both
+ * fell back to the app target's Sources phase here, which compiled the
+ * extension's `@main` bundle into the app module and failed the build with
+ * "'main' attribute can only apply to one type in a module". The phases are
+ * therefore located by walking the native targets' own `buildPhases` lists.
+ */
+function scopeExtensionSources(project) {
+  const objects = project.hash.project.objects;
+  const phases = objects.PBXSourcesBuildPhase || {};
+  const buildFiles = objects.PBXBuildFile || {};
+  const fileRefs = objects.PBXFileReference || {};
+
+  let appPhaseUuid = null;
+  let extPhaseUuid = null;
+  for (const [key, target] of Object.entries(objects.PBXNativeTarget || {})) {
+    if (key.endsWith('_comment') || !target) continue;
+    // The xcode lib stores the quoted display name (`"PolarisMapsLiveActivity"`)
+    // for targets it created, so compare on the product type instead of the name.
+    const productType = String(target.productType || '').replace(/"/g, '');
+    for (const entry of target.buildPhases || []) {
+      // A freshly created target stores plain uuids; parsed ones store objects.
+      const uuid = typeof entry === 'string' ? entry : entry && entry.value;
+      if (!uuid || !phases[uuid]) continue;
+      if (productType.includes('app-extension')) extPhaseUuid = uuid;
+      else if (productType.includes('application')) appPhaseUuid = uuid;
+    }
+  }
+  if (!appPhaseUuid || !extPhaseUuid) {
+    console.warn('[withLiveActivities] Could not locate both Sources phases');
+    return;
+  }
+
+  const pathOf = (buildFileUuid) => {
+    const buildFile = buildFiles[buildFileUuid];
+    const ref = buildFile && fileRefs[buildFile.fileRef];
+    // The xcode lib quotes paths it writes itself (`"PolarisMapsLiveActivity/X.swift"`).
+    return ref ? String(ref.path || ref.name || '').replace(/"/g, '') : '';
+  };
+
+  const appPhase = phases[appPhaseUuid];
+  const removed = [];
+  appPhase.files = (appPhase.files || []).filter((entry) => {
+    if (!pathOf(entry.value).startsWith(`${EXTENSION_NAME}/`)) return true;
+    removed.push(entry.value);
+    return false;
+  });
+  for (const uuid of removed) {
+    delete buildFiles[uuid];
+    delete buildFiles[`${uuid}_comment`];
+  }
+
+  const extPhase = phases[extPhaseUuid];
+  extPhase.files = extPhase.files || [];
+
+  // The attribute types are shared with the app (both targets compile them), so
+  // they are added here without being removed from the app target.
+  const sharedSources = [
+    'PolarisMaps/NavigationAttributes.swift',
+    'PolarisMaps/DownloadAttributes.swift',
+  ];
+  const extPaths = [
+    ...EXTENSION_FILES.filter((file) => file.dest.endsWith('.swift')).map((file) =>
+      file.dest.replace(/^ios\//, ''),
+    ),
+    ...sharedSources,
+  ];
+
+  const present = new Set(extPhase.files.map((entry) => pathOf(entry.value)));
+  let added = 0;
+  for (const relativePath of extPaths) {
+    if (present.has(relativePath)) continue;
+    const refUuid = Object.keys(fileRefs).find(
+      (key) =>
+        !key.endsWith('_comment') &&
+        String(fileRefs[key].path || '').replace(/"/g, '') === relativePath,
+    );
+    if (!refUuid) {
+      console.warn(`[withLiveActivities] No file reference for ${relativePath}`);
+      continue;
+    }
+    const uuid = project.generateUuid();
+    const comment = `${path.basename(relativePath)} in Sources`;
+    buildFiles[uuid] = { isa: 'PBXBuildFile', fileRef: refUuid, fileRef_comment: relativePath };
+    buildFiles[`${uuid}_comment`] = comment;
+    extPhase.files.push({ value: uuid, comment });
+    added += 1;
+  }
+
+  console.log(
+    `[withLiveActivities] Extension sources kept out of the app target: ${removed.length}; added to the extension: ${added}; total: ${extPhase.files.length}`,
+  );
+}
+
 function registerMainTargetSources(project, mainTargetUuid) {
   const groupUuid = project.findPBXGroupKey({ name: 'PolarisMaps' });
   for (const { dest } of NATIVE_FILES) {
@@ -231,7 +360,12 @@ function withLiveActivities(config) {
       addExtensionSource('PolarisMaps/NavigationAttributes.swift');
       addExtensionSource('PolarisMaps/DownloadAttributes.swift');
       project.addFile(`${EXTENSION_NAME}/Info.plist`, extGroup.uuid);
+      ensureBuildPhase(project, extTarget.uuid, 'PBXSourcesBuildPhase', 'Sources');
+      ensureBuildPhase(project, extTarget.uuid, 'PBXFrameworksBuildPhase', 'Frameworks');
+      ensureBuildPhase(project, extTarget.uuid, 'PBXResourcesBuildPhase', 'Resources');
     }
+
+    scopeExtensionSources(project);
 
     const configListUuid = extTarget.pbxNativeTarget.buildConfigurationList;
     const configList = project.pbxXCConfigurationList()[configListUuid];
@@ -264,3 +398,5 @@ function withLiveActivities(config) {
 }
 
 module.exports = withLiveActivities;
+module.exports.scopeExtensionSources = scopeExtensionSources;
+module.exports.ensureBuildPhase = ensureBuildPhase;

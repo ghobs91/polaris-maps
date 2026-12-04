@@ -15,6 +15,16 @@ For _fastlane_ installation instructions, see [Installing _fastlane_](https://do
 
 ## iOS
 
+### ios carplay_profile
+
+```sh
+[bundle exec] fastlane ios carplay_profile
+```
+
+Download a Development profile that grants the CarPlay entitlement
+
+Used to sign the simulator build for the CarPlay Simulator (see scripts/install-carplay-simulator.sh).
+
 ### ios verify_release_artifact
 
 ```sh
