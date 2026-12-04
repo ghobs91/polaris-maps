@@ -59,6 +59,62 @@ function copyFiles() {
   }
 }
 
+const KVSTORE_KEY = 'com.apple.developer.ubiquity-kvstore-identifier';
+const CARPLAY_KEY = 'com.apple.developer.carplay-maps';
+
+/**
+ * Parses the top-level keys of an entitlements plist. Values are kept as raw
+ * XML fragments so booleans, strings and arrays round-trip unchanged.
+ */
+function parseEntitlements(xml) {
+  const entries = new Map();
+  if (!xml) return entries;
+  const dict = xml.match(/<dict>([\s\S]*)<\/dict>/);
+  if (!dict) return entries;
+  const entryPattern = /<key>([^<]+)<\/key>\s*(<true\s*\/>|<false\s*\/>|<string>[\s\S]*?<\/string>|<array>[\s\S]*?<\/array>)/g;
+  let match;
+  while ((match = entryPattern.exec(dict[1])) !== null) {
+    entries.set(match[1], match[2]);
+  }
+  return entries;
+}
+
+function serializeEntitlements(entries) {
+  const body = [...entries]
+    .map(([key, value]) => `    <key>${key}</key>\n    ${value}`)
+    .join('\n');
+  return `<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+  <dict>
+${body}
+  </dict>
+</plist>
+`;
+}
+
+/**
+ * Merges the CarPlay entitlements into an existing entitlements file instead of
+ * replacing it. This plugin runs as a dangerous mod, i.e. after the base mods
+ * of `withUniversalLinks` (associated-domains) and `withCloudStore`
+ * (ubiquity-container-identifiers), so a blanket rewrite silently dropped both
+ * capabilities — most visibly the iCloud container, which made the shipped
+ * build advertise iCloud Drive sync in Settings while
+ * `FileManager.default.ubiquityIdentityToken` stayed nil.
+ */
+function mergeEntitlements(existingXml, { carplay }) {
+  const entries = parseEntitlements(existingXml);
+  if (!entries.has(KVSTORE_KEY)) {
+    entries.set(KVSTORE_KEY, '<string>$(TeamIdentifierPrefix)$(CFBundleIdentifier)</string>');
+  }
+  if (carplay) {
+    entries.set(CARPLAY_KEY, '<true/>');
+  } else {
+    entries.delete(CARPLAY_KEY);
+  }
+  return serializeEntitlements(entries);
+}
+
 function writeEntitlementsFiles() {
   // Device builds (Debug and Release) carry com.apple.developer.carplay-maps.
   // This App ID holds Apple's "CarPlay Navigation" capability, which Apple
@@ -68,24 +124,10 @@ function writeEntitlementsFiles() {
   // "Entitlement ... not found and could not be included in profile".
   // Simulator entitlements stay clean because simulator re-signing merges the
   // CarPlay keys ad-hoc in scripts/resign-carplay-simulator-app.sh.
-  const contentsFor = (carplay) => `<?xml version="1.0" encoding="UTF-8"?>
-<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
-<plist version="1.0">
-  <dict>
-    <key>com.apple.developer.ubiquity-kvstore-identifier</key>
-    <string>$(TeamIdentifierPrefix)$(CFBundleIdentifier)</string>${
-      carplay
-        ? `
-    <key>com.apple.developer.carplay-maps</key>
-    <true/>`
-        : ''
-    }
-  </dict>
-</plist>
-`;
   for (const { name, carplay } of ENTITLEMENTS_FILES) {
     const dest = path.join(IOS_DIR, 'PolarisMaps', name);
-    fs.writeFileSync(dest, contentsFor(carplay));
+    const existing = fs.existsSync(dest) ? fs.readFileSync(dest, 'utf8') : '';
+    fs.writeFileSync(dest, mergeEntitlements(existing, { carplay }));
     console.log('[withCarPlay] Wrote ' + dest);
   }
 }
@@ -286,3 +328,6 @@ function withCarPlay(config) {
 }
 
 module.exports = withCarPlay;
+// Exposed for the entitlements-merge regression test.
+module.exports.mergeEntitlements = mergeEntitlements;
+module.exports.parseEntitlements = parseEntitlements;
