@@ -14,11 +14,15 @@
       "infoPlist": {
         "UIBackgroundModes": ["location", "audio"],
         "NSLocationWhenInUseUsageDescription": "Polaris Maps needs your location to show your position on the map and provide turn-by-turn navigation directions.",
-        "NSLocationAlwaysAndWhenInUseUsageDescription": "Polaris Maps uses your location in the background to keep turn-by-turn guidance running while the app is closed or your screen is locked, and to contribute anonymous traffic data to the P2P network.",
-        "NSCameraUsageDescription": "Polaris Maps uses the camera to voluntarily capture street-level imagery during navigation for upload to Panoramax or Mapillary.",
+        "NSLocationAlwaysAndWhenInUseUsageDescription": "Polaris Maps uses your location in the background to keep turn-by-turn guidance running while the screen is locked or another app is open. Traffic data is only contributed while the app is in the foreground.",
+        "NSCameraUsageDescription": "Polaris Maps uses the camera to capture street-level imagery during navigation, which you can upload to Mapillary.",
         "NSPhotoLibraryUsageDescription": "Polaris Maps needs access to your photo library to save and share maps, routes, and locations.",
         "NSSpeechRecognitionUsageDescription": "Polaris Maps uses speech recognition to enable voice commands for hands-free navigation.",
-        "ITSAppUsesNonExemptEncryption": false
+        "ITSAppUsesNonExemptEncryption": false,
+        "NSLocalNetworkUsageDescription": "Polaris Maps shares map data and traffic reports directly with other Polaris devices on your local network, without a central server.",
+        "NSAppTransportSecurity": {
+          "NSAllowsLocalNetworking": true
+        }
       }
     },
     "android": {

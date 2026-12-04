@@ -1,0 +1,168 @@
+#!/usr/bin/env node
+/**
+ * Pre-submission listing check.
+ *
+ * App Store Connect rejects or silently drops listing pieces that are the wrong
+ * size or too long, and it never tells you that a support URL is dead. This
+ * script checks the pieces the repo owns before anyone opens App Store Connect:
+ *
+ *   - metadata character limits (name, subtitle, keywords, promo, description)
+ *   - required metadata files, including the App Store category
+ *   - screenshot counts and exact pixel sizes per display slot
+ *   - every URL in the metadata (privacy, support, marketing) answers 2xx
+ *
+ * Usage:
+ *   node scripts/check-listing-assets.mjs            # includes URL checks
+ *   node scripts/check-listing-assets.mjs --offline  # skip network
+ */
+
+import { readFileSync, readdirSync, existsSync } from 'node:fs';
+import { join, dirname } from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const root = join(dirname(fileURLToPath(import.meta.url)), '..');
+const metadataDir = join(root, 'fastlane', 'metadata', 'en-US');
+const reviewDir = join(root, 'fastlane', 'metadata', 'review_information');
+const shotsDir = join(root, 'screenshots', 'out');
+const offline = process.argv.includes('--offline');
+
+const LIMITS = {
+  'name.txt': 30,
+  'subtitle.txt': 30,
+  'keywords.txt': 100,
+  'promotional_text.txt': 170,
+  'description.txt': 4000,
+  'release_notes.txt': 4000,
+};
+
+const REQUIRED = [
+  'name.txt',
+  'subtitle.txt',
+  'keywords.txt',
+  'description.txt',
+  'privacy_url.txt',
+  'support_url.txt',
+  'marketing_url.txt',
+  'primary_category.txt',
+];
+
+// Exact sizes App Store Connect accepts, per display slot.
+const SHOT_SLOTS = [
+  { name: 'iPhone 6.9"', width: 1320, height: 2868, minimum: 3, label: 'iphone-6.9' },
+  { name: 'iPad 13"', width: 2064, height: 2752, minimum: 3, label: 'ipad-13' },
+];
+
+const problems = [];
+const notes = [];
+
+function readText(name) {
+  const path = join(metadataDir, name);
+  if (!existsSync(path)) return null;
+  return readFileSync(path, 'utf8').trim();
+}
+
+function pngSize(path) {
+  const buffer = readFileSync(path);
+  if (buffer.toString('ascii', 1, 4) !== 'PNG') return null;
+  return { width: buffer.readUInt32BE(16), height: buffer.readUInt32BE(20) };
+}
+
+// ── metadata ────────────────────────────────────────────────────────────────
+for (const name of REQUIRED) {
+  if (!readText(name)) problems.push(`missing metadata file: fastlane/metadata/en-US/${name}`);
+}
+
+for (const [name, limit] of Object.entries(LIMITS)) {
+  const value = readText(name);
+  if (value === null) continue;
+  // App Store counts characters, not bytes.
+  const length = [...value].length;
+  if (length > limit) problems.push(`${name} is ${length} characters (limit ${limit})`);
+  else notes.push(`${name}: ${length}/${limit}`);
+}
+
+const reviewNotes = readText('../review_information/notes.txt') ?? '';
+if (!existsSync(join(reviewDir, 'notes.txt'))) {
+  problems.push('missing fastlane/metadata/review_information/notes.txt');
+} else if ([...reviewNotes].length > 4000) {
+  problems.push(`review notes are ${[...reviewNotes].length} characters (limit 4000)`);
+}
+
+// ── screenshots ─────────────────────────────────────────────────────────────
+if (!existsSync(shotsDir)) {
+  problems.push(
+    'screenshots/out is missing — run the capture + compose pipeline (screenshots/README.md)',
+  );
+} else {
+  const files = readdirSync(shotsDir).filter(
+    // Files starting with `_` are preview contact sheets, not upload cards.
+    (name) => name.endsWith('.png') && !name.startsWith('_'),
+  );
+  const sizes = files.map((name) => ({ name, ...(pngSize(join(shotsDir, name)) ?? {}) }));
+
+  for (const slot of SHOT_SLOTS) {
+    const matching = sizes.filter((s) => s.width === slot.width && s.height === slot.height);
+    if (matching.length < slot.minimum) {
+      problems.push(
+        `${slot.name} slot needs ${slot.minimum} screenshots at ${slot.width}×${slot.height}, found ${matching.length}`,
+      );
+    } else {
+      notes.push(`${slot.name}: ${matching.length} screenshot(s)`);
+    }
+  }
+
+  const stray = sizes.filter(
+    (s) => !SHOT_SLOTS.some((slot) => slot.width === s.width && slot.height === s.height),
+  );
+  if (stray.length > 0) {
+    problems.push(
+      `${stray.length} screenshot(s) match no App Store slot: ${stray
+        .map((s) => `${s.name} (${s.width}×${s.height})`)
+        .join(', ')}`,
+    );
+  }
+}
+
+// ── URLs ────────────────────────────────────────────────────────────────────
+const urls = ['privacy_url.txt', 'support_url.txt', 'marketing_url.txt']
+  .map((name) => readText(name))
+  .filter(Boolean);
+
+async function checkUrl(url) {
+  // Apple's servers follow redirects; a parked domain often answers 200 only
+  // after one. `redirect: 'manual'` would call that a failure, so follow.
+  const response = await fetch(url, {
+    method: 'GET',
+    redirect: 'follow',
+    headers: { 'user-agent': 'polaris-listing-check/1.0' },
+    signal: AbortSignal.timeout(15000),
+  });
+  const body = await response.text();
+  const parked = /parked|domain is for sale|porkbun/i.test(body);
+  return { status: response.status, parked };
+}
+
+if (offline) {
+  notes.push(`URL checks skipped (--offline): ${urls.join(', ')}`);
+} else {
+  for (const url of urls) {
+    try {
+      const { status, parked } = await checkUrl(url);
+      if (status < 200 || status >= 300) problems.push(`${url} returned HTTP ${status}`);
+      else if (parked) problems.push(`${url} serves a parked-domain page`);
+      else notes.push(`${url} → ${status}`);
+    } catch (error) {
+      problems.push(`${url} is unreachable (${error.message})`);
+    }
+  }
+}
+
+// ── report ──────────────────────────────────────────────────────────────────
+for (const note of notes) console.log(`  ok   ${note}`);
+for (const problem of problems) console.error(`  FAIL ${problem}`);
+
+if (problems.length > 0) {
+  console.error(`\n${problems.length} listing problem(s) — fix before uploading metadata.`);
+  process.exit(1);
+}
+console.log('\nListing assets OK.');

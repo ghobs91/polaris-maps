@@ -177,6 +177,56 @@ platform :ios do
     end
   end
 
+  # Prove the artefact Apple receives actually carries what the app promises.
+  # Build 513 shipped with no iCloud container because a config plugin overwrote
+  # the entitlements file, and nothing checked the result. This is that check:
+  # it runs on the exported IPA, not on the project, so plugin ordering bugs and
+  # stale `ios/` trees cannot slip through.
+  desc "Verify the exported IPA carries the privacy manifest, entitlements and Info.plist a submission needs"
+  lane :verify_release_artifact do
+    ipa = File.expand_path("../build_derived_data/PolarisMaps.ipa", __dir__)
+    UI.user_error!("Built archive not found at #{ipa} — cannot verify the artefact") unless File.file?(ipa)
+
+    require "tmpdir"
+    problems = []
+    Dir.mktmpdir("polaris-ipa") do |tmp|
+      sh("unzip", "-q", "-o", ipa, "-d", tmp)
+      app = File.join(tmp, "Payload", "PolarisMaps.app")
+      UI.user_error!("No Payload/PolarisMaps.app inside #{ipa}") unless File.directory?(app)
+
+      problems << "PrivacyInfo.xcprivacy is missing from the bundle" unless File.file?(File.join(app, "PrivacyInfo.xcprivacy"))
+
+      entitlements = `codesign -d --entitlements :- "#{app}" 2>/dev/null`
+      {
+        "com.apple.developer.ubiquity-container-identifiers" => "iCloud sync is advertised but the iCloud container entitlement is missing",
+        "com.apple.developer.associated-domains" => "universal links (app.polarismaps.app) need the associated-domains entitlement",
+        "com.apple.developer.carplay-maps" => "the listing advertises CarPlay but the carplay-maps entitlement is missing",
+      }.each do |key, message|
+        problems << message unless entitlements.include?(key)
+      end
+      problems << "the build is development-signed (get-task-allow)" if entitlements =~ %r{<key>get-task-allow</key>\s*<true/>}
+
+      plist = File.join(app, "Info.plist")
+      arb = `plutil -extract NSAppTransportSecurity.NSAllowsArbitraryLoads raw "#{plist}" 2>/dev/null`.strip
+      problems << "NSAllowsArbitraryLoads is still enabled (App Review asks for a justification)" if arb == "true"
+      # `raw` on an array prints its count, so ask for JSON. The audio background
+      # mode is legitimate for spoken turn guidance that must survive the screen
+      # locking, but App Review only accepts it if the notes say so.
+      background = `plutil -extract UIBackgroundModes json -o - "#{plist}" 2>/dev/null`
+      if background.include?('"audio"')
+        notes_path = File.expand_path("metadata/review_information/notes.txt", __dir__)
+        notes = File.file?(notes_path) ? File.read(notes_path).downcase : ""
+        problems << "the audio background mode is declared but the review notes do not justify background voice guidance" unless notes.include?("voice guidance")
+      end
+      problems << "NSLocalNetworkUsageDescription still describes the development server" if `plutil -extract NSLocalNetworkUsageDescription raw "#{plist}" 2>/dev/null`.include?("development server")
+    end
+
+    unless problems.empty?
+      UI.user_error!("Release artefact failed verification:\n  - #{problems.join("\n  - ")}")
+    end
+    UI.success("Release artefact verified: privacy manifest, entitlements, signing and Info.plist")
+  end
+
   # ── Beta lane: Build & upload to TestFlight ─────────────────────
   #
   # Does NOT submit for App Review.
@@ -382,6 +432,22 @@ platform :ios do
   #   bundle exec fastlane ios release
   # -----------------------------------------------------------------
   desc "Build and upload for App Store release (manual review submission)"
+  # App Store Connect never tells you that a support URL is dead, a screenshot is
+  # the wrong pixel size, or a subtitle is one character too long — it rejects
+  # the upload or silently drops the piece. Check the listing before uploading.
+  desc "Check listing metadata limits, screenshot slots and listing URLs"
+  lane :verify_listing do
+    Dir.chdir("..") do
+      if ENV["SKIP_URL_CHECK"] == "1"
+        sh("node scripts/check-listing-assets.mjs --offline")
+      else
+        sh("node scripts/check-listing-assets.mjs")
+      end
+    end
+  rescue ShellCommandFailedException
+    UI.user_error!("Listing assets failed verification — fix the items above before uploading")
+  end
+
   lane :release do
     ensure_env_vars(
       env_vars: [
@@ -406,6 +472,7 @@ platform :ios do
       sh("pnpm typecheck") rescue UI.user_error!("TypeScript errors found — fix before release")
       sh("pnpm test") rescue UI.user_error!("Tests failed — fix before release")
     end
+    verify_listing
 
     UI.header("Step 2/7: Installing dependencies")
     Dir.chdir("..") { sh("pnpm install --frozen-lockfile") }
@@ -468,6 +535,7 @@ platform :ios do
     # Upload to App Store Connect
     UI.header("Step 7/7: Uploading to App Store Connect")
     verify_bundle_has_traffic_key
+    verify_release_artifact
     upload_to_app_store(
       app_identifier: "com.polarismaps.app",
       api_key: app_store_connect_api_key(

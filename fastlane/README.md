@@ -15,6 +15,14 @@ For _fastlane_ installation instructions, see [Installing _fastlane_](https://do
 
 ## iOS
 
+### ios verify_release_artifact
+
+```sh
+[bundle exec] fastlane ios verify_release_artifact
+```
+
+Verify the exported IPA carries the privacy manifest, entitlements and Info.plist a submission needs
+
 ### ios beta
 
 ```sh
@@ -23,13 +31,23 @@ For _fastlane_ installation instructions, see [Installing _fastlane_](https://do
 
 Build and upload a new beta build to TestFlight
 
+### ios verify_listing
+
+```sh
+[bundle exec] fastlane ios verify_listing
+```
+
+Build and upload for App Store release (manual review submission)
+
+Check listing metadata limits, screenshot slots and listing URLs
+
 ### ios release
 
 ```sh
 [bundle exec] fastlane ios release
 ```
 
-Build and upload for App Store release (manual review submission)
+
 
 ### ios validate
 
