@@ -282,10 +282,27 @@ describe('satelliteStyle', () => {
     expect(lazioIdx).toBeGreaterThan(nationalIdx);
   });
 
+  // `transparentBlank` means "this provider's no-data tiles must not mask the
+  // layers beneath", and the style builder honours it only where the tile URL
+  // exposes an image-format parameter (WMS GetMap, ArcGIS `export`, ImageServer
+  // `exportImage`). A cached ArcGIS pyramid (`/tile/{z}/{y}/{x}`) fixes its
+  // format server-side, so appending `format=`/`transparent=` there would be a
+  // no-op; probing those endpoints at z14 on 2026-12-02 showed no-data answers
+  // either 404 or a 256×256 RGBA PNG (colorType 6, ~870 B), i.e. already
+  // transparent. The contract below pins both halves: rewrite when possible,
+  // never append a dead format parameter when it is not.
+  const CACHED_TILE = /\/tile\/\{z\}\/\{y\}\/\{x\}/;
+
   it('should request transparent PNG for providers that paint blank no-data tiles', () => {
     for (const provider of REGIONAL_ORTHOPHOTO_SOURCES) {
       if (!provider.transparentBlank || !envReady(provider)) continue;
       const tiles: string[] = style.sources[provider.id].tiles;
+      if (CACHED_TILE.test(provider.tiles[0])) {
+        // Cached pyramid: the format cannot be overridden, and the template must
+        // be passed through untouched rather than with a bogus format param.
+        expect(tiles[0]).toBe(provider.tiles[0]);
+        continue;
+      }
       expect(tiles[0]).toMatch(/format=image\/png|format=png32/i);
       expect(tiles[0]).toMatch(/transparent=true/i);
     }
