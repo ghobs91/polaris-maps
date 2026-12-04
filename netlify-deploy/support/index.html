@@ -1,0 +1,153 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Polaris Maps — Support</title>
+    <meta name="description" content="Support, content reporting and data deletion for Polaris Maps." />
+    <style>
+      :root {
+        color-scheme: light dark;
+        --fg: #111;
+        --muted: #555;
+        --bg: #fff;
+        --accent: #0a68ff;
+        --border: #e5e5ea;
+      }
+      @media (prefers-color-scheme: dark) {
+        :root {
+          --fg: #f2f2f7;
+          --muted: #a1a1a6;
+          --bg: #0b0b0c;
+          --border: #2c2c2e;
+        }
+      }
+      body {
+        margin: 0;
+        background: var(--bg);
+        color: var(--fg);
+        font:
+          16px/1.6 -apple-system,
+          BlinkMacSystemFont,
+          'Segoe UI',
+          Roboto,
+          Helvetica,
+          Arial,
+          sans-serif;
+      }
+      main {
+        max-width: 720px;
+        margin: 0 auto;
+        padding: 40px 20px 80px;
+      }
+      h1 {
+        font-size: 30px;
+        line-height: 1.2;
+        margin: 0 0 4px;
+      }
+      h2 {
+        font-size: 20px;
+        margin: 36px 0 8px;
+      }
+      .meta,
+      footer {
+        color: var(--muted);
+        font-size: 14px;
+      }
+      .callout {
+        border: 1px solid var(--border);
+        border-radius: 12px;
+        padding: 12px 16px;
+        margin: 20px 0;
+        background: color-mix(in srgb, var(--accent) 6%, transparent);
+      }
+      a {
+        color: var(--accent);
+      }
+
+      .backlink {
+        margin-bottom: 18px;
+        font-size: 14px;
+      }
+      .backlink a {
+        font-weight: 500;
+      }
+    </style>
+  </head>
+    <body>
+    <main>
+      <p class="backlink"><a href="/">← Polaris Maps</a></p>
+      <h1>Polaris Maps — Support</h1>
+      <p class="meta">Contact: <a href="mailto:support@polarismaps.app">support@polarismaps.app</a></p>
+
+      <p>
+        Polaris Maps is a peer-to-peer maps app with no account and no cloud. Most settings live on
+        your device, and community content is published to open networks. Below is how to get help
+        with each kind of problem.
+      </p>
+
+      <div class="callout">
+        <strong>Report content or an account.</strong> Every review shows <em>Report</em> and
+        <em>Block reviewer</em>. Reports are published to Mangrove Reviews so moderators can act on
+        them. To report something you cannot reach in the app — a shared list, an incident report, a
+        street-level photo — email <a href="mailto:support@polarismaps.app">support@polarismaps.app</a>
+        with the details below.
+      </div>
+
+      <h2>Reporting abusive content</h2>
+      <p>Include as much of the following as you can:</p>
+      <ul>
+        <li>What the content is: review, photo, shared list, incident report.</li>
+        <li>The place name or coordinates it appears on.</li>
+        <li>A screenshot, or the reviewer pseudonym shown on the review.</li>
+        <li>Why it is abusive: spam, harassment, hate speech, sexual content, violence, or false information.</li>
+      </ul>
+      <p>
+        We aim to acknowledge reports within two business days and to hide clearly abusive content
+        from the app's own surfaces while the report is reviewed. Content published to third-party
+        networks (Mangrove, Mapillary, OpenStreetMap) is also subject to their moderation.
+      </p>
+
+      <h2>Deleting your data</h2>
+      <p>
+        Settings → Privacy → <em>Delete my data</em> removes everything Polaris stored on this
+        device: settings, saved places and lists, local reviews and their photos, search history,
+        recorded incidents, dashcam clips and street-level captures. It also revokes the Bluesky
+        session if you signed in.
+      </p>
+      <p>
+        It cannot recall what was already published. Mangrove reviews are signed claims on a public
+        network: the app can publish a delete claim for a review you wrote, but copies may persist.
+        The same applies to OpenStreetMap edits, Mapillary photos, shared lists and traffic probes
+        that other devices already read.
+      </p>
+      <p>
+        To ask us to remove something you published and can no longer reach — or to request a copy
+        of what is stored on your device — email
+        <a href="mailto:support@polarismaps.app">support@polarismaps.app</a>.
+      </p>
+
+      <h2>Common problems</h2>
+      <ul>
+        <li><strong>No traffic data.</strong> Traffic comes from nearby Polaris devices and open feeds. With no peers nearby it falls back to saved history and the optional seed feed.</li>
+        <li><strong>Street-level imagery is missing.</strong> Imagery is downloaded per region and can be turned off in Settings → Privacy.</li>
+        <li><strong>Voice search does not hear you.</strong> Check microphone and speech-recognition permissions in iOS Settings, and that no other app is using the microphone.</li>
+        <li><strong>Offline region is incomplete.</strong> Re-download the region; packs are verified after download and a failed pack is reported in Settings → Offline Maps.</li>
+      </ul>
+
+      <h2>Reporting a bug</h2>
+      <p>
+        Email <a href="mailto:support@polarismaps.app">support@polarismaps.app</a> with the app
+        version (Settings → About), iOS version, device model, what you expected, what happened, and
+        a screenshot if the problem is visual.
+      </p>
+
+      <h2>Privacy</h2>
+      <p>
+        What the app collects and why is in the
+        <a href="/privacy/">privacy policy</a>; the rules for using the app are in the
+        <a href="/terms/">terms of service</a>.
+      </p>
+    </main>
+  </body>
+</html>

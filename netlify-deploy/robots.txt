@@ -2,4 +2,4 @@ User-agent: *
 Allow: /
 Disallow: /mapillary-callback
 
-Sitemap: https://polarismaps.app/sitemap.xml
+Sitemap: https://app.polarismaps.app/sitemap.xml

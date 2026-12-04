@@ -1,114 +1,120 @@
 # App Store submission — checklist
 
-Status of the work needed to submit Polaris Maps to the public App Store.
+Living status of the submission path for `com.polarismaps.app` (App Store ID
+6760763483, team XTXZ3CYRPX). Last revised **December 4, 2026**, after the
+privacy/policy/moderation pass on branch `feat/app-store-submission-readiness`.
 
 ## Scope
 
-**v1 ships iOS only.** Android is **out of scope for now** (its release build is
-still debug-signed with no Play pipeline) and is intentionally omitted below.
+What the repository can prove versus what only a human with Apple, DNS or the
+Netlify account can do. Everything in "Done" below was executed and observed;
+everything in "Remaining" was not, and is labelled as such.
 
 ## Status at a glance
 
-### Done
+### Done (verified in a run)
 
-| Item                                    | Evidence                                                                                                                                                    |
-| --------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Release quality gate (`pnpm check`)     | `tsc`, `eslint`, `prettier` clean; Jest 2,339 pass / 1 skip / 0 fail (Nov 2)                                                                                |
-| `ios release` lane runs                 | Stale MapKit env gate removed; version-drift guard added                                                                                                    |
-| Privacy manifest                        | `PrivacyInfo.xcprivacy`: 4 collected types, `NSPrivacyTracking=false`                                                                                       |
-| Privacy policy + terms + landing page   | Pages canonical to https://polarismaps.app (privacy + terms still served from `app.polarismaps.app` until the apex is attached in Netlify — see note below) |
-| Support & marketing URLs                | `fastlane/metadata/en-US/` → https://polarismaps.app (needs the apex live)                                                                                  |
-| Store listing copy                      | `fastlane/metadata/en-US/`                                                                                                                                  |
-| Review contact fields                   | `fastlane/metadata/review_information/` (name, email, phone)                                                                                                |
-| Policy/terms date + contact + copyright | Live: October 18, 2026 · support@polarismaps.app · © Andrew Ghobrial                                                                                        |
-| App Privacy questionnaire answers       | Drafted in `docs/app-store-privacy-answers.md`                                                                                                              |
-| Universal links — source + AASA         | `shareService`/plugin → `app.polarismaps.app`; AASA served 200 JSON                                                                                         |
-| Screenshots — iPhone 6.9" (7 of 8)      | 01, 02, 05, 06, 07 recaptured on build 350; 03/04 stale; 08 missing                                                                                         |
-| Screenshots — iPad 13" (1 card)         | `screenshots/out/ipad-01-explore.png` (2064×2752, build 350)                                                                                                |
+- **Release lane unblocked.** The pre-existing `__tests__/unit/mapStyles.test.ts`
+  failure was a wrong contract for cached ArcGIS pyramids; the test now asserts
+  template pass-through for `/tile/{z}/{y}/{x}` providers and format checks only
+  for providers that carry `format=`. Commit `8c63354`. Full suite: 357 passed,
+  1 skipped.
+- **App Review 1.2 UGC surface.** Report (published as a Mangrove `report_abuse`
+  claim), block reviewer (persisted in `moderation_v1`), a content filter that
+  hides/refuses objectionable text, a support page with a moderation contact, and
+  a published app-side moderation description.
+- **Account/data deletion (5.1.1(v)).** Settings → Privacy → **Delete my data**
+  wipes MMKV settings, the three SQLite databases, capture/dashcam/review-media
+  directories and the seven keychain entries, and revokes the Bluesky OAuth
+  session server-side. Published content that cannot be recalled is named in the
+  confirmation.
+- **Privacy answers made true.** Precise Location is now declared _linked_
+  (probes/incidents are signed by a stable per-install key), and Search History +
+  Audio Data are declared. `PrivacyInfo.xcprivacy` and
+  `docs/app-store-privacy-answers.md` agree.
+- **iCloud entitlement bug fixed.** `plugins/withCarPlay.js` rewrote the
+  entitlements files from a template and silently dropped the iCloud container
+  and associated-domains added by `withCloudStore` / `withUniversalLinks` (which
+  is why build 513 shipped without them). It now merges instead of overwriting,
+  with unit tests.
+- **Blur claim is now honest.** No on-device face/plate blur exists, so the P2P
+  imagery upload path refuses to publish unblurred photos and every user-facing
+  "blurred on device" string was corrected (Mapillary blurs server-side).
+- **Info.plist cleanup.** `NSAllowsArbitraryLoads` removed (local networking
+  kept for the loopback tile server), audio background mode dropped (TTS only),
+  dev-server local-network string replaced, camera string matches reality.
+- **Legal surface.** `docs/privacy-policy.md` and
+  `netlify-deploy/privacy/index.html` rewritten to match the code; new
+  `netlify-deploy/support/index.html`; canonical host is the one that resolves
+  (`app.polarismaps.app`) in `src/constants/config.ts`, the metadata URLs and the
+  sitemap.
+- **Listing correctness gates.** `fastlane verify_release_artifact` inspects the
+  exported IPA (privacy manifest, entitlements, ATS, background modes) and fails
+  the release when they lie; `fastlane verify_listing` →
+  `scripts/check-listing-assets.mjs` checks metadata lengths, required files,
+  screenshot slot sizes and that every listing URL answers 2xx. Both were run
+  and both reproduce real defects.
+- **Review notes corrected** (Bluesky is optional account linking; reviews go to
+  Mangrove; Report/Block/telemetry/delete described), and
+  `primary_category.txt` (`Navigation`) + `secondary_category.txt` (`Travel`)
+  added.
 
-### Remaining
+### Remaining (needs a human with access; not done here)
 
-| #   | Item                                                  | Owner            | Status                                                                  |
-| --- | ----------------------------------------------------- | ---------------- | ----------------------------------------------------------------------- |
-| 1   | CarPlay screenshot + card 8                           | you → me compose | Blocked: no CarPlay run                                                 |
-| 2   | iPad 13" screenshots (required)                       | you → me compose | 1 card; Places panel renders empty                                      |
-| 3   | Enter App Privacy answers in App Store Connect        | you              | Drafted                                                                 |
-| 4   | Legal review of policy + terms                        | you              | Review pending                                                          |
-| 5   | Associated Domains capability + profile + entitlement | done             | Verified in exported IPA                                                |
-| 6   | Run `fastlane ios release` → submit                   | you              | Lane unblocked                                                          |
-| 7   | Housekeeping: commit working tree                     | done             | CarPlay add-stop work committed; only lane-owned build artifacts remain |
-| 8   | Attach `polarismaps.app` to the Netlify site          | you              | **Blocked: apex is parked at Porkbun — see below**                      |
-
-> **Site host (checked Nov 22).** The website's canonical URLs, store metadata
-> and policy pages now say `https://polarismaps.app/...`, but nothing serves
-> that host yet: the apex resolves to Porkbun parking (`207.207.210.107/229`,
-> TLS handshake fails) and `www` is a CNAME to `pixie.porkbun.com`. The site is
-> published only at `app.polarismaps.app` (CNAME → `polaris-maps-bsky-auth`
-> Netlify site `b8ffe326-8d35-45ec-b326-fd689a539a2a`).
->
-> Until `polarismaps.app` + `www.polarismaps.app` are added as custom domains on
-> that Netlify site and the parking A records are replaced, the Privacy Policy /
-> Support / Marketing URLs in the store listing point at a host that does not
-> answer — **do not submit for review before this is done.** Verify with:
-> `curl -sI https://polarismaps.app/privacy/` → `200` (not a TLS error).
->
-> `app.polarismaps.app` must stay attached: the shipped build's universal links
-> (`applinks:app.polarismaps.app`), the AT Protocol OAuth `client_id`
-> (`https://app.polarismaps.app/.well-known/oauth-client-metadata.json`) and the
-> Mapillary redirect URI (`/mapillary-callback`) are all bound to it.
-
-> Refreshed on build 350 (Oct 29); capture status re-checked Nov 2. Cards 01
-> (live traffic), 02 (transit), 05 (navigation HUD), 06 (place details) and 07
-> (offline regions) come from current captures; 03 (satellite) and 04 (street
-> level) still use Oct 29 renders.
->
-> **Capture status (Nov 2):**
->
-> - **03 satellite / 04 street level** — the accessibility abort that blocked
->   recapture is fixed (`docs/map-accessibility-crash.md`: the map's AX container
->   is now replaced, no rendered-feature queries). They can be recaptured now;
->   both cards still use the Oct 29 renders. The satellite style on Manhattan
->   also served visibly low-resolution tiles, so check that before reusing it.
-> - **08 CarPlay** — unchanged, still blocked: `install-carplay-simulator.sh`
->   builds and installs, but the profile-signed binary fails to spawn
->   (`FBSOpenApplicationServiceErrorDomain` code 3, "launchd job spawn failed"); the
->   ad-hoc fallback launches with empty entitlements, and
->   `doctor-carplay-simulator.sh` then reports "installed app is missing CarPlay
->   entitlement". A simulator cannot exec a binary carrying
->   `com.apple.developer.carplay-*`, so this needs a physical device / CarPlay unit
->   or a screenshot from one.
-> - **iPad 13"** — not a composition problem: `ipad-map.png` itself shows the
->   full-height "Places" drawer empty below Home / Work / Add Place, so
->   recomposing cannot fix the card. Either capture a screen that fills an iPad
->   frame (navigation HUD, place details, regions) or fix the iPad panel layout
->   first.
-
----
+1. **Deploy the site.** `/support/` returns 404 on the live host because
+   `netlify-deploy/` has not been published (Netlify site
+   `b8ffe326-8d35-45ec-b326-fd689a539a2a`; no CLI, token or CI workflow in the
+   repo). Until then `verify_listing` fails. Then point the apex at it: the apex
+   still answers with a Porkbun parking page / TLS failure.
+2. **iPad 13" screenshots** — 1 of the 3 required cards exists
+   (`screenshots/out/ipad-01-explore.png`). iPad is enabled
+   (`supportsTablet: true`), so App Store Connect will not accept the listing
+   without them. Instructions below.
+3. **CarPlay card** (`screenshots/out/08-carplay.png`) — advertised in the
+   description and release notes; no capture exists. Either capture it or drop
+   the CarPlay sentence from the listing.
+4. **Rebuild from the fixed tree.** The plugin fix and `app.json` changes only
+   take effect after `expo prebuild` + a new archive; build 513 predates them.
+   Run `fastlane ios verify_release_artifact` after the next export and expect it
+   to pass.
+5. **Live Activities.** `app.json` registers `./plugins/withLiveActivities` and the
+   JS has an activities surface, but `ios/` contains no widget extension target,
+   so nothing can appear on the Lock Screen. Either add the extension or drop
+   `NSSupportsLiveActivities`/the JS surface.
+6. **Associated Domains capability** in the Apple Developer portal — the
+   entitlement and AASA are live and the shipped profile already carries it, but
+   confirm the capability is enabled on the identifier.
+7. **Google Street View exposure.** `src/services/imagery/streetlevelService.ts`
+   reaches Google's internal `streetlevel` endpoint with no API key and a spoofed
+   browser UA, default-on. That is a 5.2.1 / content-rights risk independent of
+   the privacy answers. Decide: license the API, or make it opt-in and documented.
+8. **Legal review** of the policy and terms (the terms still have no
+   governing-law clause), and the **App Privacy questionnaire**, age rating and
+   content-rights answers entered in App Store Connect by hand.
+9. **Submit** — `fastlane ios release` only uploads (`submit_for_review: false`,
+   `automatic_release: false`, `skip_metadata: true`, `skip_screenshots: true`).
+   Submission is manual.
 
 ## Detailed instructions
 
-### 1. CarPlay card (screenshots/out/08-carplay.png)
+### 1. Build and submit
 
-1. Resolve SPM packages (done already if you followed the earlier fix) and run
-   the CarPlay simulator install:
-   ```bash
-   sh scripts/install-carplay-simulator.sh      # or: pnpm carplay:sim
-   ```
-   The build needs the `com.apple.developer.carplay-maps` entitlement; without a
-   CarPlay provisioning profile the script falls back to ad-hoc signing and may
-   strip it (see task 5 for enabling capabilities).
-2. Capture the CarPlay view and save it to `screenshots/raw/carplay.png`
-   (any resolution; the compositor scales it into the device frame).
-3. Re-render:
-   ```bash
-   python3 screenshots/compose.py        # writes 08-carplay.png
-   python3 screenshots/contact_sheet.py  # refresh preview
-   ```
+1. Confirm `.env` has `APP_STORE_CONNECT_KEY_ID`, `..._ISSUER_ID`,
+   `..._KEY_PATH` and signing is available (`match` or `SKIP_MATCH=1`).
+2. `pnpm prebuild` if `app.json`/plugins changed (regenerates `ios/`), then
+   `pnpm ios:pods`.
+3. `pnpm ios:release` — runs lint, typecheck, the full test suite,
+   `verify_listing`, the archive, `verify_release_artifact` and the upload.
+4. In App Store Connect: add the screenshots that `verify_listing` lists as
+   missing, paste review notes, complete App Privacy + age rating + content
+   rights, then **Submit for Review**.
+
+Version truth: `app.json` `version` is authoritative (`1.0`);
+`ios/PolarisMaps/Info.plist` is generated and `fastlane` warns on drift. Build
+numbers come from `scripts/next-build-number.mjs` (max of ASC and local) — use
+that script rather than `latest_testflight_build_number + 1` if you bump by hand.
 
 ### 2. iPad 13" screenshots (required)
-
-`app.json` sets `ios.supportsTablet: true`, so App Store Connect requires iPad
-screenshots (2064×2752 for iPad Pro 13").
 
 1. Install the simulator build on an iPad simulator and capture dark-mode screens:
    ```bash
@@ -119,89 +125,32 @@ screenshots (2064×2752 for iPad Pro 13").
    xcrun simctl install "$IPAD" "$APP"
    xcrun simctl ui "$IPAD" appearance dark
    xcrun simctl status_bar "$IPAD" override --time "09:41" --batteryState charged --batteryLevel 100
-   # capture:  xcrun simctl io "$IPAD" screenshot --type=png screenshots/raw/ipad-<name>.png
+   xcrun simctl io "$IPAD" screenshot --type=png screenshots/raw/ipad-<name>.png
    ```
-2. Drop the raw capture in `screenshots/raw/` and add it to `IPAD_CARDS` in
-   `screenshots/compose.py` (2064×2752 canvas + iPad frame, same card style),
-   then run `python3 screenshots/compose.py`.
-3. Pick a screen that fills the frame. The idle map does not: the "Places"
-   drawer is full-height on iPad and empty below Home / Work / Add Place (see
-   `screenshots/raw/ipad-map.png`), which is what made `ipad-01-explore.png`
-   look unfinished. Navigation, place details or the regions list work better.
+2. Add each raw capture to `IPAD_CARDS` in `screenshots/compose.py` (2064×2752
+   canvas, same card style), then `python3 screenshots/compose.py` (needs Pillow)
+   and `python3 screenshots/contact_sheet.py`.
+3. Pick screens that fill the frame. The idle map does not: on iPad the "Places"
+   drawer is full-height and empty below Home / Work / Add Place, which is what
+   makes `ipad-01-explore.png` look unfinished. Navigation, place details or the
+   regions list work better.
+4. Re-run `node scripts/check-listing-assets.mjs` until the iPad slot passes.
 
-### 3. Enter App Privacy answers in App Store Connect
+### 3. Enter App Privacy answers
 
-1. App Store Connect → your app → **App Privacy** → **Edit**.
-2. Apply the answers from `docs/app-store-privacy-answers.md`:
-   - Collected: **Precise Location** (not linked), **Photos or Videos** (linked),
-     **Other User Content** (linked), **User ID** (linked) — all App Functionality.
-   - Tracking: **No**.
-3. Point the **Privacy Policy URL** at `https://polarismaps.app/privacy/`.
+Follow `docs/app-store-privacy-answers.md` verbatim: Precise Location _linked_,
+Photos/Videos _linked_, Other User Content _linked_, User ID _linked_, Search
+History _not linked_, Audio Data _not linked_, tracking **No**. Privacy Policy
+URL `https://app.polarismaps.app/privacy/`, Support URL
+`https://app.polarismaps.app/support/`.
 
-### 4. Legal review of policy + terms
+### 4. Evidence to keep for the submission record
 
-The placeholders are filled and the pages are redeployed: last updated
-**October 18, 2026**, contact **support@polarismaps.app** (rendered as a
-`mailto:` link), copyright **2026 Andrew Ghobrial**.
+- `pnpm test` output (suite + test counts) on the submitted commit.
+- `fastlane verify_listing` output (URL + slot checks green).
+- `fastlane verify_release_artifact` output on the uploaded IPA.
+- App Store Connect build number and upload timestamp, plus a screenshot of the
+  submitted-for-review state.
 
-Remaining: have the privacy policy and terms reviewed. In particular, the
-Terms currently have **no governing-law/jurisdiction clause**, and the policy
-should be checked against actual data practices before launch.
-
-### 5. Associated Domains capability + profile + entitlement
-
-Source and hosting are ready; only the Apple-side steps remain.
-
-1. Apple Developer → Certificates, Identifiers & Profiles → **Identifiers** →
-   `com.polarismaps.app` → enable **Associated Domains** → Save.
-2. **Profiles** → the App Store profile for the app → **Edit** → regenerate →
-   download; replace `AppStore_com.polarismaps.app.mobileprovision` (or let Xcode
-   manage signing).
-3. Apply the entitlement — either run `npx expo prebuild` (runs the
-   `withUniversalLinks` plugin) or add to
-   `ios/PolarisMaps/PolarisMaps.entitlements`:
-   ```xml
-   <key>com.apple.developer.associated-domains</key>
-   <array><string>applinks:app.polarismaps.app</string></array>
-   ```
-4. Confirm the AASA is live:
-   `https://app.polarismaps.app/.well-known/apple-app-site-association` → 200
-   `application/json` (already verified).
-
-> **Verified (Oct 29, 2026):** no manual profile download is needed. An archive +
-> `-exportArchive` with `-allowProvisioningUpdates` and the ASC API key produced an
-> IPA signed by `Apple Distribution: Andrew Ghobrial (XTXZ3CYRPX)` using
-> `iOS Team Store Provisioning Profile: com.polarismaps.app`, with
-> `get-task-allow=false` and `beta-reports-active=true`. The shipped entitlements
-> include `applinks:app.polarismaps.app` and `com.apple.developer.carplay-maps`.
-> The stale profile in `~/Library/MobileDevice/Provisioning Profiles` and the
-> repo-root `AppStore_com.polarismaps.app.mobileprovision` are unused by the lane
-> and can stay as-is.
-
-### 6. Build and submit
-
-1. Confirm `.env` has `APP_STORE_CONNECT_KEY_ID`, `..._ISSUER_ID`, `..._KEY_PATH`
-   (present) and that signing is available (`match` or `SKIP_MATCH=1`).
-2. Optionally confirm the version: `app.json` `version` is the source of truth
-   (`1.0`); the shipped `CFBundleShortVersionString` lives in
-   `ios/PolarisMaps/Info.plist` and is hard-coded — `fastlane ios release` warns
-   on drift.
-3. Run:
-   ```bash
-   pnpm ios:release          # fastlane ios release — uploads to App Store Connect
-   ```
-4. In App Store Connect: select the build, add release notes, complete App
-   Privacy + listing metadata, then **Submit for Review** (manual).
-
-### 7. Housekeeping
-
-The CarPlay add-stop work is committed (`e01e939`). The only uncommitted files
-left are build-generated and exempt from the release lane's dirty check:
-`ios/PolarisMaps/Info.plist` (build number 342 → 350), `ios/Podfile.lock`,
-`ios/Pods/`, and the two generated `Pods-PolarisMaps.*.xcconfig` files. The lane
-rewrites these itself, so they do not block archiving.
-
-Note: `pnpm` is currently a dangling symlink in the local shell
-(`/opt/homebrew/bin/pnpm`), so `pnpm check`, `pnpm ios:release` and the
-pre-commit hook cannot run until it is reinstalled (`brew reinstall pnpm` or
-enable corepack). The Nov 2 gate was run directly from `node_modules/.bin`.
+Without those, a submission claim is unverified — the lane uploads, it does not
+prove review readiness.

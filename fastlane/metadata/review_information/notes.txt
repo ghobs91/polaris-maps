@@ -1,21 +1,33 @@
-Polaris Maps is a peer-to-peer maps app. Basic navigation, search and offline
-maps work without any account. No login is required to review the app.
+Polaris Maps is a peer-to-peer maps app. Navigation, search and offline maps
+work without any account. No login is required to review the app.
 
 Notes for review:
-- Location permission powers on-device navigation. "Traffic Telemetry" is an
-  optional, default-on setting that contributes anonymised speed probes to a
-  peer-to-peer network; it can be turned off in Settings → Privacy. Probes use a
-  random ID that rotates hourly and contain no account or device identifier.
+- Location permission powers on-device navigation and background guidance.
+  Spoken voice guidance continues while the screen is locked, which is why the
+  audio background mode is declared (AVAudioSession playback + voicePrompt).
+  "Traffic Telemetry" is an optional, default-on setting that publishes speed
+  probes so nearby devices can estimate traffic; it can be turned off in
+  Settings → Privacy. Probes carry a coarse geohash cell, speed, bearing and
+  timestamp, and are signed with a per-install keypair stored in the keychain.
+  They contain no name, email or account, and no advertising identifier.
 - The peer-to-peer mesh only connects when other devices are nearby. With a
-  single device, the app falls back to open traffic feeds, saved history, and an
-  optional TomTom seed. Traffic and transit features degrade gracefully offline.
-- Camera/photo access is used only for community street-level imagery and review
-  photos. Street imagery is on by default after onboarding and can be turned off
-  in Settings → Privacy; review photo sharing is opt-in.
-- Bluesky (AT Protocol) sign-in is only used to post place reviews; OpenStreetMap
-  sign-in is only used to submit map edits. Neither is required for the rest of
-  the app.
+  single device the app falls back to open traffic feeds, saved history and an
+  optional TomTom seed. Traffic and transit degrade gracefully offline.
+- Camera access is used only for community street-level imagery, uploaded to
+  Mapillary, which blurs faces and licence plates on its servers; imagery
+  sharing is a setting and can be turned off before any capture.
+- Place reviews are published to Mangrove Reviews (community-run, public),
+  signed with a device-held key. Every review has Report and Block reviewer
+  actions, objectionable text is filtered, and Settings → Privacy lists blocked
+  reviewers. UGC policy and contact: https://app.polarismaps.app/support/
+- Bluesky sign-in is only used for optional AT Protocol account linking; it is
+  not required to read or write reviews. OpenStreetMap sign-in is only used to
+  submit map edits.
+- Settings → Privacy → "Delete my data" deletes local data (settings, lists,
+  local reviews and photos, search history, incidents, dashcam and capture
+  files) and revokes the Bluesky session.
 - No advertising or analytics SDKs are included.
 
-Map data is © OpenStreetMap contributors (ODbL). Full details in
-Settings → About and at https://polarismaps.app/privacy/.
+Map data is © OpenStreetMap contributors (ODbL). Privacy policy:
+https://app.polarismaps.app/privacy/ — support:
+https://app.polarismaps.app/support/

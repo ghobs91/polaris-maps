@@ -17,19 +17,28 @@
 export const OPENFREEMAP_USER_AGENT = 'PolarisMaps/1.0 (+https://app.polarismaps.app)';
 
 /**
- * The public site: landing page, privacy policy, terms.
+ * The public site: landing page, privacy policy, terms, support.
  *
- * The apex is the canonical host — every canonical URL, the App Store listing
- * and the policy pages themselves say `polarismaps.app`. `app.polarismaps.app`
- * still serves the same Netlify deployment, but it is the *app* host: universal
- * links (`applinks:app.polarismaps.app`), the AT Protocol OAuth client id and
- * the Mapillary callback are bound to it and must not move to the apex.
+ * `app.polarismaps.app` is the canonical host. The deployment also answers on
+ * the apex, but the apex DNS is parked (measured 2026-12-02: TLS handshake
+ * failure, A records at 207.207.210.107/.229), so every URL the app or the App
+ * Store listing hands to a user must use the host that actually resolves. The
+ * app host is also where universal links (`applinks:app.polarismaps.app`), the
+ * AT Protocol OAuth client id and the Mapillary callback are bound — moving
+ * these to the apex would break sign-in. If the apex is ever pointed at the
+ * same deployment, add a redirect there rather than changing these constants.
  */
-export const SITE_BASE_URL = 'https://polarismaps.app';
+export const SITE_BASE_URL = 'https://app.polarismaps.app';
 
 /** Store-facing legal pages. Trailing slash: Netlify 301s `/privacy` to it. */
 export const PRIVACY_POLICY_URL = `${SITE_BASE_URL}/privacy/`;
 export const TERMS_OF_SERVICE_URL = `${SITE_BASE_URL}/terms/`;
+
+/** Support / contact page required by App Store Review Guideline 1.2. */
+export const SUPPORT_URL = `${SITE_BASE_URL}/support/`;
+
+/** Human mailbox behind the support page (also the data-request address). */
+export const SUPPORT_EMAIL = 'support@polarismaps.app';
 
 /** OpenFreeMap MapLibre style URL — global vector tiles, no download needed. */
 export const OPENFREEMAP_STYLE_URL = 'https://tiles.openfreemap.org/styles/liberty';
