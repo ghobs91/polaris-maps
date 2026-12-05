@@ -260,20 +260,26 @@ CARDS = [
         "icon": "download",
     },
     {
+        # A CarPlay display capture is already the artefact App Store Connect
+        # wants (1920x720). Composing it into a 1320x2868 phone card would crop
+        # the guidance UI and upscale it, so this card is copied verbatim.
         "out": "08-carplay.png",
         "raw": os.path.join(RAW, "carplay.png"),
-        "title": "CarPlay\nready",
-        "icon": "car",
+        "passthrough": True,
     },
 ]
 
 if __name__ == "__main__":
     rendered = []
     for c in CARDS:
-        if os.path.exists(c["raw"]):
-            rendered.append(compose(c))
-        else:
+        if not os.path.exists(c["raw"]):
             print("MISSING", c["raw"])
+        elif c.get("passthrough"):
+            target = os.path.join(OUT, c["out"])
+            Image.open(c["raw"]).convert("RGB").save(target)
+            print("COPIED", c["raw"], "→", c["out"])
+        else:
+            rendered.append(compose(c))
     for c in IPAD_CARDS:
         if os.path.exists(c["raw"]):
             compose_ipad(c)
