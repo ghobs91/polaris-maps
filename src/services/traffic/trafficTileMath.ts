@@ -28,13 +28,35 @@ export const MAX_TRAFFIC_TILE_ZOOM = 14;
 /**
  * Seed zoom for a map zoom.
  *
- * `Math.floor`, not `Math.round`: MapLibre requests the tile at
- * `floor(zoom)`, so rounding 13.6 up to 14 seeds a level the map never asks
- * for and leaves the z13 requests unanswered.
+ * Kept for callers that want the plain `floor(zoom)` level. MapLibre does NOT
+ * ask for this level for the traffic raster — use
+ * `trafficRasterCoverZoom` for anything that has to answer the source.
  */
 export function clampTrafficZoom(zoom: number): number {
   if (!Number.isFinite(zoom)) return MAX_TRAFFIC_TILE_ZOOM;
   return Math.max(MIN_TRAFFIC_TILE_ZOOM, Math.min(MAX_TRAFFIC_TILE_ZOOM, Math.floor(zoom)));
+}
+
+/** Pixel size declared on the traffic `RasterSource` (`tileSize={256}`). */
+export const TRAFFIC_RASTER_TILE_SIZE = 256;
+
+/**
+ * Zoom MapLibre actually requests tiles at for the traffic raster.
+ *
+ * MapLibre covers a raster source at
+ * `round(zoom + log2(512 / tileSize))` — with the 256 px tiles TomTom serves
+ * that is `round(zoom + 1)`, one level deeper than the map zoom. Measured on a
+ * simulator: a z11.6 view requested z13 tiles, a z12.5 view requested z14.
+ *
+ * Seeding `floor(zoom)` instead (the old behaviour) always answered with a
+ * 1-2 level coarser ancestor, which MapLibre magnifies and interpolates —
+ * TomTom's 3 px strokes were then painted as ~4 device-px-per-texel soft
+ * bands that bleed off the road instead of sitting on it.
+ */
+export function trafficRasterCoverZoom(zoom: number): number {
+  if (!Number.isFinite(zoom)) return MAX_TRAFFIC_TILE_ZOOM;
+  const cover = Math.round(zoom + Math.log2(512 / TRAFFIC_RASTER_TILE_SIZE));
+  return Math.max(MIN_TRAFFIC_TILE_ZOOM, Math.min(MAX_TRAFFIC_TILE_ZOOM, cover));
 }
 
 /**
@@ -49,16 +71,22 @@ export function tilesForViewport(
   screenWidth: number,
   screenHeight: number,
 ): TileKey[] {
-  const z = clampTrafficZoom(zoom);
+  const z = trafficRasterCoverZoom(zoom);
 
   const n = Math.pow(2, z);
   const centerX = ((centerLng + 180) / 360) * n;
   const latRad = (centerLat * Math.PI) / 180;
   const centerY = ((1 - Math.log(Math.tan(latRad) + 1 / Math.cos(latRad)) / Math.PI) / 2) * n;
 
-  // Visible span in tile units: screen pixels → 256px tiles.
-  const tilesX = Math.ceil(screenWidth / 256) + 1;
-  const tilesY = Math.ceil(screenHeight / 256) + 1;
+  // Visible span in tile units. A tile at zoom `z` covers
+  // `TRAFFIC_RASTER_TILE_SIZE * 2^(zoom - z)` screen points, so the span has to
+  // be scaled by that factor — the cover zoom is generally not the map zoom,
+  // and computing it as `screenWidth / 256` over-fetches at coarse zooms and
+  // under-fetches (leaving unpainted edges) at fine ones.
+  const tileScreenPx =
+    TRAFFIC_RASTER_TILE_SIZE * Math.pow(2, (Number.isFinite(zoom) ? zoom : z) - z);
+  const tilesX = Math.ceil(screenWidth / tileScreenPx) + 1;
+  const tilesY = Math.ceil(screenHeight / tileScreenPx) + 1;
 
   const minX = Math.max(0, Math.floor(centerX - tilesX / 2));
   const maxX = Math.min(n - 1, Math.ceil(centerX + tilesX / 2));
