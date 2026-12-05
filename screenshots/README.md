@@ -53,7 +53,10 @@ Live traffic (crowd-sourced) · Every mode, one trip (transit) · Satellite imag
 route, right now (navigation) · Rich details, without the clutter (place details)
 · Download offline maps (North America → United States expanded).
 
-**Pending:** CarPlay card (`08-carplay.png`) — needs a CarPlay view capture.
+**CarPlay** card: `08-carplay.png`, 1920x720 (the size App Store Connect accepts
+for CarPlay), cropped from `raw/carplay.png` — a live guidance screen with the
+maneuver banner, arrival bar and the app carousel. `scripts/check-listing-assets.mjs`
+fails the listing when this slot is empty.
 
 Raw sources live in `screenshots/raw/` (gitignored): `live-traffic.png`,
 `transit.png`, `satellite.png`, `street-level.png`, `navigation.png`,

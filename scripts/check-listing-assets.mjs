@@ -49,6 +49,8 @@ const REQUIRED = [
 // Exact sizes App Store Connect accepts, per display slot.
 const SHOT_SLOTS = [
   { name: 'iPhone 6.9"', width: 1320, height: 2868, minimum: 3, label: 'iphone-6.9' },
+  // CarPlay guidance screens are only accepted at 1920x720 (and 800x480).
+  { name: 'CarPlay', width: 1920, height: 720, minimum: 1, label: 'carplay' },
   { name: 'iPad 13"', width: 2064, height: 2752, minimum: 3, label: 'ipad-13' },
 ];
 

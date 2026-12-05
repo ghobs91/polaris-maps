@@ -61,22 +61,27 @@ everything in "Remaining" was not, and is labelled as such.
 
 ### Remaining (needs a human with access; not done here)
 
-1. **Deploy the site.** `/support/` returns 404 on the live host because
-   `netlify-deploy/` has not been published (Netlify site
-   `b8ffe326-8d35-45ec-b326-fd689a539a2a`; no CLI, token or CI workflow in the
-   repo). Until then `verify_listing` fails. Then point the apex at it: the apex
-   still answers with a Porkbun parking page / TLS failure.
+1. **Point the apex at the site.** The site is deployed (`netlify deploy --prod`
+   from `netlify-deploy/`, 2026-12-04): `/`, `/privacy/`, `/terms/`, `/support/`,
+   `/sitemap.xml`, the AASA and the OAuth client metadata all answer 200 on
+   `app.polarismaps.app`. The apex `polarismaps.app` still answers with a Porkbun
+   parking page / TLS failure, so `SITE_BASE_URL` stays on the app host until DNS
+   redirects.
 2. **iPad 13" screenshots** — 1 of the 3 required cards exists
    (`screenshots/out/ipad-01-explore.png`). iPad is enabled
    (`supportsTablet: true`), so App Store Connect will not accept the listing
    without them. Instructions below.
-3. **CarPlay card** (`screenshots/out/08-carplay.png`) — advertised in the
-   description and release notes; no capture exists. Either capture it or drop
-   the CarPlay sentence from the listing.
-4. **Rebuild from the fixed tree.** The plugin fix and `app.json` changes only
-   take effect after `expo prebuild` + a new archive; build 513 predates them.
-   Run `fastlane ios verify_release_artifact` after the next export and expect it
-   to pass.
+3. **CarPlay card** — captured: `screenshots/raw/carplay.png` (1920x720, active
+   guidance with the maneuver banner, arrival bar and carousel) and copied to
+   `screenshots/out/08-carplay.png`. `scripts/check-listing-assets.mjs` now
+   enforces the 1920x720 CarPlay slot.
+4. **Rebuild from the fixed tree.** Done for the simulator: `expo prebuild
+--clean` runs green (entitlements carry the iCloud container, the privacy
+   manifest is generated from `app.json` with 6 types, ATS keeps only local
+   networking, the Live Activity extension has its own Sources phase) and a
+   Release simulator build succeeds and runs. A **device** archive is still
+   needed: `fastlane ios release` stops at `verify_release_artifact` unless the
+   exported IPA carries those entitlements, so re-run it after the next export.
 5. **Live Activities.** `app.json` registers `./plugins/withLiveActivities` and the
    JS has an activities surface, but `ios/` contains no widget extension target,
    so nothing can appear on the Lock Screen. Either add the extension or drop
