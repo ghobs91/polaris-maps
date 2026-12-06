@@ -114,7 +114,7 @@ if (!existsSync(shotsDir)) {
   }
 
   const stray = sizes.filter(
-    (s) => !SHOT_SLOTS.some((slot) => slot.width === s.width && slot.height === s.height),
+    (s) => !SHOT_SLOTS.some((slot) => slot.width === s.width && slot.height === slot.height),
   );
   if (stray.length > 0) {
     problems.push(
@@ -122,6 +122,23 @@ if (!existsSync(shotsDir)) {
         .map((s) => `${s.name} (${s.width}×${s.height})`)
         .join(', ')}`,
     );
+  }
+
+  // The per-slot folders are dragged into App Store Connect whole, so a single
+  // off-by-a-few-pixels downscale there rejects the entire upload.
+  for (const dir of readdirSync(shotsDir).filter((name) => name.startsWith('iphone-'))) {
+    const [width, height] = dir.replace('iphone-', '').split('x').map(Number);
+    const wrong = readdirSync(join(shotsDir, dir))
+      .filter((name) => name.endsWith('.png'))
+      .map((name) => ({ name, ...(pngSize(join(shotsDir, dir, name)) ?? {}) }))
+      .filter((s) => s.width !== width || s.height !== height);
+    if (wrong.length > 0) {
+      problems.push(
+        `${dir}: ${wrong.length} file(s) are not ${width}×${height}: ${wrong
+          .map((s) => `${s.name} (${s.width}×${s.height})`)
+          .join(', ')}`,
+      );
+    }
   }
 }
 
