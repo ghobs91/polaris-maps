@@ -164,7 +164,7 @@ export function observationsFromSegments(
     let speedSum = 0;
     let speedWeight = 0;
     let ratioSum = 0;
-    let confidenceSum = 0;
+    let ratioWeight = 0;
     let freeFlowMax = 0;
     for (const s of cellSegments) {
       const w = Math.max(0.05, s.confidence);
@@ -176,14 +176,19 @@ export function observationsFromSegments(
         speedSum += s.currentSpeedMph * w;
         speedWeight += w;
       }
-      ratioSum += s.congestionRatio * w;
-      confidenceSum += w;
+      // Same trap for the ratio: `congestionRatio: 0` now means "not known",
+      // so a peer that only reports a measured speed must not drag the cell
+      // average down to "gridlock" by voting zero.
+      if (s.congestionRatio > 0) {
+        ratioSum += s.congestionRatio * w;
+        ratioWeight += w;
+      }
       freeFlowMax = Math.max(freeFlowMax, s.freeFlowSpeedMph);
     }
     out.set(cell, {
       geohash5: cell,
       avgSpeedMph: speedWeight > 0 ? speedSum / speedWeight : 0,
-      avgCongestionRatio: confidenceSum > 0 ? ratioSum / confidenceSum : 1,
+      avgCongestionRatio: ratioWeight > 0 ? ratioSum / ratioWeight : 1,
       freeFlowSpeedMph: freeFlowMax,
     });
   }

@@ -543,31 +543,43 @@ export function calculateTrafficETA(
     // - If it only has a congestionRatio (tile sampler), derive speed from the
     //   route segment's free-flow speed × congestionRatio.
     // - Otherwise fall back to free-flow.
-    let currentSpeedMph = 0;
-    let baselineFreeFlow = seg.freeFlowSpeedMph;
+    // The baseline every price on this segment is measured against is the
+    // router's own free-flow speed for it — the same speed the free-flow total
+    // uses, so the two can never be compared against different roads. A reading
+    // that carries a real free-flow speed (a provider measuring the road) may
+    // raise it, which is how a motorway stops being priced at the router's
+    // 30 mph default; a reading that only knows "traffic" cannot:
+    // `convertP2PToNormalized` reports 0 so the router's speed stands.
+    let baselineFreeFlow = seg.freeFlowSpeedMph > 0 ? seg.freeFlowSpeedMph : DEFAULT_FREE_FLOW_MPH;
+    if (matched && matched.freeFlowSpeedMph > baselineFreeFlow) {
+      baselineFreeFlow = matched.freeFlowSpeedMph;
+    }
 
+    let currentSpeedMph = 0;
     if (matched) {
       if (matched.currentSpeedMph > 0) {
         currentSpeedMph = matched.currentSpeedMph;
       } else if (matched.congestionRatio > 0) {
-        currentSpeedMph = seg.freeFlowSpeedMph * matched.congestionRatio;
-      }
-      if (matched.freeFlowSpeedMph > 0) {
-        baselineFreeFlow = matched.freeFlowSpeedMph;
+        currentSpeedMph = baselineFreeFlow * matched.congestionRatio;
       }
     }
 
     if (currentSpeedMph > 0) {
-      // Floor implausible live speeds against the segment's own free flow so a
-      // single bad reading cannot multiply this segment's time without bound.
-      const freeFlowMph = seg.freeFlowSpeedMph > 0 ? seg.freeFlowSpeedMph : DEFAULT_FREE_FLOW_MPH;
-      currentSpeedMph = Math.max(currentSpeedMph, freeFlowMph * MIN_LIVE_SPEED_FRACTION);
+      // Traffic is delay: a reading may slow this segment, never speed it up.
+      // Applied verbatim, a 45 mph probe reading on a 27 mph road priced 2.9 mi
+      // at 3.9 min against 10.6 min of free flow — the reported "4 min for
+      // 3 mi". The lower bound stays so one bad reading cannot multiply the
+      // segment's time without limit either.
+      currentSpeedMph = Math.min(
+        Math.max(currentSpeedMph, baselineFreeFlow * MIN_LIVE_SPEED_FRACTION),
+        baselineFreeFlow,
+      );
 
       totalSeconds += seg.distanceMeters / (currentSpeedMph * 0.44704);
       freeFlowTotalSeconds += seg.distanceMeters / (baselineFreeFlow * 0.44704);
       matchedCount++;
     } else {
-      const freeFlowSeconds = seg.distanceMeters / (seg.freeFlowSpeedMph * 0.44704);
+      const freeFlowSeconds = seg.distanceMeters / (baselineFreeFlow * 0.44704);
       totalSeconds += freeFlowSeconds;
       freeFlowTotalSeconds += freeFlowSeconds;
     }

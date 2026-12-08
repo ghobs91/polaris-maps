@@ -59,6 +59,26 @@ describe('convertP2PToNormalized', () => {
     const resultMany = convertP2PToNormalized(p2pMany);
     expect(resultMany.confidence).toBe(0.7); // min(1, 10/5) * 0.7 = 1.0 * 0.7
   });
+
+  it('reports no free-flow speed, only the measured speed and a nominal ratio', () => {
+    // A peer knows the speed it drove, not the road's free flow. The old 30 mph
+    // default re-based every segment it touched: it shrank the free-flow
+    // reference on a 9 mph ramp and made a 45 mph probe read as "fast" on a
+    // 50 mph road. `etaCalculator` reads 0 as "keep the route's own speed".
+    const p2p: AggregatedTrafficState = {
+      segmentId: 'dr5regy',
+      avgSpeedMph: 45,
+      sampleCount: 6,
+      congestionLevel: 'free',
+      lastUpdated: 1710000000,
+    };
+    const result = convertP2PToNormalized(p2p);
+    expect(result.currentSpeedMph).toBe(45);
+    expect(result.freeFlowSpeedMph).toBe(0);
+    // Nominal secondary baseline (30 mph), clamped — used for colour and coarse
+    // cells only, never by the ETA.
+    expect(result.congestionRatio).toBe(1);
+  });
 });
 
 describe('mergeTrafficSources', () => {

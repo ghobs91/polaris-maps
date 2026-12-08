@@ -28,17 +28,23 @@ function firstCoord(seg: NormalizedTrafficSegment): [number, number] {
  */
 export function convertP2PToNormalized(state: AggregatedTrafficState): NormalizedTrafficSegment {
   const centroid = geohashDecode(state.segmentId);
-  const freeFlowSpeedMph = ROAD_CLASS_SPEEDS.secondary; // default 30 mph
   const confidence = Math.min(1.0, state.sampleCount / 5) * 0.7;
-  const ratio =
-    freeFlowSpeedMph > 0 ? Math.min(1, Math.max(0, state.avgSpeedMph / freeFlowSpeedMph)) : 0;
 
   return {
     id: `p2p:${state.segmentId}`,
     coordinates: [[centroid.lng, centroid.lat]],
     currentSpeedMph: state.avgSpeedMph,
-    freeFlowSpeedMph,
-    congestionRatio: ratio,
+    // Unknown, not "30 mph". A peer reports a *measured* speed; it has no idea
+    // what the road's free flow is. Claiming the secondary-road default let a
+    // parkway segment (router free flow ~48 mph) be re-based to 30 and a 9 mph
+    // ramp be re-based to 30, shrinking the ETA in both directions. 0 means
+    // "use the route's own free-flow speed" in `src/utils/etaCalculator.ts`.
+    freeFlowSpeedMph: 0,
+    // Kept, because route colouring and coarse geohash5 cells still need a
+    // relative signal. It is measured against the nominal secondary baseline,
+    // so it under-states congestion on faster roads — the ETA itself never
+    // reads it (a P2P row always carries a speed).
+    congestionRatio: Math.min(1, Math.max(0, state.avgSpeedMph / ROAD_CLASS_SPEEDS.secondary)),
     confidence,
     source: 'p2p',
     timestamp: state.lastUpdated,

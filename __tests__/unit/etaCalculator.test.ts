@@ -237,6 +237,34 @@ describe('calculateTrafficETA', () => {
     expect(result.totalSeconds).toBeCloseTo(1609 / (35 * 0.44704), 0);
   });
 
+  it('never prices a segment faster than its own free flow, however fast the reading', () => {
+    // The reported bug: a 45 mph probe reading on a 27 mph road turned 2.9 mi of
+    // free flow (10.6 min) into 3.9 min, because a live reading was applied as
+    // an absolute speed. Traffic can add delay; it cannot invent a faster road.
+    const routeSegments: ETARouteSegment[] = [makeRouteSegment(4.84, 52.41, 4.85, 52.42, 1609, 30)];
+    const freeFlowOnly = calculateTrafficETA(routeSegments, []);
+    const fastP2P = calculateTrafficETA(routeSegments, [
+      makeTrafficSegment('p2p:1', [[4.845, 52.415]], 60, 0),
+    ]);
+
+    expect(fastP2P.freeFlowTotalSeconds).toBeCloseTo(freeFlowOnly.freeFlowTotalSeconds, 5);
+    expect(fastP2P.totalSeconds).toBeCloseTo(freeFlowOnly.totalSeconds, 5);
+    expect(fastP2P.totalSeconds).toBeGreaterThanOrEqual(fastP2P.freeFlowTotalSeconds);
+  });
+
+  it("a reading that only knows traffic keeps the route's own free-flow baseline", () => {
+    // P2P rows carry a measured speed and no free flow (0). The route's own
+    // baseline must stand: 60 mph, not a 30 mph default the peer never measured.
+    const routeSegments: ETARouteSegment[] = [makeRouteSegment(4.84, 52.41, 4.85, 52.42, 1609, 60)];
+    const result = calculateTrafficETA(routeSegments, [
+      makeTrafficSegment('p2p:2', [[4.845, 52.415]], 20, 0),
+    ]);
+
+    expect(result.freeFlowTotalSeconds).toBeCloseTo(1609 / (60 * 0.44704), 0);
+    expect(result.totalSeconds).toBeCloseTo(1609 / (20 * 0.44704), 0);
+    expect(result.totalSeconds).toBeGreaterThan(result.freeFlowTotalSeconds * 2);
+  });
+
   it('handles very short segments (<10m)', () => {
     const routeSegments: ETARouteSegment[] = [
       makeRouteSegment(4.84, 52.41, 4.84001, 52.41001, 5, 60),
