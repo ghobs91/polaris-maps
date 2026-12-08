@@ -107,6 +107,7 @@ platform :ios do
     lane_owned = [
       "ios/PolarisMaps/Info.plist",
       "ios/PolarisMaps.xcodeproj/project.pbxproj",
+      "ios/PolarisMapsLiveActivity/Info.plist",
       "ios/Podfile.lock",
       "ios/Pods/",
       "fastlane/README.md",
