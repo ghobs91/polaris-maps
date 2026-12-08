@@ -70,3 +70,44 @@ raw screen each card uses.
 `ios.supportsTablet` is `true`, so an iPad set is required. `compose_ipad()`
 renders the same card style on a 2064×2752 canvas; `IPAD_CARDS` currently has one
 card (`ipad-01-explore.png`) from `raw/ipad-map.png`. Add more entries as needed.
+
+## Store hero images (Header + Search Results)
+
+App Store Connect has two marketing images that are **not** screenshots and fill
+no display slot. They live in `store/` (committed — the raw captures they are
+built from are gitignored, so a fresh clone can only get them from git):
+
+| File                                 | Size      | Where it goes                     |
+| ------------------------------------ | --------- | --------------------------------- |
+| `store/header-5244x2950.png`         | 5244×2950 | Product page **Header**           |
+| `store/search-results-3840x1646.png` | 3840×1646 | **Search Results** (21:9 attempt) |
+| `store/search-results-5244x2950.png` | 5244×2950 | **Search Results** (16:9 attempt) |
+
+**PNG only.** ASC answered the `.jpg` of these slots with `File has an invalid
+extension`, so the pipeline never writes a JPEG and the listing check fails if
+one appears in `store/`.
+
+Two Search Results sizes exist because ASC answered `3840×1646` with
+`File dimensions are invalid` while the Header tab lists that size as valid — the
+slot's real spec was not readable from the form. The layout is sized in `vmin`
+and vertically centred, so the same markup renders correctly at either canvas.
+Upload whichever the form accepts, then delete the other variant.
+
+Regenerate with headless Chrome (system SF Pro does the type, ImageMagick strips
+metadata and re-encodes losslessly as PNG):
+
+```bash
+pnpm store:hero                                   # all three
+node scripts/render-store-hero.mjs --only=search  # both Search Results sizes
+node scripts/render-store-hero.mjs --keep-html    # keeps the composed HTML for inspection
+```
+
+Everything in them is the app's own pixels: `raw/live-traffic.png` for the dark
+traffic map backdrop and the front device, `raw/satellite.png` for the back
+device, `assets/icon.png` for the lockup. The backdrop is cropped above the
+bottom sheet and blurred hard on purpose — a light blur leaves legible street
+names floating behind the wordmark.
+
+`scripts/check-listing-assets.mjs` fails the listing if the Header image is
+missing, if a Search Results image is missing, or if any of them has the wrong
+pixel size (verified: a 1000×429 search card and a stray `.jpg` are both caught).

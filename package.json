@@ -25,6 +25,7 @@
     "test:e2e:android": "detox test --configuration android.emu.release",
     "test:benchmark": "jest --config jest.benchmark.config.js",
     "search:bench": "node scripts/bench-search.mjs",
+    "store:hero": "node scripts/render-store-hero.mjs",
     "packs:verify": "node scripts/verify-pack-origins.mjs",
     "geo:coarse": "node scripts/build-coarse-geocoder.mjs",
     "lint": "eslint . --ext .ts,.tsx",

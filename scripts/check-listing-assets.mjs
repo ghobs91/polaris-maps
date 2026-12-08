@@ -24,6 +24,7 @@ const root = join(dirname(fileURLToPath(import.meta.url)), '..');
 const metadataDir = join(root, 'fastlane', 'metadata', 'en-US');
 const reviewDir = join(root, 'fastlane', 'metadata', 'review_information');
 const shotsDir = join(root, 'screenshots', 'out');
+const storeDir = join(root, 'screenshots', 'store');
 const offline = process.argv.includes('--offline');
 
 const LIMITS = {
@@ -52,6 +53,35 @@ const SHOT_SLOTS = [
   // CarPlay guidance screens are only accepted at 1920x720 (and 800x480).
   { name: 'CarPlay', width: 1920, height: 720, minimum: 1, label: 'carplay' },
   { name: 'iPad 13"', width: 2064, height: 2752, minimum: 3, label: 'ipad-13' },
+];
+
+// App Store Connect's Header and Search Results images are not screenshots and
+// fill no display slot, but they are dimension-checked just as strictly.
+const HERO_ASSETS = [
+  // PNG only: ASC rejected the .jpg of these slots with "File has an invalid
+  // extension", so the guard checks the exact filenames that are accepted.
+  {
+    file: 'header-5244x2950.png',
+    width: 5244,
+    height: 2950,
+    label: 'Header (16:9)',
+    required: true,
+  },
+  // ASC also answered 3840x1646 in the Search Results slot with "File
+  // dimensions are invalid", so both candidate sizes are rendered; one of them
+  // is enough to satisfy the check.
+  {
+    file: 'search-results-3840x1646.png',
+    width: 3840,
+    height: 1646,
+    label: 'Search Results (21:9)',
+  },
+  {
+    file: 'search-results-5244x2950.png',
+    width: 5244,
+    height: 2950,
+    label: 'Search Results (16:9)',
+  },
 ];
 
 const problems = [];
@@ -139,6 +169,35 @@ if (!existsSync(shotsDir)) {
           .join(', ')}`,
       );
     }
+  }
+}
+
+// ── store hero assets ───────────────────────────────────────────────────────
+if (!existsSync(storeDir)) {
+  problems.push('screenshots/store is missing — run `node scripts/render-store-hero.mjs`');
+} else {
+  let searchVariants = 0;
+  for (const asset of HERO_ASSETS) {
+    const path = join(storeDir, asset.file);
+    if (!existsSync(path)) {
+      if (asset.required) problems.push(`missing Header image (screenshots/store/${asset.file})`);
+      continue;
+    }
+    if (asset.file.startsWith('search-results-')) searchVariants += 1;
+    const size = pngSize(path);
+    if (!size) problems.push(`screenshots/store/${asset.file} is not a readable PNG`);
+    else if (size.width !== asset.width || size.height !== asset.height) {
+      problems.push(
+        `${asset.label} image is ${size.width}x${size.height}, expected ${asset.width}x${asset.height}`,
+      );
+    } else notes.push(`${asset.label} image: ${size.width}x${size.height}`);
+  }
+  if (searchVariants === 0) {
+    problems.push('no Search Results image (screenshots/store/search-results-*.png)');
+  }
+  // A JPEG in this folder is a real hazard: it is the format ASC rejected.
+  for (const name of readdirSync(storeDir).filter((n) => /\.jpe?g$/i.test(n))) {
+    problems.push(`screenshots/store/${name} is a JPEG — ASC rejects these slots as .jpg`);
   }
 }
 
