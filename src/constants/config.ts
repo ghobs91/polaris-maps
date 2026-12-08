@@ -72,6 +72,22 @@ export const TOMTOM_FLOW_TILES_BASE_URL = 'https://api.tomtom.com/traffic/map/4/
  */
 export const tomtomApiKey: string = process.env.EXPO_PUBLIC_TOMTOM_API_KEY ?? '';
 
+/**
+ * Google Routes API key — set EXPO_PUBLIC_GOOGLE_ROUTES_API_KEY in .env.
+ *
+ * Google's traffic model is the reference this app measures itself against:
+ * it sees far more sources than TomTom, so when a key exists its traffic-aware
+ * route ETA outranks every other provider (TomTom included) and calibrates the
+ * magnitude of the local ETA.
+ *
+ * What a Google answer may be used for is deliberately narrow. Google publishes
+ * no traffic flow we are allowed to render, cache beyond a short window, or
+ * redistribute over the P2P mesh, so a Google ETA is kept in memory for one
+ * refresh cycle, is never written to saved flow, and is never published as a
+ * traffic segment. Without a key the app behaves exactly as before.
+ */
+export const googleRoutesApiKey: string = process.env.EXPO_PUBLIC_GOOGLE_ROUTES_API_KEY ?? '';
+
 /** Debounce delay (ms) for viewport-triggered traffic fetches. */
 export const TRAFFIC_FETCH_DEBOUNCE_MS = 800;
 

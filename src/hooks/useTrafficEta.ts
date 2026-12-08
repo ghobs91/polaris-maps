@@ -2,9 +2,12 @@ import { useEffect, useRef } from 'react';
 import { useNavigationStore } from '../stores/navigationStore';
 import { useTrafficStore } from '../stores/trafficStore';
 import { computeRouteTrafficEta, trafficMatchRatio } from '../utils/etaCalculator';
-import { fetchRouteTrafficEta } from '../services/traffic/tomtomRouteEta';
+import { fetchReferenceRouteEta, referenceScale } from '../services/traffic/routeEtaReference';
+import { isGoogleRoutesConfigured } from '../services/traffic/googleRouteEta';
 
 const ETA_REFRESH_INTERVAL_MS = 60_000;
+/** Rate limit for the paid reference call, independent of the compute loop. */
+const REFERENCE_REFRESH_INTERVAL_MS = 120_000;
 /** Minimum fraction of route segments that must match traffic data before the
  *  local computation is trusted as the primary ETA source. Below this threshold
  *  the TomTom API is used as a fallback. */
@@ -55,6 +58,7 @@ export function useTrafficEta(): void {
   const normalizedSegments = useTrafficStore((s) => s.normalizedSegments);
   const intervalRef = useRef<ReturnType<typeof setInterval> | null>(null);
   const debounceRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const lastReferenceAtRef = useRef(0);
 
   useEffect(() => {
     if (!isNavigating || !activeRoute) {
@@ -66,6 +70,9 @@ export function useTrafficEta(): void {
         clearTimeout(debounceRef.current);
         debounceRef.current = null;
       }
+      // A new trip must ask the reference provider immediately, not inherit the
+      // previous trip's throttle window.
+      lastReferenceAtRef.current = 0;
       return;
     }
 
@@ -97,23 +104,49 @@ export function useTrafficEta(): void {
         );
       }
 
-      // If local traffic coverage is too sparse for a usable estimate,
-      // supplement with the TomTom route API.
-      if (prefersRouteApiEta(matchRatio)) {
-        fetchRouteTrafficEta(route.geometry).then((tomtomResult) => {
-          if (tomtomResult) {
-            const freeFlow = Math.max(
-              tomtomResult.travelTimeSeconds - tomtomResult.trafficDelaySeconds,
-              0,
+      // Ask the reference provider (Google, then TomTom) what this trip really
+      // costs right now. It answers with one duration for the whole route, so
+      // it calibrates the magnitude of the local pricing rather than replacing
+      // the per-segment readings, which are the only thing that knows *where*
+      // the delay is. Throttled separately from the 60 s compute loop because
+      // this call is the paid one.
+      const now = Date.now();
+      if (now - lastReferenceAtRef.current < REFERENCE_REFRESH_INTERVAL_MS) return;
+      lastReferenceAtRef.current = now;
+      const { setTrafficReferenceScale } = useNavigationStore.getState();
+
+      // Without a Google key only TomTom can answer, and TomTom is a cold-start
+      // bridge, not a reference: keep the old rule that it is used only when
+      // local coverage is negligible (below 1 % of segments matched).
+      if (!isGoogleRoutesConfigured() && !prefersRouteApiEta(matchRatio)) return;
+
+      fetchReferenceRouteEta(route.geometry).then((reference) => {
+        if (!reference) return;
+        const freeFlow = Math.max(reference.travelTimeSeconds - reference.trafficDelaySeconds, 0);
+        if (reference.source === 'google') {
+          // Google is the reference point, above every other source: adopt its
+          // trip total outright, floored at the route's own free flow so a
+          // provider artefact cannot produce an ETA faster than an empty road.
+          const total = Math.max(reference.travelTimeSeconds, result.freeFlowTotalSeconds);
+          updateTrafficEta(total, Math.max(freeFlow, result.freeFlowTotalSeconds), 1);
+          setTrafficReferenceScale(referenceScale(total, result.totalSeconds));
+          if (__DEV__) {
+            console.log(
+              `[TrafficEta] google ${(reference.travelTimeSeconds / 60).toFixed(1)}m ` +
+                `(delay ${(reference.trafficDelaySeconds / 60).toFixed(1)}m) vs local ${(
+                  result.totalSeconds / 60
+                ).toFixed(1)}m`,
             );
-            // Prefer TomTom only when local coverage is negligible;
-            // otherwise keep local (it has per-segment detail).
-            if (matchRatio < 0.01) {
-              updateTrafficEta(tomtomResult.travelTimeSeconds, freeFlow, 1);
-            }
           }
-        });
-      }
+          return;
+        }
+        if (matchRatio < 0.01) {
+          updateTrafficEta(reference.travelTimeSeconds, freeFlow, 1);
+          setTrafficReferenceScale(
+            referenceScale(reference.travelTimeSeconds, result.totalSeconds),
+          );
+        }
+      });
     };
 
     // Compute immediately, then periodically

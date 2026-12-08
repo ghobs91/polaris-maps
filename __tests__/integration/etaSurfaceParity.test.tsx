@@ -185,4 +185,35 @@ describe('navigation ETA surfaces agree', () => {
     expect(texts).toContain(formatDuration(Math.round(priced.totalSeconds)));
     expect(texts).not.toContain(formatDuration(nextStop?.etaSeconds ?? 0));
   });
+
+  it('rescales every surface by the reference provider, keeping them in step', () => {
+    // Google's traffic model prices this trip higher than the local readings do.
+    // The readings supply the shape, the reference supplies the magnitude, and
+    // every surface must apply the same factor.
+    useNavigationStore.setState({ trafficReferenceScale: 1.5 } as never);
+    try {
+      const priced = computeRemainingTrafficEta(route, segments, completedMeters);
+      const expected = formatDuration(Math.round(priced.totalSeconds * 1.5));
+
+      const card = render(
+        <EtaDisplay etaSeconds={freeFlowOnly} remainingDistanceMeters={remainingMeters} />,
+      );
+      const feed = render(
+        <NavigationDirectionsFeed
+          route={route}
+          currentStepIndex={0}
+          etaSeconds={freeFlowOnly}
+          remainingDistanceMeters={remainingMeters}
+          destinationName="Destination"
+        />,
+      );
+      const carplay = selectCarPlayEtaSeconds(useNavigationStore.getState());
+
+      expect(durationTexts(card)).toContain(expected);
+      expect(durationTexts(feed)).toContain(expected);
+      expect(Math.round(carplay)).toBe(Math.round(priced.totalSeconds * 1.5));
+    } finally {
+      useNavigationStore.setState({ trafficReferenceScale: null } as never);
+    }
+  });
 });

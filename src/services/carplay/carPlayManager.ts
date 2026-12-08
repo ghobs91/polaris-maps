@@ -1119,7 +1119,7 @@ export function selectCarPlayEtaSeconds(
   state: Pick<
     ReturnType<typeof useNavigationStore.getState>,
     'activeRoute' | 'remainingDistanceMeters' | 'trafficEtaSeconds' | 'etaSeconds'
-  >,
+  > & { trafficReferenceScale?: number | null },
   segments: NormalizedTrafficSegment[] = useTrafficStore.getState().normalizedSegments,
 ): number {
   const route = state.activeRoute;
@@ -1128,7 +1128,15 @@ export function selectCarPlayEtaSeconds(
     const remaining = state.remainingDistanceMeters ?? totalMeters;
     if (segments.length > 0) {
       const completed = Math.max(0, Math.min(totalMeters, totalMeters - remaining));
-      return Math.round(computeRemainingTrafficEta(route, segments, completed).totalSeconds);
+      const priced = computeRemainingTrafficEta(route, segments, completed);
+      // Same reference factor the phone applies (`useRouteTrafficWindows`), so
+      // the car and the phone cannot drift apart, and the same free-flow floor:
+      // a provider that prices a trip below free flow is wrong, not optimistic.
+      const scale =
+        state.trafficReferenceScale != null && state.trafficReferenceScale > 0
+          ? state.trafficReferenceScale
+          : 1;
+      return Math.round(Math.max(priced.totalSeconds * scale, priced.freeFlowTotalSeconds));
     }
     const progress = totalMeters > 0 ? remaining / totalMeters : 0;
     return Math.round(progress * state.trafficEtaSeconds);

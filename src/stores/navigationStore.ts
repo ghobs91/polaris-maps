@@ -35,6 +35,16 @@ interface NavigationState {
   trafficEtaSeconds: number | null;
   freeFlowEtaSeconds: number | null;
   trafficMatchRatio: number | null;
+  /**
+   * How far to scale the locally priced ETA to match the reference provider
+   * (Google's traffic model when a key is configured, else null).
+   *
+   * The local readings know *where* the road is slow; the reference knows *how
+   * much* delay a trip at this hour really carries. One factor reconciles them:
+   * `null` means "trust the local pricing unaided". Clamped by the producer, so
+   * a provider outlier cannot invent a 10x ETA.
+   */
+  trafficReferenceScale: number | null;
 
   // Faster-route suggestion (traffic-aware alternative offered during navigation)
   fasterRouteSuggestion: FasterRouteSuggestion | null;
@@ -81,6 +91,7 @@ interface NavigationState {
   setArrived: (arrived: boolean) => void;
   updateEta: (etaSeconds: number, remainingMeters: number) => void;
   updateTrafficEta: (trafficEta: number, freeFlowEta: number, matchRatio: number) => void;
+  setTrafficReferenceScale: (scale: number | null) => void;
   replaceRoute: (route: ValhallaRoute) => void;
   /** Surface a traffic-aware faster-route suggestion during navigation. */
   suggestFasterRoute: (route: ValhallaRoute, savingSeconds: number) => void;
@@ -113,6 +124,7 @@ export const useNavigationStore = create<NavigationState>()((set, get) => ({
   trafficEtaSeconds: null,
   freeFlowEtaSeconds: null,
   trafficMatchRatio: null,
+  trafficReferenceScale: null,
 
   fasterRouteSuggestion: null,
 
@@ -229,6 +241,7 @@ export const useNavigationStore = create<NavigationState>()((set, get) => ({
       trafficEtaSeconds: null,
       freeFlowEtaSeconds: null,
       trafficMatchRatio: null,
+      trafficReferenceScale: null,
       fasterRouteSuggestion: null,
     }),
 
@@ -266,6 +279,7 @@ export const useNavigationStore = create<NavigationState>()((set, get) => ({
       freeFlowEtaSeconds: freeFlowEta,
       trafficMatchRatio: matchRatio,
     }),
+  setTrafficReferenceScale: (scale) => set({ trafficReferenceScale: scale }),
   replaceRoute: (route) => {
     const firstManeuver = route.legs[0]?.maneuvers[0] ?? null;
     set({
