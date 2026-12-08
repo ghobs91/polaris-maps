@@ -378,7 +378,9 @@ function withLiveActivities(config) {
           buildSettings.IPHONEOS_DEPLOYMENT_TARGET = IOS_DEPLOYMENT_TARGET;
           buildSettings.SWIFT_VERSION = SWIFT_VERSION;
           buildSettings.CODE_SIGN_STYLE = 'Manual';
-          buildSettings.MARKETING_VERSION = '0.1.0';
+          // An app extension must share the host app's marketing version, or
+          // Transporter rejects the upload (server warning 90473).
+          buildSettings.MARKETING_VERSION = String(cfg.version || '1.0');
           buildSettings.CURRENT_PROJECT_VERSION = '1';
           buildSettings.GENERATE_INFOPLIST_FILE = 'YES';
           if (extensionBundleId) {
