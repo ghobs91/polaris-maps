@@ -78,6 +78,7 @@ export default function NavigationScreen() {
   const currentManeuver = useNavigationStore((s) => s.currentManeuver);
   const currentStepIndex = useNavigationStore((s) => s.currentStepIndex);
   const etaSeconds = useNavigationStore((s) => s.etaSeconds);
+  const trafficEtaSeconds = useNavigationStore((s) => s.trafficEtaSeconds);
   const remainingDistanceMeters = useNavigationStore((s) => s.remainingDistanceMeters);
   const isNavigating = useNavigationStore((s) => s.isNavigating);
   const stopNavigation = useNavigationStore((s) => s.stopNavigation);
@@ -380,9 +381,31 @@ export default function NavigationScreen() {
     [waypoints, currentLegIndex, rerouteFromStops],
   );
 
+  // Expanded-HUD stop clocks share the ETA card's traffic factor so the sheet
+  // cannot quote a shorter time than the number above it.
+  const stopTrafficScale =
+    trafficEtaSeconds != null && activeRoute != null && activeRoute.summary.durationSeconds > 0
+      ? trafficEtaSeconds / activeRoute.summary.durationSeconds
+      : 1;
+
   const upcomingStops = useMemo(
-    () => buildUpcomingStops(activeRoute, waypoints, currentLegIndex, destination),
-    [activeRoute, waypoints, currentLegIndex, destination],
+    () =>
+      buildUpcomingStops(
+        activeRoute,
+        waypoints,
+        currentLegIndex,
+        destination,
+        remainingDistanceMeters,
+        stopTrafficScale,
+      ),
+    [
+      activeRoute,
+      waypoints,
+      currentLegIndex,
+      destination,
+      remainingDistanceMeters,
+      stopTrafficScale,
+    ],
   );
 
   const nextStop = useMemo(

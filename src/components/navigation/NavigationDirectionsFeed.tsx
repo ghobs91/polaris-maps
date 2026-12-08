@@ -4,6 +4,7 @@ import { Ionicons } from '@expo/vector-icons';
 import { NavigationStepsContent } from './NavigationStepsList';
 import { formatDistance, formatDuration } from '../../utils/units';
 import { nav } from '../../constants/theme';
+import { useRouteTrafficWindows } from '../../hooks/useRouteTrafficWindows';
 import type { ValhallaRoute } from '../../models/route';
 import type { NextStop } from '../../utils/navigationStops';
 
@@ -55,9 +56,23 @@ export function NavigationDirectionsFeed({
   contentContainerStyle,
 }: NavigationDirectionsFeedProps) {
   const summaryParts: string[] = [];
-  if (etaSeconds != null) summaryParts.push(formatDuration(etaSeconds));
+
+  // The header counts down to the same targets as the phone's ETA card, from
+  // the same readings: `nextStop.etaSeconds` is the router's free-flow leg
+  // duration and the `etaSeconds` prop is whatever the caller last published,
+  // so quoting either made this header report minutes less than the card and
+  // the car display for the same drive.
+  const routeTraffic = useRouteTrafficWindows(
+    route,
+    remainingDistanceMeters,
+    nextStop?.distanceMeters,
+  );
+  const remainingSeconds = routeTraffic?.remaining.totalSeconds ?? etaSeconds;
+  const stopSeconds = routeTraffic?.stop?.totalSeconds ?? nextStop?.etaSeconds ?? null;
+
+  if (remainingSeconds != null) summaryParts.push(formatDuration(remainingSeconds));
   if (remainingDistanceMeters != null) summaryParts.push(formatDistance(remainingDistanceMeters));
-  if (etaSeconds != null) summaryParts.push(`arrive ${formatClock(etaSeconds)}`);
+  if (remainingSeconds != null) summaryParts.push(`arrive ${formatClock(remainingSeconds)}`);
 
   return (
     <View style={[styles.container, style]}>
@@ -68,7 +83,7 @@ export function NavigationDirectionsFeed({
             numberOfLines={1}
           >
             {nextStop
-              ? `Next · ${nextStop.name} · ${formatDuration(nextStop.etaSeconds)}`
+              ? `Next · ${nextStop.name} · ${stopSeconds != null ? formatDuration(stopSeconds) : ''}`
               : (destinationName ?? 'Destination')}
           </Text>
           {summaryParts.length > 0 && (

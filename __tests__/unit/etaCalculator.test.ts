@@ -5,6 +5,7 @@ import {
   computeRouteTrafficEta,
   extractRouteSegments,
   formatETA,
+  remainingTrafficEtaSeconds,
   resolveManeuverFreeFlow,
   trafficMatchRatio,
 } from '../../src/utils/etaCalculator';
@@ -518,6 +519,21 @@ describe('traffic ETA on a real route', () => {
     // Distance-fraction scaling would have shown ~7 min here.
     expect(remaining.totalSeconds / 60).toBeGreaterThan(10);
   });
+
+  it('quotes that same remainder through the helper every surface calls', () => {
+    const completedMeters = jamFrom + 1000;
+    const remainingMeters = fixture.summary.distanceMeters - completedMeters;
+    const viaHelper = remainingTrafficEtaSeconds(fixture, readings, remainingMeters);
+    const viaWindow = computeRouteTrafficEta(fixture, readings, { fromMeters: completedMeters });
+
+    expect(viaHelper).toBe(Math.round(viaWindow.totalSeconds));
+
+    // Free-flow distance scaling — the phone's old figure — is far lower, so
+    // this asserts the two surfaces cannot drift apart again.
+    const proportional =
+      (remainingMeters / fixture.summary.distanceMeters) * fixture.summary.durationSeconds;
+    expect(viaHelper).toBeGreaterThan(proportional * 1.3);
+  });
 });
 
 // A straight 5 km route (10 x 500 m) north along the same longitude. Providers
@@ -638,5 +654,41 @@ describe('trafficMatchRatio', () => {
   it('is 0 when no traffic data exists, so the ETA is not traffic-aware', () => {
     const routeSegments: ETARouteSegment[] = [makeRouteSegment(4.84, 52.41, 4.85, 52.42, 1609, 60)];
     expect(trafficMatchRatio(calculateTrafficETA(routeSegments, []))).toBe(0);
+  });
+});
+
+describe('remainingTrafficEtaSeconds', () => {
+  // Single ~1.6 km leg, 20 min free flow: slow enough that traffic and
+  // free-flow remainders differ by a wide, unambiguous margin.
+  function makeSingleLegRoute(): ValhallaRoute {
+    return {
+      summary: {
+        distanceMeters: 1611,
+        durationSeconds: 1200,
+        hasToll: false,
+        hasFerry: false,
+      },
+      legs: [{ maneuvers: [], distanceMeters: 1611, durationSeconds: 1200 }],
+      geometry: encodePolyline([
+        [4.84, 52.41],
+        [4.84, 52.4245],
+      ]),
+      boundingBox: [4.84, 52.41, 4.84, 52.4245],
+    } as ValhallaRoute;
+  }
+
+  it('falls back to the proportional free-flow remainder without readings', () => {
+    const route = makeSingleLegRoute();
+    expect(remainingTrafficEtaSeconds(route, [], 805.5)).toBe(600);
+  });
+
+  it('clamps a remaining distance beyond the route length', () => {
+    const route = makeSingleLegRoute();
+    expect(remainingTrafficEtaSeconds(route, [], 99999)).toBe(1200);
+  });
+
+  it('is 0 when nothing is left', () => {
+    const route = makeSingleLegRoute();
+    expect(remainingTrafficEtaSeconds(route, [], 0)).toBe(0);
   });
 });

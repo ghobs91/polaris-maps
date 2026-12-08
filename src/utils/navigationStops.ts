@@ -23,36 +23,73 @@ function legDuration(route: ValhallaRoute | null, legIndex: number): number {
  * Builds the list shown in the expanded navigation HUD: every pending stop
  * followed by the final destination, each with a cumulative ETA.
  *
- * The active route's legs line up with [origin, ...waypoints, destination],
- * so the time to reach waypoints[i] is the sum of legs from currentLegIndex
+ * The active route's legs line up with [origin, ...waypoints, destination], so
+ * the time to reach waypoints[i] is the sum of legs from currentLegIndex
  * through i, and the destination adds the final leg.
+ *
+ * `remainingDistanceMeters` prices the part of the current leg already driven
+ * out of the count (without it the first row quoted a full leg the driver was
+ * halfway through), and `trafficScale` applies the trip's live congestion
+ * factor so these clocks agree with the ETA card instead of under-reporting
+ * congested time.
  */
 export function buildUpcomingStops(
   route: ValhallaRoute | null,
   waypoints: RouteStop[],
   currentLegIndex: number,
   destination: { name?: string } | null,
+  remainingDistanceMeters: number | null = null,
+  trafficScale = 1,
 ): UpcomingStop[] {
   const stops: UpcomingStop[] = [];
   const start = Math.max(0, Math.min(currentLegIndex, waypoints.length));
-  let cumulativeSeconds = 0;
+  const scale = Number.isFinite(trafficScale) && trafficScale > 0 ? trafficScale : 1;
+  const totalMeters = route?.summary.distanceMeters ?? 0;
+  const remainingMeters =
+    remainingDistanceMeters == null ? totalMeters : Math.max(0, remainingDistanceMeters);
+
+  /** Seconds from now to the end of leg `target` (the destination leg is last). */
+  const secondsToLegEnd = (target: number): number => {
+    if (target < start) return 0;
+    // Seconds and metres lying between the current leg and `target`.
+    let innerSeconds = 0;
+    let innerMeters = 0;
+    for (let k = start + 1; k <= target; k++) {
+      innerSeconds += legDuration(route, k);
+      innerMeters += route?.legs[k]?.distanceMeters ?? 0;
+    }
+    const currentLegMeters = route?.legs[start]?.distanceMeters ?? 0;
+    // A route without leg distances cannot price a fraction of the current leg,
+    // so quote the whole leg rather than inventing a number.
+    if (currentLegMeters <= 0) return legDuration(route, start) + innerSeconds;
+    // `remainingMeters` runs to the destination, so legs beyond the target have
+    // to come out of it before the target's distance is known.
+    let metersBeyondTarget = 0;
+    for (let k = target + 1; k <= waypoints.length; k++) {
+      metersBeyondTarget += route?.legs[k]?.distanceMeters ?? 0;
+    }
+    const metersToTarget = Math.max(remainingMeters - metersBeyondTarget, 0);
+    const metresInCurrentLeg = Math.min(
+      Math.max(metersToTarget - innerMeters, 0),
+      currentLegMeters,
+    );
+    return legDuration(route, start) * (metresInCurrentLeg / currentLegMeters) + innerSeconds;
+  };
 
   for (let i = start; i < waypoints.length; i++) {
-    cumulativeSeconds += legDuration(route, i);
     stops.push({
       waypointIndex: i,
       name: waypoints[i].name ?? `Stop ${i + 1}`,
       isDestination: false,
-      etaSeconds: cumulativeSeconds,
+      etaSeconds: Math.round(secondsToLegEnd(i) * scale),
     });
   }
 
-  cumulativeSeconds += legDuration(route, waypoints.length);
   stops.push({
     waypointIndex: -1,
     name: destination?.name ?? 'Destination',
     isDestination: true,
-    etaSeconds: cumulativeSeconds,
+    etaSeconds: Math.round(secondsToLegEnd(waypoints.length) * scale),
   });
 
   return stops;

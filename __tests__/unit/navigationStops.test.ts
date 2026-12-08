@@ -84,6 +84,40 @@ describe('buildUpcomingStops', () => {
     );
     expect(stops.map((s) => s.name)).toEqual(['Destination']);
   });
+
+  // The expanded HUD used to sum whole leg durations, so a driver halfway
+  // through a leg was quoted the time from that leg's start.
+  it('prices the driven part of the current leg out of the count', () => {
+    // origin→A 1000m/200s, A→destination 500m/100s; 1200m left of 1500m.
+    const route = makeLegsRoute([
+      { distanceMeters: 1000, durationSeconds: 200 },
+      { distanceMeters: 500, durationSeconds: 100 },
+    ]);
+    const stops = buildUpcomingStops(
+      route,
+      [{ lat: 1, lng: 1, name: 'A' }],
+      0,
+      { name: 'Dest' },
+      1200,
+    );
+    // 1200m left of 1500m: 700m left on leg 0 (140s), then 500m/100s to Dest.
+    expect(stops.map((s) => [s.name, s.etaSeconds])).toEqual([
+      ['A', 140],
+      ['Dest', 240],
+    ]);
+  });
+
+  it('applies the traffic factor so the HUD cannot quote less than the ETA card', () => {
+    const route = makeLegsRoute([{ distanceMeters: 1000, durationSeconds: 200 }]);
+    const stops = buildUpcomingStops(route, [], 0, { name: 'Dest' }, 500, 1.7);
+    expect(stops[0].etaSeconds).toBe(170);
+  });
+
+  it('ignores a nonsense traffic factor instead of showing minutes of NaN', () => {
+    const route = makeLegsRoute([{ distanceMeters: 1000, durationSeconds: 200 }]);
+    expect(buildUpcomingStops(route, [], 0, null, 1000, Number.NaN)[0].etaSeconds).toBe(200);
+    expect(buildUpcomingStops(route, [], 0, null, 1000, 0)[0].etaSeconds).toBe(200);
+  });
 });
 
 function makeLegsRoute(legs: { distanceMeters: number; durationSeconds: number }[]): ValhallaRoute {

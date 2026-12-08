@@ -636,6 +636,34 @@ export function computeRemainingTrafficEta(
   return computeRouteTrafficEta(route, trafficSegments, { fromMeters, toMeters: totalMeters });
 }
 
+/**
+ * Seconds left on the route, priced with the live readings.
+ *
+ * The single figure every live surface should show: `remainingMeters` is
+ * measured against the router's own distance, and the road still ahead is
+ * priced segment by segment. Returns the flat proportion of the provider's
+ * duration when there are no readings to price it with, so callers never have
+ * to decide between the two themselves — mixing the sources is what made the
+ * phone's directions header and CarPlay disagree about the same drive.
+ */
+export function remainingTrafficEtaSeconds(
+  route: ValhallaRoute,
+  trafficSegments: NormalizedTrafficSegment[],
+  remainingMeters: number,
+): number {
+  const totalMeters = route.summary.distanceMeters;
+  const remaining = Number.isFinite(remainingMeters)
+    ? Math.min(Math.max(remainingMeters, 0), totalMeters)
+    : totalMeters;
+  const proportional =
+    totalMeters > 0 ? Math.round((remaining / totalMeters) * route.summary.durationSeconds) : 0;
+  if (trafficSegments.length === 0) return proportional;
+  const priced = computeRemainingTrafficEta(route, trafficSegments, totalMeters - remaining);
+  return Number.isFinite(priced.totalSeconds) && priced.totalSeconds > 0
+    ? Math.round(priced.totalSeconds)
+    : proportional;
+}
+
 /** Length of a route geometry in metres (sum of its polyline segments). */
 export function geometryLengthMeters(geometry: string): number {
   const coords = decodePolyline(geometry);

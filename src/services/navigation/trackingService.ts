@@ -2,6 +2,7 @@ import * as Haptics from 'expo-haptics';
 import type { LocationObject } from 'expo-location';
 import type { ValhallaManeuver, ValhallaRoute } from '../../models/route';
 import { decodePolyline } from '../../utils/polyline';
+import { remainingTrafficEtaSeconds } from '../../utils/etaCalculator';
 import {
   snapToRoute,
   computeBearing,
@@ -16,6 +17,7 @@ import {
 import { reroute } from '../routing/routingService';
 import { useNavigationStore } from '../../stores/navigationStore';
 import { useNavigationTrackingStore } from '../../stores/navigationTrackingStore';
+import { useTrafficStore } from '../../stores/trafficStore';
 import {
   isForegroundInterpolationActive,
   resetForegroundInterpolationHeartbeat,
@@ -51,9 +53,46 @@ export interface DrAnchor {
 let coords: [number, number][] = [];
 let trackedGeometry = '';
 let allManeuvers: ValhallaManeuver[] = [];
-let activeRouteSummaryDistanceMeters = 0;
-let activeRouteSummaryDurationSeconds = 0;
 let trackingActive = false;
+
+/**
+ * Published-ETA cache, keyed on the 100 m bucket the driver has completed.
+ *
+ * Pricing the remaining road walks every route segment, so it is recomputed
+ * only when the driver has actually moved 100 m rather than on each 1 Hz fix.
+ * Reset wherever the route changes so a reroute never serves a stale number.
+ */
+let etaCacheBucket = -1;
+let etaCacheSeconds = 0;
+
+function resetEtaCache(): void {
+  etaCacheBucket = -1;
+  etaCacheSeconds = 0;
+}
+
+/**
+ * Seconds left, priced with live readings — what every live surface displays.
+ *
+ * `progress × summary.duration` (the previous figure) is a free-flow number:
+ * it is what made the phone's ETA disagree with CarPlay, which had already
+ * moved to the traffic-priced remaining time.
+ */
+function publishedEtaSeconds(remainingMeters: number): number {
+  const route = useNavigationStore.getState().activeRoute;
+  if (!route) return 0;
+  const total = route.summary.distanceMeters;
+  const completed = Math.max(0, Math.min(total, total - remainingMeters));
+  const bucket = Math.floor(completed / 100);
+  if (bucket === etaCacheBucket) return etaCacheSeconds;
+  const seconds = remainingTrafficEtaSeconds(
+    route,
+    useTrafficStore.getState().normalizedSegments,
+    remainingMeters,
+  );
+  etaCacheBucket = bucket;
+  etaCacheSeconds = seconds;
+  return seconds;
+}
 
 // Dead-reckoning anchor state (moved from NavigationScreen refs so headless
 // background location tasks can drive the same pipeline).
@@ -113,8 +152,7 @@ export function startTracking(route: ValhallaRoute): void {
   trackedGeometry = route.geometry;
   coords = decodePolyline(route.geometry);
   allManeuvers = route.legs.flatMap((l) => l.maneuvers);
-  activeRouteSummaryDistanceMeters = route.summary.distanceMeters;
-  activeRouteSummaryDurationSeconds = route.summary.durationSeconds;
+  resetEtaCache();
   trackingActive = true;
   offRouteCount = 0;
   reroutingFix = false;
@@ -134,8 +172,7 @@ export function stopTracking(): void {
   coords = [];
   trackedGeometry = '';
   allManeuvers = [];
-  activeRouteSummaryDistanceMeters = 0;
-  activeRouteSummaryDurationSeconds = 0;
+  resetEtaCache();
   drAnchor = null;
   gpsSegmentIndex = 0;
   offRouteCount = 0;
@@ -464,8 +501,7 @@ export function processFix(location: LocationObject, opts?: ProcessFixOptions): 
           // other route" and drop the anchor established here.
           trackedGeometry = newRoute.geometry;
           allManeuvers = newRoute.legs.flatMap((l) => l.maneuvers);
-          activeRouteSummaryDistanceMeters = newRoute.summary.distanceMeters;
-          activeRouteSummaryDurationSeconds = newRoute.summary.durationSeconds;
+          resetEtaCache();
           drAnchor = {
             pos: anchorSnap.snapped,
             segIdx: anchorSnap.segmentIndex,
@@ -577,9 +613,7 @@ export function processFix(location: LocationObject, opts?: ProcessFixOptions): 
 
   // Update remaining distance and ETA based on current GPS position
   const remainingMeters = computeRemainingMeters(snapped, segmentIndex, coords);
-  const progress =
-    activeRouteSummaryDistanceMeters > 0 ? remainingMeters / activeRouteSummaryDistanceMeters : 0;
-  store.updateEta(Math.round(progress * activeRouteSummaryDurationSeconds), remainingMeters);
+  store.updateEta(publishedEtaSeconds(remainingMeters), remainingMeters);
 
   // Advance maneuver step if user has progressed past the next step's start shape index
   const nextStep = store.currentStepIndex + 1;

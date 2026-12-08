@@ -1,10 +1,10 @@
-import React, { useMemo } from 'react';
+import { useMemo } from 'react';
 import { View, Text, TouchableOpacity, StyleSheet, Share } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { formatDistance, formatDuration } from '../../utils/units';
 import { useNavigationStore } from '../../stores/navigationStore';
 import { useTrafficStore } from '../../stores/trafficStore';
-import { computeRouteTrafficEta, computeRemainingTrafficEta } from '../../utils/etaCalculator';
+import { useRouteTrafficWindows } from '../../hooks/useRouteTrafficWindows';
 import type { NextStop } from '../../utils/navigationStops';
 import { nav } from '../../constants/theme';
 import { ETA_COLOR_GREEN } from '../../services/traffic/routeTrafficService';
@@ -36,7 +36,6 @@ export function EtaDisplay({
   const trafficMatchRatio = useNavigationStore((s) => s.trafficMatchRatio);
   const activeRoute = useNavigationStore((s) => s.activeRoute);
   const normalizedSegments = useTrafficStore((s) => s.normalizedSegments);
-
   // Compute overall traffic color from segments along the route. The scan is
   // memoised on (geometry, segments identity) and shared with the map layer and
   // the CarPlay bridge, so switching screens or re-rendering costs nothing.
@@ -58,29 +57,14 @@ export function EtaDisplay({
   // remaining-distance fraction — is what keeps the countdown honest: with a
   // 3 km jam two thirds of the way along, linear scaling under-reported the last
   // stretch by up to 40 % and the number dropped while the driver approached the
-  // jam. Recomputed at most every 100 m of travel.
+  // jam. Shared with the directions header and CarPlay so all three agree.
   const totalMeters = activeRoute?.summary.distanceMeters ?? 0;
   const remainingMeters = remainingDistanceMeters ?? totalMeters;
-  const completedMeters = Math.max(0, Math.min(totalMeters, totalMeters - remainingMeters));
-  const completedBucket = Math.floor(completedMeters / 100) * 100;
-  const stopBucket =
-    nextStop?.distanceMeters != null ? Math.ceil(nextStop.distanceMeters / 100) * 100 : 0;
-
-  const routeTraffic = useMemo(() => {
-    if (activeRoute == null || normalizedSegments.length === 0) return null;
-    return {
-      remaining: computeRemainingTrafficEta(activeRoute, normalizedSegments, completedBucket),
-      stop:
-        stopBucket > 0
-          ? computeRouteTrafficEta(activeRoute, normalizedSegments, {
-              fromMeters: completedBucket,
-              toMeters: completedBucket + stopBucket,
-            })
-          : null,
-    };
-    // Keyed on the 100 m buckets (not on `nextStop` identity) so a re-render
-    // does not re-price the route; both calls walk every segment.
-  }, [activeRoute, normalizedSegments, completedBucket, stopBucket]);
+  const routeTraffic = useRouteTrafficWindows(
+    activeRoute,
+    remainingMeters,
+    nextStop?.distanceMeters,
+  );
 
   // Without any traffic readings the only figure available is the provider's
   // whole-route estimate, so fall back to the distance fraction.
