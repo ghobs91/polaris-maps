@@ -1,12 +1,15 @@
+import fs from 'fs';
+import path from 'path';
 import {
   calculateTrafficETA,
+  computeRouteTrafficEta,
   extractRouteSegments,
   formatETA,
   resolveManeuverFreeFlow,
   trafficMatchRatio,
 } from '../../src/utils/etaCalculator';
 import type { NormalizedTrafficSegment, ETARouteSegment } from '../../src/models/traffic';
-import type { ValhallaManeuver } from '../../src/models/route';
+import type { ValhallaManeuver, ValhallaRoute } from '../../src/models/route';
 
 // --- Helper to create route segments ---
 function makeRouteSegment(
@@ -423,6 +426,194 @@ describe('resolveManeuverFreeFlow', () => {
     const { speed } = resolveManeuverFreeFlow(timedManeuver('continue', 500, 0));
     expect(Number.isFinite(speed)).toBe(true);
     expect(speed).toBe(30);
+  });
+});
+
+// Real geometry, real router durations: a 19 km Valhalla route. The regression
+// this pins is the one drivers noticed — a stretch running at a fifth of free
+// flow two thirds of the way along came out at 21 min against a true 32 min.
+describe('traffic ETA on a real route', () => {
+  const fixture = JSON.parse(
+    fs.readFileSync(
+      path.join(__dirname, '..', 'fixtures', 'valhallaLongIslandParkwayRoute.json'),
+      'utf8',
+    ),
+  ) as unknown as ValhallaRoute;
+
+  const segments = extractRouteSegments(
+    fixture.geometry,
+    undefined,
+    fixture.legs.flatMap((leg) => leg.maneuvers),
+  );
+  const totalMeters = segments.reduce((sum, seg) => sum + seg.distanceMeters, 0);
+  let cursor = 0;
+  const mids = segments.map((seg) => {
+    const mid = cursor + seg.distanceMeters / 2;
+    cursor += seg.distanceMeters;
+    return mid;
+  });
+
+  // 3 km jam at 20 % of free flow, 62–78 % of the way along.
+  const jamFrom = totalMeters * 0.62;
+  const jamTo = totalMeters * 0.78;
+  const ratioAt = (d: number) => (d >= jamFrom && d <= jamTo ? 0.2 : 1);
+
+  // Truth: integrate the same profile with the router's own free-flow speeds.
+  const truthSeconds = segments.reduce(
+    (sum, seg, i) => sum + seg.distanceMeters / (seg.freeFlowSpeedMph * ratioAt(mids[i]) * 0.44704),
+    0,
+  );
+
+  // Readings shaped like the tile sampler: one ratio-only point every ~400 m,
+  // interpolated inside segments so long straight pieces are covered too.
+  const readings: NormalizedTrafficSegment[] = [];
+  let along = 0;
+  for (const seg of segments) {
+    const steps = Math.max(1, Math.ceil(seg.distanceMeters / 400));
+    for (let k = 0; k < steps; k++) {
+      const t = k / steps;
+      readings.push({
+        id: `read:${readings.length}`,
+        coordinates: [
+          [
+            seg.startCoord[0] + (seg.endCoord[0] - seg.startCoord[0]) * t,
+            seg.startCoord[1] + (seg.endCoord[1] - seg.startCoord[1]) * t,
+          ],
+        ],
+        currentSpeedMph: 0,
+        freeFlowSpeedMph: 0,
+        congestionRatio: ratioAt(along + seg.distanceMeters * t),
+        confidence: 0.9,
+        source: 'tile',
+        timestamp: 1_800_000_000,
+      });
+    }
+    along += seg.distanceMeters;
+  }
+
+  const result = computeRouteTrafficEta(fixture, readings);
+
+  it('reproduces the true driving time instead of the free-flow-biased one', () => {
+    expect(truthSeconds / 60).toBeGreaterThan(27);
+    expect(result.totalSeconds / truthSeconds).toBeGreaterThan(0.97);
+    expect(result.totalSeconds / truthSeconds).toBeLessThan(1.05);
+  });
+
+  it('prices the whole route, not just the 50 m around each reading', () => {
+    expect(trafficMatchRatio(result)).toBeGreaterThan(0.95);
+    // The free-flow-baseline pipeline this replaced matched ~23 % of segments
+    // and reported ~21 min for the same inputs.
+    expect(result.totalSeconds).toBeGreaterThan(result.freeFlowTotalSeconds * 1.3);
+  });
+
+  it('counts down the jammed remainder while the driver is inside it', () => {
+    const remaining = computeRouteTrafficEta(fixture, readings, { fromMeters: jamFrom + 1000 });
+    const remainingTruth = segments.reduce((sum, seg, i) => {
+      if (mids[i] < jamFrom + 1000) return sum;
+      return sum + seg.distanceMeters / (seg.freeFlowSpeedMph * ratioAt(mids[i]) * 0.44704);
+    }, 0);
+
+    expect(remaining.totalSeconds / remainingTruth).toBeGreaterThan(0.95);
+    expect(remaining.totalSeconds / remainingTruth).toBeLessThan(1.08);
+    // Distance-fraction scaling would have shown ~7 min here.
+    expect(remaining.totalSeconds / 60).toBeGreaterThan(10);
+  });
+});
+
+// A straight 5 km route (10 x 500 m) north along the same longitude. Providers
+// sample traffic per ~500 m, so this is the shape the real pipeline sees.
+const LAT0 = 10;
+const LNG = 0;
+const STEP_LAT = 500 / 111_320;
+
+function makeStraightRoute(count = 10): ETARouteSegment[] {
+  return Array.from({ length: count }, (_, i) =>
+    makeRouteSegment(LNG, LAT0 + i * STEP_LAT, LNG, LAT0 + (i + 1) * STEP_LAT, 500, 60),
+  );
+}
+
+/** One ratio-only reading (no speed) per 500 m segment, like a tile sample. */
+function makeReadingsPerSegment(
+  route: ETARouteSegment[],
+  ratio: number,
+): NormalizedTrafficSegment[] {
+  return route.map((segment, i) => ({
+    id: `read:${i}`,
+    coordinates: [[LNG, (segment.startCoord[1] + segment.endCoord[1]) / 2]] as [number, number][],
+    currentSpeedMph: 0,
+    freeFlowSpeedMph: 0,
+    congestionRatio: ratio,
+    confidence: 0.9,
+    source: 'tile',
+    timestamp: 1_800_000_000,
+  }));
+}
+
+// 500 m at 60 mph = 18.64 s; at 30 mph = 37.28 s.
+describe('calculateTrafficETA — reading propagation along the route', () => {
+  it('applies a reading to the stretch it was sampled for, not a 50 m bubble', () => {
+    const route = makeStraightRoute();
+    const result = calculateTrafficETA(route, makeReadingsPerSegment(route, 0.5));
+
+    // Every segment sits within half a sample spacing of a reading, so the whole
+    // route must be priced at the congested speed.
+    expect(trafficMatchRatio(result)).toBe(1);
+    expect(result.totalSeconds).toBeCloseTo(10 * 37.28, 0);
+    expect(result.freeFlowTotalSeconds).toBeCloseTo(10 * 18.64, 0);
+  });
+
+  it('does not stretch one reading across a gap wider than 800 m', () => {
+    const route = makeStraightRoute(6);
+    const single: NormalizedTrafficSegment[] = [
+      {
+        id: 'read:0',
+        coordinates: [[LNG, LAT0 + 0.5 * STEP_LAT]],
+        currentSpeedMph: 12,
+        freeFlowSpeedMph: 60,
+        congestionRatio: 0.2,
+        confidence: 0.9,
+        source: 'tile',
+        timestamp: 1_800_000_000,
+      },
+    ];
+
+    const result = calculateTrafficETA(route, single);
+
+    // Midpoints at 250 m and 750 m are within 800 m of the reading; 1250 m+
+    // onward are not, and must fall back to free flow instead of inheriting it.
+    expect(result.matchedSegmentCount).toBe(2);
+    expect(trafficMatchRatio(result)).toBeCloseTo(2 / 6, 5);
+    expect(result.totalSeconds).toBeCloseTo(2 * 93.2 + 4 * 18.64, 0);
+  });
+
+  it('prices only the road still ahead', () => {
+    const route = makeStraightRoute();
+    const readings = makeReadingsPerSegment(route, 0.5);
+    // The last two segments are the congested ones.
+    const onlyLastAreSlow = readings.map((r, i) => ({
+      ...r,
+      congestionRatio: i >= 8 ? 0.2 : 1,
+    }));
+
+    const whole = calculateTrafficETA(route, onlyLastAreSlow);
+    const remaining = calculateTrafficETA(route, onlyLastAreSlow, { fromMeters: 4000 });
+
+    // Whole route = 8 free-flow km + 2 jammed ones; the remainder is just the jam.
+    expect(whole.totalSeconds).toBeCloseTo(8 * 18.64 + 2 * 93.2, 0);
+    expect(remaining.totalSeconds).toBeCloseTo(2 * 93.2, 0);
+    expect(remaining.freeFlowTotalSeconds).toBeCloseTo(2 * 18.64, 0);
+    expect(remaining.segmentCount).toBe(2);
+    expect(trafficMatchRatio(remaining)).toBe(1);
+  });
+
+  it('clamps a window outside the route instead of double counting', () => {
+    const route = makeStraightRoute();
+    const result = calculateTrafficETA(route, makeReadingsPerSegment(route, 0.5), {
+      fromMeters: 99_999,
+    });
+    expect(result.totalSeconds).toBe(0);
+    expect(result.segmentCount).toBe(0);
+    expect(trafficMatchRatio(result)).toBe(0);
   });
 });
 

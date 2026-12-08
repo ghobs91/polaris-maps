@@ -2,9 +2,22 @@ import type { ETARouteSegment, ETAResult, NormalizedTrafficSegment } from '../mo
 import { ROAD_CLASS_SPEEDS } from '../models/traffic';
 import type { ValhallaManeuver, ValhallaRoute, ManeuverType, RoadClass } from '../models/route';
 import { decodePolyline } from './polyline';
-import { encode as geohashEncode, neighbors as geohashNeighbors } from './geohash';
 
+/** How far a traffic coordinate may sit off the route before it is not ours. */
 const MATCH_THRESHOLD_METERS = 50;
+
+/**
+ * How far a snapped reading carries along the route.
+ *
+ * Flow data is sampled every ~500 m, so one reading describes the road around
+ * it — not just the 50 m next to the sample. Applying a reading only within
+ * {@link MATCH_THRESHOLD_METERS} of its own coordinate left ~77 % of a route on
+ * free flow (measured on the 19 km Long Island Parkway fixture: 23 % matched),
+ * which is the dominant reason traffic ETAs came in far under Google's. This
+ * window is a little over one sample spacing so a single missing sample does
+ * not create a free-flow hole.
+ */
+const MAX_READING_GAP_METERS = 800;
 const EARTH_RADIUS_METERS = 6_371_000;
 const DEG_TO_RAD = Math.PI / 180;
 const DEFAULT_FREE_FLOW_MPH = ROAD_CLASS_SPEEDS.secondary; // 30
@@ -170,59 +183,237 @@ function haversineMeters(a: [number, number], b: [number, number]): number {
   return 2 * EARTH_RADIUS_METERS * Math.asin(Math.sqrt(h));
 }
 
-/** Midpoint of two [lng, lat] coords (simple average — accurate enough at short distances). */
-function midpoint(a: [number, number], b: [number, number]): [number, number] {
-  return [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2];
+/** Metres per degree of latitude; longitude is scaled by cos(lat). */
+const METERS_PER_DEGREE = 111_320;
+
+/** Cell size of the snapping grid (~550 m), comfortably larger than the match tolerance. */
+const SNAP_GRID_DEGREES = 0.005;
+
+/** A long segment would enumerate too many grid cells; sample it instead. */
+const MAX_GRID_CELLS_PER_SEGMENT = 1024;
+
+/** The route's distance axis: where each segment starts, and how long the route is. */
+interface RouteGeometry {
+  /** Distance in metres at the start of each route segment. */
+  segmentOffsets: number[];
+  totalMeters: number;
 }
 
-/** Build a geohash6-indexed map for fast spatial lookup of traffic segments. */
-function buildSpatialIndex(
-  segments: NormalizedTrafficSegment[],
-): Map<string, NormalizedTrafficSegment[]> {
-  const index = new Map<string, NormalizedTrafficSegment[]>();
-  for (const seg of segments) {
-    // Index by geohash6 of first coordinate
-    const hash = geohashEncode(seg.coordinates[0][1], seg.coordinates[0][0], 6);
-    let bucket = index.get(hash);
-    if (!bucket) {
-      bucket = [];
-      index.set(hash, bucket);
-    }
-    bucket.push(seg);
+/** Build the route's distance axis from the segments' own (router-derived) lengths. */
+function buildRouteGeometry(routeSegments: ETARouteSegment[]): RouteGeometry {
+  const segmentOffsets: number[] = [];
+  let offset = 0;
+  for (const seg of routeSegments) {
+    segmentOffsets.push(offset);
+    offset += seg.distanceMeters;
   }
+  return { segmentOffsets, totalMeters: offset };
+}
+
+function snapGridKey(lng: number, lat: number): string {
+  return `${Math.floor(lng / SNAP_GRID_DEGREES)}:${Math.floor(lat / SNAP_GRID_DEGREES)}`;
+}
+
+/**
+ * Index route segments by every grid cell their bounding box touches, so a
+ * traffic coordinate can be tested against the handful of candidate segments
+ * near it instead of the whole route.
+ */
+function buildSegmentIndex(routeSegments: ETARouteSegment[]): Map<string, number[]> {
+  const index = new Map<string, number[]>();
+
+  for (let i = 0; i < routeSegments.length; i++) {
+    const { startCoord, endCoord, distanceMeters } = routeSegments[i];
+    const lngCells =
+      Math.floor(Math.max(startCoord[0], endCoord[0]) / SNAP_GRID_DEGREES) -
+      Math.floor(Math.min(startCoord[0], endCoord[0]) / SNAP_GRID_DEGREES) +
+      1;
+    const latCells =
+      Math.floor(Math.max(startCoord[1], endCoord[1]) / SNAP_GRID_DEGREES) -
+      Math.floor(Math.min(startCoord[1], endCoord[1]) / SNAP_GRID_DEGREES) +
+      1;
+
+    if (lngCells * latCells > MAX_GRID_CELLS_PER_SEGMENT) {
+      // Degenerate geometry (a segment that claims to span a continent): walk
+      // the reported length instead of the coordinates.
+      const steps = Math.min(256, Math.max(1, Math.ceil(distanceMeters / 100)));
+      for (let step = 0; step <= steps; step++) {
+        const t = step / steps;
+        const key = snapGridKey(
+          startCoord[0] + (endCoord[0] - startCoord[0]) * t,
+          startCoord[1] + (endCoord[1] - startCoord[1]) * t,
+        );
+        const bucket = index.get(key);
+        if (bucket) bucket.push(i);
+        else index.set(key, [i]);
+      }
+      continue;
+    }
+
+    for (
+      let lngCell = Math.floor(Math.min(startCoord[0], endCoord[0]) / SNAP_GRID_DEGREES);
+      lngCell <= Math.floor(Math.max(startCoord[0], endCoord[0]) / SNAP_GRID_DEGREES);
+      lngCell++
+    ) {
+      for (
+        let latCell = Math.floor(Math.min(startCoord[1], endCoord[1]) / SNAP_GRID_DEGREES);
+        latCell <= Math.floor(Math.max(startCoord[1], endCoord[1]) / SNAP_GRID_DEGREES);
+        latCell++
+      ) {
+        const key = `${lngCell}:${latCell}`;
+        const bucket = index.get(key);
+        if (bucket) bucket.push(i);
+        else index.set(key, [i]);
+      }
+    }
+  }
+
   return index;
 }
 
 /**
- * Find the nearest traffic segment to a given point, searching within the same
- * and adjacent geohash6 cells. Returns the segment and distance, or null.
+ * Distance from `point` to a route segment, and where along the segment it lands.
+ * Works on a local equirectangular projection (metres), which is exact enough
+ * at the tens-of-metres scale a route match is decided on.
  */
-function findNearestTrafficSegment(
+function projectOntoSegment(
   point: [number, number],
-  index: Map<string, NormalizedTrafficSegment[]>,
-): NormalizedTrafficSegment | null {
-  const hash = geohashEncode(point[1], point[0], 6);
-  const cells = [hash, ...geohashNeighbors(hash)];
+  segment: ETARouteSegment,
+): { offRouteMeters: number; t: number } {
+  const latRad = segment.startCoord[1] * DEG_TO_RAD;
+  const metersPerDegLng = METERS_PER_DEGREE * Math.cos(latRad);
+  const px = (point[0] - segment.startCoord[0]) * metersPerDegLng;
+  const py = (point[1] - segment.startCoord[1]) * METERS_PER_DEGREE;
+  const bx = (segment.endCoord[0] - segment.startCoord[0]) * metersPerDegLng;
+  const by = (segment.endCoord[1] - segment.startCoord[1]) * METERS_PER_DEGREE;
+  const lengthSq = bx * bx + by * by;
+  const t = lengthSq > 0 ? Math.max(0, Math.min(1, (px * bx + py * by) / lengthSq)) : 0;
+  const dx = px - t * bx;
+  const dy = py - t * by;
+  return { offRouteMeters: Math.sqrt(dx * dx + dy * dy), t };
+}
 
-  let best: NormalizedTrafficSegment | null = null;
-  let bestDist = MATCH_THRESHOLD_METERS;
+/**
+ * Where along the route a traffic coordinate belongs, or null when it is not on
+ * this route. Projecting onto the segment (not onto its nearest vertex) is what
+ * lets a reading land correctly on a long straight stretch whose polyline
+ * vertices are hundreds of metres apart.
+ */
+function routeOffsetForPoint(
+  point: [number, number],
+  routeSegments: ETARouteSegment[],
+  geometry: RouteGeometry,
+  segmentIndex: Map<string, number[]>,
+): number | null {
+  const cellLng = Math.floor(point[0] / SNAP_GRID_DEGREES);
+  const cellLat = Math.floor(point[1] / SNAP_GRID_DEGREES);
+  let bestOffset: number | null = null;
+  let bestOffRoute = MATCH_THRESHOLD_METERS;
 
-  for (const cell of cells) {
-    const bucket = index.get(cell);
-    if (!bucket) continue;
-    for (const seg of bucket) {
-      // Check distance from point to any coordinate on the traffic segment
-      for (const coord of seg.coordinates) {
-        const dist = haversineMeters(point, coord);
-        if (dist < bestDist) {
-          bestDist = dist;
-          best = seg;
+  for (let lngCell = cellLng - 1; lngCell <= cellLng + 1; lngCell++) {
+    for (let latCell = cellLat - 1; latCell <= cellLat + 1; latCell++) {
+      const bucket = segmentIndex.get(`${lngCell}:${latCell}`);
+      if (!bucket) continue;
+      for (const segIndex of bucket) {
+        const seg = routeSegments[segIndex];
+        const { offRouteMeters, t } = projectOntoSegment(point, seg);
+        if (offRouteMeters < bestOffRoute) {
+          bestOffRoute = offRouteMeters;
+          bestOffset = geometry.segmentOffsets[segIndex] + t * seg.distanceMeters;
         }
       }
     }
   }
 
-  return best;
+  return bestOffset;
+}
+
+/** One traffic reading placed at a known distance along the route. */
+export interface RouteReading {
+  distanceMeters: number;
+  currentSpeedMph: number;
+  freeFlowSpeedMph: number;
+  congestionRatio: number;
+  confidence: number;
+}
+
+/** Readings closer than this along the route describe the same stretch of road. */
+const READING_COALESCE_METERS = 25;
+
+/**
+ * Project every traffic coordinate onto the route and place it on the route's
+ * distance axis. Coordinates that land on the same stretch of road are combined
+ * (confidence-weighted) exactly like `mergeTrafficSources` combines co-located
+ * segments, so a route is never charged twice for the same reading.
+ */
+function buildRouteReadings(
+  routeSegments: ETARouteSegment[],
+  geometry: RouteGeometry,
+  trafficSegments: NormalizedTrafficSegment[],
+): RouteReading[] {
+  interface Accumulator {
+    ratioWeighted: number;
+    ratioWeight: number;
+    speedWeighted: number;
+    speedWeight: number;
+    freeFlowSpeedMph: number;
+  }
+
+  const segmentIndex = buildSegmentIndex(routeSegments);
+  const byBucket = new Map<number, Accumulator>();
+
+  for (const seg of trafficSegments) {
+    const weight = seg.confidence > 0 ? seg.confidence : 0.5;
+    for (const coord of seg.coordinates) {
+      const along = routeOffsetForPoint(coord, routeSegments, geometry, segmentIndex);
+      if (along === null) continue;
+
+      const bucket = Math.round(along / READING_COALESCE_METERS);
+      let acc = byBucket.get(bucket);
+      if (!acc) {
+        acc = {
+          ratioWeighted: 0,
+          ratioWeight: 0,
+          speedWeighted: 0,
+          speedWeight: 0,
+          freeFlowSpeedMph: 0,
+        };
+        byBucket.set(bucket, acc);
+      }
+      if (seg.congestionRatio > 0) {
+        acc.ratioWeighted += seg.congestionRatio * weight;
+        acc.ratioWeight += weight;
+      }
+      if (seg.currentSpeedMph > 0) {
+        acc.speedWeighted += seg.currentSpeedMph * weight;
+        acc.speedWeight += weight;
+      }
+      if (seg.freeFlowSpeedMph > acc.freeFlowSpeedMph) {
+        acc.freeFlowSpeedMph = seg.freeFlowSpeedMph;
+      }
+    }
+  }
+
+  const readings: RouteReading[] = [];
+  for (const [bucket, acc] of byBucket) {
+    readings.push({
+      distanceMeters: bucket * READING_COALESCE_METERS,
+      currentSpeedMph: acc.speedWeight > 0 ? acc.speedWeighted / acc.speedWeight : 0,
+      freeFlowSpeedMph: acc.freeFlowSpeedMph,
+      congestionRatio: acc.ratioWeight > 0 ? acc.ratioWeighted / acc.ratioWeight : 0,
+      confidence: Math.max(acc.ratioWeight, acc.speedWeight),
+    });
+  }
+  readings.sort((a, b) => a.distanceMeters - b.distanceMeters);
+  return readings;
+}
+
+/** Distance window of the route to price (mid-drive the driven part is free). */
+export interface TrafficEtaWindow {
+  /** Metres already driven; only the remainder is charged. Defaults to 0. */
+  fromMeters?: number;
+  /** Metres along the route to stop at. Defaults to the end of the route. */
+  toMeters?: number;
 }
 
 /**
@@ -279,21 +470,28 @@ export function formatETA(seconds: number): string {
 /**
  * Pure function: compute traffic-adjusted ETA for a route.
  *
- * For each route segment, find the nearest traffic segment within 50m
- * (using geohash6 spatial index). Use traffic current speed if matched,
- * otherwise fall back to the segment's free-flow speed.
+ * Traffic coordinates are snapped onto the route once, turned into readings on
+ * the route's own distance axis, and each route segment is charged the reading
+ * nearest to it within {@link MAX_READING_GAP_METERS}. Flow is measured along
+ * the road, not at isolated points, so propagation is what the data actually
+ * says; matching only the 50 m around a sample discards most of the congestion.
  *
- * When a traffic segment is matched, its freeFlowSpeedMph is also used for
- * the free-flow baseline calculation (more accurate than road-class defaults).
- * Single O(n) pass over route segments.
+ * When a reading is matched, its freeFlowSpeedMph is also used for the
+ * free-flow baseline calculation (more accurate than road-class defaults).
  *
  * Live readings are bounded for safety: a matched speed never falls below
- * {@link MIN_LIVE_SPEED_FRACTION} of the segment's free flow, and the route
+ * {@link MIN_LIVE_SPEED_FRACTION} of the segment's free flow, and a whole-route
  * total never exceeds {@link MAX_ETA_INFLATION}× its free-flow total.
+ *
+ * The inflation cap applies to whole-route totals only. A window is often a
+ * stretch selected *because* it is the slow part — the last two kilometres
+ * before the jam clears run at well under a quarter of free flow, which is a
+ * fact about the road, not a data problem.
  */
 export function calculateTrafficETA(
   routeSegments: ETARouteSegment[],
   trafficSegments: NormalizedTrafficSegment[],
+  window: TrafficEtaWindow = {},
 ): ETAResult {
   if (routeSegments.length === 0) {
     return {
@@ -306,16 +504,39 @@ export function calculateTrafficETA(
     };
   }
 
-  const spatialIndex = buildSpatialIndex(trafficSegments);
+  const geometry = buildRouteGeometry(routeSegments);
+  const readings = buildRouteReadings(routeSegments, geometry, trafficSegments);
+
+  const fromMeters = window.fromMeters ?? 0;
+  const toMeters = window.toMeters ?? geometry.totalMeters;
 
   let totalSeconds = 0;
   let freeFlowTotalSeconds = 0;
+  let countedSegments = 0;
   let matchedCount = 0;
+  // Readings and route segments are both sorted along the route, so a single
+  // forward cursor finds the nearest reading for every segment in O(n + m).
+  let cursor = 0;
 
-  for (const seg of routeSegments) {
-    const mid = midpoint(seg.startCoord, seg.endCoord);
+  for (let i = 0; i < routeSegments.length; i++) {
+    const seg = routeSegments[i];
+    const segStart = geometry.segmentOffsets[i];
+    const segEnd = segStart + seg.distanceMeters;
+    if (segEnd <= fromMeters || segStart >= toMeters) continue;
+    countedSegments++;
 
-    const matched = findNearestTrafficSegment(mid, spatialIndex);
+    const mid = segStart + seg.distanceMeters / 2;
+
+    while (
+      cursor + 1 < readings.length &&
+      Math.abs(readings[cursor + 1].distanceMeters - mid) <=
+        Math.abs(readings[cursor].distanceMeters - mid)
+    ) {
+      cursor++;
+    }
+    const nearest = readings.length > 0 ? readings[cursor] : null;
+    const matched =
+      nearest && Math.abs(nearest.distanceMeters - mid) <= MAX_READING_GAP_METERS ? nearest : null;
 
     // Determine the current speed to use for this segment:
     // - If the matched segment has a live speed (Flow Segment API), use it directly.
@@ -355,14 +576,15 @@ export function calculateTrafficETA(
   // Cap route-wide inflation: free flow is the reference the live readings were
   // measured against, so a traffic ETA more than MAX_ETA_INFLATION times it is
   // a data problem rather than a traffic problem.
-  if (freeFlowTotalSeconds > 0) {
+  const isWholeRoute = (window.fromMeters ?? 0) <= 0 && window.toMeters == null;
+  if (isWholeRoute && freeFlowTotalSeconds > 0) {
     totalSeconds = Math.min(totalSeconds, freeFlowTotalSeconds * MAX_ETA_INFLATION);
   }
 
   return {
     totalSeconds,
     freeFlowTotalSeconds,
-    segmentCount: routeSegments.length,
+    segmentCount: countedSegments,
     matchedSegmentCount: matchedCount,
     formatted: formatETA(totalSeconds),
     freeFlowFormatted: formatETA(freeFlowTotalSeconds),
@@ -387,8 +609,37 @@ export function trafficMatchRatio(result: ETAResult): number {
 export function computeRouteTrafficEta(
   route: ValhallaRoute,
   trafficSegments: NormalizedTrafficSegment[],
+  window: TrafficEtaWindow = {},
 ): ETAResult {
   const maneuvers = route.legs.flatMap((leg) => leg.maneuvers);
   const segments = extractRouteSegments(route.geometry, undefined, maneuvers);
-  return calculateTrafficETA(segments, trafficSegments);
+  return calculateTrafficETA(segments, trafficSegments, window);
+}
+
+/**
+ * Traffic ETA for the part of the route still ahead of the driver.
+ *
+ * Scaling the whole-route figure by the remaining-distance fraction is only
+ * correct when congestion is spread evenly. It is not: with a 3 km jam two
+ * thirds of the way along the fixture route, linear scaling under-reported the
+ * last stretch by up to 40 % — the number shrank while the driver approached the
+ * jam instead of holding. Pricing the remaining road with the same readings
+ * removes that error.
+ */
+export function computeRemainingTrafficEta(
+  route: ValhallaRoute,
+  trafficSegments: NormalizedTrafficSegment[],
+  completedMeters: number,
+): ETAResult {
+  const totalMeters = geometryLengthMeters(route.geometry);
+  const fromMeters = Math.min(Math.max(completedMeters, 0), totalMeters);
+  return computeRouteTrafficEta(route, trafficSegments, { fromMeters, toMeters: totalMeters });
+}
+
+/** Length of a route geometry in metres (sum of its polyline segments). */
+export function geometryLengthMeters(geometry: string): number {
+  const coords = decodePolyline(geometry);
+  let total = 0;
+  for (let i = 1; i < coords.length; i++) total += haversineMeters(coords[i - 1], coords[i]);
+  return total;
 }

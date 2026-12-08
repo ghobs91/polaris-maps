@@ -82,6 +82,21 @@ export function useTrafficEta(): void {
 
       updateTrafficEta(result.totalSeconds, result.freeFlowTotalSeconds, matchRatio);
 
+      if (__DEV__) {
+        // An ETA that is too short is indistinguishable from a correct one by
+        // looking at the number, so log the inputs: how much of the route got a
+        // reading (low = mostly free flow), and how far the traffic ETA sits
+        // above its own free-flow baseline.
+        const minutes = (seconds: number) => (seconds / 60).toFixed(1);
+        console.log(
+          `[TrafficEta] trip ${minutes(result.totalSeconds)}m vs free flow ${minutes(
+            result.freeFlowTotalSeconds,
+          )}m · ${Math.round(matchRatio * 100)}% of ${result.segmentCount} segments matched · ${
+            useTrafficStore.getState().normalizedSegments.length
+          } readings`,
+        );
+      }
+
       // If local traffic coverage is too sparse for a usable estimate,
       // supplement with the TomTom route API.
       if (prefersRouteApiEta(matchRatio)) {

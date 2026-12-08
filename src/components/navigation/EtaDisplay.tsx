@@ -4,6 +4,7 @@ import { Ionicons } from '@expo/vector-icons';
 import { formatDistance, formatDuration } from '../../utils/units';
 import { useNavigationStore } from '../../stores/navigationStore';
 import { useTrafficStore } from '../../stores/trafficStore';
+import { computeRouteTrafficEta, computeRemainingTrafficEta } from '../../utils/etaCalculator';
 import type { NextStop } from '../../utils/navigationStops';
 import { nav } from '../../constants/theme';
 import { ETA_COLOR_GREEN } from '../../services/traffic/routeTrafficService';
@@ -52,15 +53,45 @@ export function EtaDisplay({
       ? trafficEtaSeconds / activeRoute.summary.durationSeconds
       : null;
 
-  // trafficEtaSeconds from TomTom is always the full-route value. Scale it
-  // by the remaining-distance fraction so it stays in sync with the chevron.
-  let scaledTrafficEta: number | null = null;
-  if (trafficEtaSeconds != null && activeRoute != null) {
-    const totalMeters = activeRoute.summary.distanceMeters;
-    const remaining = remainingDistanceMeters ?? totalMeters;
-    const progress = totalMeters > 0 ? remaining / totalMeters : 0;
-    scaledTrafficEta = Math.round(progress * trafficEtaSeconds);
-  }
+  // The store's traffic ETA is the whole route. Pricing the remaining road with
+  // the same readings — instead of scaling the whole-trip number by the
+  // remaining-distance fraction — is what keeps the countdown honest: with a
+  // 3 km jam two thirds of the way along, linear scaling under-reported the last
+  // stretch by up to 40 % and the number dropped while the driver approached the
+  // jam. Recomputed at most every 100 m of travel.
+  const totalMeters = activeRoute?.summary.distanceMeters ?? 0;
+  const remainingMeters = remainingDistanceMeters ?? totalMeters;
+  const completedMeters = Math.max(0, Math.min(totalMeters, totalMeters - remainingMeters));
+  const completedBucket = Math.floor(completedMeters / 100) * 100;
+  const stopBucket =
+    nextStop?.distanceMeters != null ? Math.ceil(nextStop.distanceMeters / 100) * 100 : 0;
+
+  const routeTraffic = useMemo(() => {
+    if (activeRoute == null || normalizedSegments.length === 0) return null;
+    return {
+      remaining: computeRemainingTrafficEta(activeRoute, normalizedSegments, completedBucket),
+      stop:
+        stopBucket > 0
+          ? computeRouteTrafficEta(activeRoute, normalizedSegments, {
+              fromMeters: completedBucket,
+              toMeters: completedBucket + stopBucket,
+            })
+          : null,
+    };
+    // Keyed on the 100 m buckets (not on `nextStop` identity) so a re-render
+    // does not re-price the route; both calls walk every segment.
+  }, [activeRoute, normalizedSegments, completedBucket, stopBucket]);
+
+  // Without any traffic readings the only figure available is the provider's
+  // whole-route estimate, so fall back to the distance fraction.
+  const progress = totalMeters > 0 ? Math.min(1, Math.max(0, remainingMeters / totalMeters)) : 0;
+  const scaledTrafficEta =
+    trafficEtaSeconds == null || activeRoute == null
+      ? null
+      : routeTraffic != null
+        ? Math.round(routeTraffic.remaining.totalSeconds)
+        : Math.round(progress * trafficEtaSeconds);
+  const remainingFreeFlowEta = routeTraffic?.remaining.freeFlowTotalSeconds ?? null;
 
   // When an intermediate stop is pending the big number counts down to it;
   // otherwise (single-destination route, or the stop was skipped) it shows the
@@ -68,9 +99,11 @@ export function EtaDisplay({
   const showingNextStop = nextStop != null;
   const tripEta = scaledTrafficEta ?? etaSeconds;
   const displayEta = showingNextStop
-    ? trafficScale != null
-      ? Math.round(nextStop.etaSeconds * trafficScale)
-      : nextStop.etaSeconds
+    ? routeTraffic?.stop != null
+      ? Math.round(routeTraffic.stop.totalSeconds)
+      : trafficScale != null
+        ? Math.round(nextStop.etaSeconds * trafficScale)
+        : nextStop.etaSeconds
     : tripEta;
   const displayDistance = showingNextStop ? nextStop.distanceMeters : remainingDistanceMeters;
 
@@ -92,8 +125,11 @@ export function EtaDisplay({
     (showingNextStop ? trafficScale != null : scaledTrafficEta != null) &&
     (trafficMatchRatio ?? 0) > 0;
   const delaySecs =
-    !showingNextStop && isTrafficAdjusted && freeFlowEtaSeconds != null
-      ? Math.max(0, Math.round(displayEta - freeFlowEtaSeconds))
+    !showingNextStop && isTrafficAdjusted
+      ? Math.max(
+          0,
+          Math.round(displayEta - (remainingFreeFlowEta ?? freeFlowEtaSeconds ?? displayEta)),
+        )
       : 0;
 
   const nextStopSuffix = showingNextStop ? ` to ${nextStop.name}` : '';

@@ -194,8 +194,14 @@ describe('resolveTrafficConditions cascade order', () => {
     expect(result.unresolvedCells).toHaveLength(0);
     expect(result.segments).toHaveLength(3);
     expect(result.breakdown).toMatchObject({ localProbe: 1, coldStart: 2, unresolved: 0 });
-    // TomTom-seeded segments carry the history source with tomtom confidence
-    expect(result.segments.every((s) => s.source === 'history')).toBe(true);
+    // Upstream answers keep their own provenance and their own granularity: the
+    // TomTom readings are forwarded as measured instead of being re-labelled as
+    // cell-average "history" (which is what diluted a real jam to a cell mean).
+    const tomtom = result.segments.filter((s) => s.source === 'tomtom');
+    expect(tomtom).toHaveLength(2);
+    expect(tomtom.every((s) => s.coordinates.length === 1)).toBe(true);
+    // The locally answered cell is still synthesized from its condition.
+    expect(result.segments.filter((s) => s.source === 'history')).toHaveLength(1);
     // The seed is cached by the caller, not blended into the weekly probe
     // index — otherwise a cold-start answer would later be reported as
     // on-device history.
@@ -288,6 +294,48 @@ describe('resolveTrafficConditions cascade order', () => {
     expect(result.source).toBe('open_feed');
     expect(result.breakdown).toMatchObject({ openFeed: 1, coldStart: 2 });
     expect(result.unresolvedCells).toHaveLength(0);
+  });
+
+  it('keeps a feed reading as-is instead of averaging it over the cell', async () => {
+    // Two readings 1.7 km apart inside one ~4.9 km geohash5 cell: a jam and a
+    // clear stretch. Averaging them across the cell (the old behaviour) turned
+    // ratio 0.15 into 0.575 and lost most of the jam.
+    const cellPoints = [
+      { lat: 40.7, lng: -74.0 },
+      { lat: 40.7055, lng: -74.0 },
+      { lat: 40.708, lng: -74.0 },
+      { lat: 40.715, lng: -74.0 },
+    ].map((p) => ({ ...p, cell: geohashEncode(p.lat, p.lng, 5) }));
+    const cell = cellPoints[0].cell;
+    expect(cellPoints.every((p) => p.cell === cell)).toBe(true);
+
+    const reading = (lng: number, lat: number, ratio: number): NormalizedTrafficSegment => ({
+      id: `feed:${lat}`,
+      coordinates: [[lng, lat]],
+      currentSpeedMph: 0,
+      freeFlowSpeedMph: 0,
+      congestionRatio: ratio,
+      confidence: 0.9,
+      source: 'open_feed',
+      timestamp: 1_800_000_000,
+    });
+
+    const result = await resolveTrafficConditions({
+      cells: [cell],
+      bucket: BUCKET,
+      points: cellPoints,
+      history: makeHistory(),
+      openFeed: async () => [reading(-74.0, 40.7, 0.15), reading(-74.0, 40.715, 1)],
+      seedFromTomTom: async () => [],
+      p2pQuery: async () => [],
+    });
+
+    // The jam survives at its own ratio rather than the 0.575 cell average.
+    expect(result.segments.some((seg) => seg.congestionRatio === 0.15)).toBe(true);
+    expect(result.segments.some((seg) => seg.congestionRatio === 0.575)).toBe(false);
+    // Points with no reading within 500 m still fall back to the cell average,
+    // so sparse feed coverage does not leave holes in the overlay.
+    expect(result.segments.filter((seg) => seg.source === 'history')).toHaveLength(2);
   });
 
   it('treats a failing open feed as no data and still reaches TomTom', async () => {

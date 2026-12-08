@@ -7,7 +7,8 @@ import type {
 } from '../../models/trafficHistory';
 import { SOURCE_CONFIDENCE } from '../../models/trafficHistory';
 import type { NormalizedTrafficSegment } from '../../models/traffic';
-import { encode as geohashEncode } from '../../utils/geohash';
+import { encode as geohashEncode, neighbors as geohashNeighbors } from '../../utils/geohash';
+import { haversineMeters } from '../../utils/routeSnap';
 import { TrafficHistoryService, type ConditionObservation } from './trafficHistoryService';
 import { wireToEntry } from './p2pConditionWire';
 import { getTomTomRequestsUsed as tomTomRequestsUsed } from './tomtomAccess';
@@ -85,12 +86,59 @@ export interface CascadeResult {
   source: TrafficResolveSource;
   /** Cell → resolved condition. */
   conditions: Map<string, TrafficAreaCondition>;
-  /** Segments synthesized from conditions at the sample points. */
+  /**
+   * Best available segments: fine-grained upstream observations forwarded as
+   * they were measured, plus cell-condition segments for the sample points no
+   * observation covers.
+   */
   segments: NormalizedTrafficSegment[];
   /** Cells that no tier could satisfy. */
   unresolvedCells: string[];
   /** How many cells each tier actually answered (provenance for dev UI). */
   breakdown: TrafficSourceBreakdown;
+}
+
+/**
+ * How close a direct (per-road / per-tile-point) observation must be to a
+ * sample point for that point to stay on the observation instead of the cell
+ * average. Matches the ETA calculator's own sample-to-sample propagation.
+ */
+const DIRECT_COVERAGE_RADIUS_METERS = 500;
+
+/**
+ * Index of direct observation coordinates so a sample point can ask "is there a
+ * real measurement near me?" in a couple of geohash lookups.
+ */
+function indexObservationCoords(
+  segments: NormalizedTrafficSegment[],
+): Map<string, [number, number][]> {
+  const index = new Map<string, [number, number][]>();
+  for (const seg of segments) {
+    for (const coord of seg.coordinates) {
+      const hash = geohashEncode(coord[1], coord[0], 6);
+      const bucket = index.get(hash);
+      if (bucket) bucket.push(coord);
+      else index.set(hash, [coord]);
+    }
+  }
+  return index;
+}
+
+/** Whether a real observation sits within {@link DIRECT_COVERAGE_RADIUS_METERS} of a point. */
+function hasObservationNear(
+  point: { lat: number; lng: number },
+  index: Map<string, [number, number][]>,
+): boolean {
+  const hash = geohashEncode(point.lat, point.lng, 6);
+  const here: [number, number] = [point.lng, point.lat];
+  for (const cell of [hash, ...geohashNeighbors(hash)]) {
+    const bucket = index.get(cell);
+    if (!bucket) continue;
+    for (const coord of bucket) {
+      if (haversineMeters(here, coord) <= DIRECT_COVERAGE_RADIUS_METERS) return true;
+    }
+  }
+  return false;
 }
 
 /** Aggregate a set of observed segments into per-cell condition observations. */
@@ -140,6 +188,27 @@ export function observationsFromSegments(
     });
   }
   return out;
+}
+
+/** Turn one cell observation into the resolved condition row. */
+function conditionFromObservation(
+  cell: string,
+  obs: ConditionObservation,
+  bucket: TimeBucket,
+): TrafficAreaCondition {
+  return {
+    geohash5: cell,
+    dayOfWeek: bucket.dayOfWeek,
+    halfHour: bucket.halfHour,
+    avgSpeedMph: Math.round(obs.avgSpeedMph * 10) / 10,
+    avgCongestionRatio: obs.avgCongestionRatio,
+    freeFlowSpeedMph: obs.freeFlowSpeedMph,
+    sampleCount: 1,
+    probeSamples: 0,
+    observedSpanDays: 0,
+    lastObservedDay: Math.floor(Date.now() / 86_400_000),
+    lastUpdated: Math.floor(Date.now() / 1000),
+  };
 }
 
 /** Synthesize segments from resolved conditions at the sample points. */
@@ -203,6 +272,23 @@ export async function resolveTrafficConditions(req: CascadeRequest): Promise<Cas
     providerRequests: 0,
   };
 
+  // Fine-grained upstream answers (one reading per road segment or per ~500 m
+  // tile point). Flattening these into the ~5 km cell average below throws away
+  // the shape of the congestion: on the 19 km Long Island Parkway fixture a
+  // 3 km jam priced at 39 min through the readings came out at 26 min through
+  // the cell average. They are forwarded as measured, and only sample points
+  // with no observation within DIRECT_COVERAGE_RADIUS_METERS fall back to the
+  // cell average (sparse saved data still covers the route).
+  const directSegments: NormalizedTrafficSegment[] = [];
+  const collectDirect = (segments: NormalizedTrafficSegment[], cells: Set<string>): void => {
+    for (const seg of segments) {
+      const coord = seg.coordinates[0];
+      if (!coord) continue;
+      if (!cells.has(geohash5ForCoord(coord[0], coord[1]))) continue;
+      directSegments.push(seg);
+    }
+  };
+
   // Tier 1: local fresh
   if (missing.length > 0) {
     const fresh = await req.history.getFresh(missing, req.bucket);
@@ -233,27 +319,15 @@ export async function resolveTrafficConditions(req: CascadeRequest): Promise<Cas
       .catch(() => [] as NormalizedTrafficSegment[]);
     if (segments.length > 0) {
       const observations = observationsFromSegments(segments, geohash5ForCoord);
-      let resolvedAny = 0;
+      const resolvedCells = new Set<string>();
       for (const [cell, obs] of observations) {
-        if (!conditions.has(cell)) {
-          conditions.set(cell, {
-            geohash5: cell,
-            dayOfWeek: req.bucket.dayOfWeek,
-            halfHour: req.bucket.halfHour,
-            avgSpeedMph: Math.round(obs.avgSpeedMph * 10) / 10,
-            avgCongestionRatio: obs.avgCongestionRatio,
-            freeFlowSpeedMph: obs.freeFlowSpeedMph,
-            sampleCount: 1,
-            probeSamples: 0,
-            observedSpanDays: 0,
-            lastObservedDay: Math.floor(Date.now() / 86_400_000),
-            lastUpdated: Math.floor(Date.now() / 1000),
-          });
-          resolvedAny += 1;
-        }
+        if (conditions.has(cell)) continue;
+        conditions.set(cell, conditionFromObservation(cell, obs, req.bucket));
+        resolvedCells.add(cell);
       }
-      breakdown.savedFlow += resolvedAny;
-      if (resolvedAny > 0) source = raiseSource(source, 'saved-flow');
+      breakdown.savedFlow += resolvedCells.size;
+      collectDirect(segments, resolvedCells);
+      if (resolvedCells.size > 0) source = raiseSource(source, 'saved-flow');
       missing = missing.filter((c) => !conditions.has(c));
     }
   }
@@ -299,28 +373,15 @@ export async function resolveTrafficConditions(req: CascadeRequest): Promise<Cas
     const segments = await req.openFeed(missing).catch(() => [] as NormalizedTrafficSegment[]);
     if (segments.length > 0) {
       const observations = observationsFromSegments(segments, geohash5ForCoord);
-
-      let resolvedAny = 0;
+      const resolvedCells = new Set<string>();
       for (const [cell, obs] of observations) {
-        if (!conditions.has(cell)) {
-          conditions.set(cell, {
-            geohash5: cell,
-            dayOfWeek: req.bucket.dayOfWeek,
-            halfHour: req.bucket.halfHour,
-            avgSpeedMph: Math.round(obs.avgSpeedMph * 10) / 10,
-            avgCongestionRatio: obs.avgCongestionRatio,
-            freeFlowSpeedMph: obs.freeFlowSpeedMph,
-            sampleCount: 1,
-            probeSamples: 0,
-            observedSpanDays: 0,
-            lastObservedDay: Math.floor(Date.now() / 86_400_000),
-            lastUpdated: Math.floor(Date.now() / 1000),
-          });
-          resolvedAny += 1;
-        }
+        if (conditions.has(cell)) continue;
+        conditions.set(cell, conditionFromObservation(cell, obs, req.bucket));
+        resolvedCells.add(cell);
       }
-      breakdown.openFeed += resolvedAny;
-      if (resolvedAny > 0) source = raiseSource(source, 'open_feed');
+      breakdown.openFeed += resolvedCells.size;
+      collectDirect(segments, resolvedCells);
+      if (resolvedCells.size > 0) source = raiseSource(source, 'open_feed');
       missing = missing.filter((c) => !conditions.has(c));
     }
   }
@@ -337,36 +398,33 @@ export async function resolveTrafficConditions(req: CascadeRequest): Promise<Cas
       source = raiseSource(source, 'tomtom');
       const observations = observationsFromSegments(segments, geohash5ForCoord);
 
-      let resolvedAny = 0;
+      const resolvedCells = new Set<string>();
       for (const [cell, obs] of observations) {
-        if (!conditions.has(cell)) {
-          conditions.set(cell, {
-            geohash5: cell,
-            dayOfWeek: req.bucket.dayOfWeek,
-            halfHour: req.bucket.halfHour,
-            avgSpeedMph: Math.round(obs.avgSpeedMph * 10) / 10,
-            avgCongestionRatio: obs.avgCongestionRatio,
-            freeFlowSpeedMph: obs.freeFlowSpeedMph,
-            sampleCount: 1,
-            probeSamples: 0,
-            observedSpanDays: 0,
-            lastObservedDay: Math.floor(Date.now() / 86_400_000),
-            lastUpdated: Math.floor(Date.now() / 1000),
-          });
-          resolvedAny += 1;
-        }
+        if (conditions.has(cell)) continue;
+        conditions.set(cell, conditionFromObservation(cell, obs, req.bucket));
+        resolvedCells.add(cell);
       }
-      breakdown.coldStart += resolvedAny;
+      breakdown.coldStart += resolvedCells.size;
+      collectDirect(segments, resolvedCells);
       missing = missing.filter((c) => !conditions.has(c));
     }
   }
 
   breakdown.unresolved = missing.length;
 
+  const observationIndex = indexObservationCoords(directSegments);
+  const synthesizedPoints =
+    directSegments.length === 0
+      ? req.points
+      : req.points.filter((pt) => !hasObservationNear(pt, observationIndex));
+
   return {
     source,
     conditions,
-    segments: segmentsFromConditions(req.points, conditions, req.bucket, source),
+    segments: [
+      ...directSegments,
+      ...segmentsFromConditions(synthesizedPoints, conditions, req.bucket, source),
+    ],
     unresolvedCells: missing,
     breakdown,
   };

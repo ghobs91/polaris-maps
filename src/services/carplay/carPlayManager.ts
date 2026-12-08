@@ -52,6 +52,7 @@ import type {
 import type { UnifiedSearchResult } from '../search/unifiedSearch';
 import type { EmitterSubscription } from 'react-native';
 import type { NormalizedTrafficSegment } from '../../models/traffic';
+import { computeRemainingTrafficEta } from '../../utils/etaCalculator';
 import type { ValhallaRoute } from '../../models/route';
 import {
   recordEtaColorMemoHit,
@@ -1107,19 +1108,28 @@ export function toCarPlaySpeedLimit(speedLimitMph: number | undefined): {
 }
 
 /**
- * Trip ETA for CarPlay, matching the phone's `EtaDisplay`: the TomTom
- * full-route traffic ETA scaled by the remaining-distance fraction so it
- * stays in sync with the chevron, falling back to the base route ETA.
+ * Trip ETA for CarPlay, matching the phone's `EtaDisplay`: the part of the route
+ * still ahead priced with the live readings, falling back to the base route ETA.
+ *
+ * The store's traffic ETA covers the whole route, so scaling it by the
+ * remaining-distance fraction assumes congestion is spread evenly. It is not —
+ * that fallback is kept only for when no readings exist at all.
  */
 export function selectCarPlayEtaSeconds(
   state: Pick<
     ReturnType<typeof useNavigationStore.getState>,
     'activeRoute' | 'remainingDistanceMeters' | 'trafficEtaSeconds' | 'etaSeconds'
   >,
+  segments: NormalizedTrafficSegment[] = useTrafficStore.getState().normalizedSegments,
 ): number {
-  const totalMeters = state.activeRoute?.summary.distanceMeters ?? 0;
-  if (state.trafficEtaSeconds != null && state.activeRoute != null) {
+  const route = state.activeRoute;
+  if (state.trafficEtaSeconds != null && route != null) {
+    const totalMeters = route.summary.distanceMeters;
     const remaining = state.remainingDistanceMeters ?? totalMeters;
+    if (segments.length > 0) {
+      const completed = Math.max(0, Math.min(totalMeters, totalMeters - remaining));
+      return Math.round(computeRemainingTrafficEta(route, segments, completed).totalSeconds);
+    }
     const progress = totalMeters > 0 ? remaining / totalMeters : 0;
     return Math.round(progress * state.trafficEtaSeconds);
   }

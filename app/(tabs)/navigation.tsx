@@ -10,6 +10,7 @@ import type { MapViewHandle } from '@/components/map/MapView';
 import { NextTurnBanner, NavigationHud, FasterRouteBanner } from '@/components/navigation';
 import { RoutingTierBadge } from '@/components/navigation/RoutingTierBadge';
 import { TrafficCoverageBadge } from '@/components/map/TrafficCoverageBadge';
+import { EtaTrafficDiagnostic } from '@/components/navigation/EtaTrafficDiagnostic';
 import { AddDestinationPanel } from '@/components/navigation/AddDestinationPanel';
 import { IncidentReportPanel } from '@/components/navigation/IncidentReportPanel';
 import { IncidentAheadBanner } from '@/components/navigation/IncidentAheadBanner';
@@ -913,6 +914,8 @@ export default function NavigationScreen() {
         {devMode ? (
           <>
             <TrafficCoverageBadge />
+            <View style={styles.devBadgeSpacer} />
+            <EtaTrafficDiagnostic />
             <View style={styles.devBadgeSpacer} />
             <RoutingTierBadge />
           </>
