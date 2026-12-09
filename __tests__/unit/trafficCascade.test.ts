@@ -528,6 +528,31 @@ describe('observationsFromSegments', () => {
     expect(o!.avgSpeedMph).toBe(0);
     expect(o!.avgCongestionRatio).toBe(0.4);
   });
+
+  it('carries unanimous provenance so a probe row stays movement evidence', () => {
+    // Without this, `recordObservation` treats the aggregate as provider data
+    // (`source ?? 'tomtom'`), stores probeSamples: 0, and the device's own
+    // driving can never outrank a provider's cell answer.
+    const probe: NormalizedTrafficSegment = {
+      ...makeTomTomSegment(CELLS[0], 0.3),
+      source: 'p2p',
+    };
+    const o = observationsFromSegments([probe, probe], (lng, lat) =>
+      geohashEncode(lat, lng, 5),
+    ).get(CELLS[0]);
+    expect(o!.source).toBe('p2p');
+  });
+
+  it('does not claim provenance for a mixed-provenance cell', () => {
+    const probe: NormalizedTrafficSegment = {
+      ...makeTomTomSegment(CELLS[0], 0.3),
+      source: 'p2p',
+    };
+    const o = observationsFromSegments([probe, makeTomTomSegment(CELLS[0], 0.9)], (lng, lat) =>
+      geohashEncode(lat, lng, 5),
+    ).get(CELLS[0]);
+    expect(o!.source).toBeUndefined();
+  });
 });
 
 describe('segmentsFromConditions', () => {

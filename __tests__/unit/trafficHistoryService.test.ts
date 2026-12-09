@@ -137,7 +137,7 @@ describe('fresh vs historical queries', () => {
     expect(await service.getFresh([CELL], BUCKET)).toHaveLength(0);
   });
 
-  it('getHistorical requires the minimum sample count', async () => {
+  it('getHistorical requires the minimum sample count for provider-derived rows', async () => {
     const { service } = makeHistory({ minHistoricalSamples: 3 });
     await service.recordObservation(BUCKET, {
       geohash5: CELL,
@@ -160,6 +160,52 @@ describe('fresh vs historical queries', () => {
       freeFlowSpeedMph: 50,
     });
     expect(await service.getHistorical([CELL], BUCKET)).toHaveLength(1);
+  });
+
+  it('a single probe observation that reports delay answers the cell', async () => {
+    // The device drove this road at this weekday + hour and was slow. One such
+    // sample outranks a provider's cell model, so the cell must resolve locally
+    // (the provider tier is never reached for it) instead of waiting for the
+    // third sample of the same bucket.
+    const { service } = makeHistory({ minHistoricalSamples: 3 });
+    await service.recordObservation(BUCKET, {
+      geohash5: CELL,
+      avgSpeedMph: 10,
+      avgCongestionRatio: 0.2,
+      freeFlowSpeedMph: 50,
+      source: 'probe',
+    });
+    const rows = await service.getHistorical([CELL], BUCKET);
+    expect(rows).toHaveLength(1);
+    expect(rows[0].avgCongestionRatio).toBeCloseTo(0.2, 3);
+    expect(rows[0].probeSamples).toBe(1);
+  });
+
+  it('a single probe observation that flows freely does not answer the cell', async () => {
+    // One unrepresentative quick drive must not erase a known jam.
+    const { service } = makeHistory({ minHistoricalSamples: 3 });
+    await service.recordObservation(BUCKET, {
+      geohash5: CELL,
+      avgSpeedMph: 49,
+      avgCongestionRatio: 0.95,
+      freeFlowSpeedMph: 50,
+      source: 'probe',
+    });
+    expect(await service.getHistorical([CELL], BUCKET)).toHaveLength(0);
+  });
+
+  it('a single provider-derived observation never answers the cell early', async () => {
+    // Ratio-only evidence that came from a provider tile read is not a movement
+    // observation, so it keeps needing the full sample count.
+    const { service } = makeHistory({ minHistoricalSamples: 3 });
+    await service.recordObservation(BUCKET, {
+      geohash5: CELL,
+      avgSpeedMph: 10,
+      avgCongestionRatio: 0.2,
+      freeFlowSpeedMph: 50,
+      source: 'tomtom',
+    });
+    expect(await service.getHistorical([CELL], BUCKET)).toHaveLength(0);
   });
 
   it('getHistorical excludes rows older than the retention window', async () => {

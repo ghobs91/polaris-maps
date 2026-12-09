@@ -1,4 +1,5 @@
 import type {
+  ConditionObservationSource,
   TimeBucket,
   TrafficAreaCondition,
   TrafficResolveSource,
@@ -166,7 +167,15 @@ export function observationsFromSegments(
     let ratioSum = 0;
     let ratioWeight = 0;
     let freeFlowMax = 0;
+    // Provenance travels with the aggregate, and only when every contributing
+    // segment agrees. `recordObservation` uses it to decide whether the sample
+    // is movement evidence (`probeSamples`), which is what lets a single slow
+    // drive outrank a provider's cell answer — dropping it here silently made
+    // every locally observed row look provider-derived, so one's own driving
+    // could never win. Mixed provenance stays unclaimed.
+    const sources = new Set<ConditionObservationSource>();
     for (const s of cellSegments) {
+      if (s.source !== 'history') sources.add(s.source);
       const w = Math.max(0.05, s.confidence);
       // `currentSpeedMph: 0` is a "no speed, ratio only" sentinel (tile
       // sampler), not a stopped car. Averaging it as a real speed dilutes a
@@ -190,6 +199,7 @@ export function observationsFromSegments(
       avgSpeedMph: speedWeight > 0 ? speedSum / speedWeight : 0,
       avgCongestionRatio: ratioWeight > 0 ? ratioSum / ratioWeight : 1,
       freeFlowSpeedMph: freeFlowMax,
+      ...(sources.size === 1 ? { source: [...sources][0] } : {}),
     });
   }
   return out;

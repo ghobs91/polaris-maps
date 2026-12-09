@@ -149,6 +149,21 @@ export const P2P_QUERY_TIMEOUT_MS = 3_500;
 export const HISTORICAL_MIN_SAMPLES = 3;
 
 /**
+ * Congestion ratio at or below which ONE movement observation is already better
+ * evidence than a provider's cell answer.
+ *
+ * A provider tells you what its model thinks a ~5 km cell looks like; a device
+ * that actually drove the road at that weekday and hour seconds ago knows. The
+ * three-sample rule exists to stop a single unrepresentative *fast* drive from
+ * erasing a known jam — but when the lone sample says the road was slow, the
+ * risk runs the other way: ignoring it is what produces a confidently wrong, too
+ * short ETA. So the gate is asymmetric: one probe-derived sample that reports at
+ * least 10 % below free flow (`0.9`) answers the cell, and the provider is never
+ * even consulted for it.
+ */
+export const HISTORICAL_THIN_EVIDENCE_RATIO = 0.9;
+
+/**
  * Historical rows older than this are considered too stale to use.
  *
  * A month: flow patterns for a given cell × weekday × time of day change

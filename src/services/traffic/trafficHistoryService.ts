@@ -9,6 +9,7 @@ import {
   EMA_ALPHA,
   HISTORICAL_MIN_SAMPLES,
   HISTORICAL_MIN_SAMPLES_HOLIDAY,
+  HISTORICAL_THIN_EVIDENCE_RATIO,
   HISTORICAL_MAX_AGE_DAYS,
   HOLIDAY_MAX_AGE_DAYS,
   MAX_SAMPLE_COUNT,
@@ -216,13 +217,28 @@ export class TrafficHistoryService {
     return this.regularRows(cells, bucket);
   }
 
-  /** Regular-table rows for these cells: retention window + min samples. */
+  /**
+   * Regular-table rows for these cells: retention window + sample gate.
+   *
+   * The sample gate is asymmetric on purpose. A row with the full sample count
+   * always answers. A row with a single probe-derived sample answers too when
+   * that sample reports real delay — a device that drove this road at this
+   * weekday and hour is better evidence than a provider's cell model, and the
+   * provider is then never asked for the cell at all (it is a later cascade
+   * tier). A lone *free-flowing* sample does not answer: one unrepresentative
+   * quick drive must not erase a known jam.
+   */
   private async regularRows(cells: string[], bucket: TimeBucket): Promise<TrafficAreaCondition[]> {
     if (cells.length === 0) return [];
     const cutoff = this.nowFn() - this.historicalMaxAgeDays * 86_400;
     const rows = await this.backend.getByKey(cells, { ...bucket, holiday: false });
     return rows.filter(
-      (r) => r.lastUpdated >= cutoff && r.sampleCount >= this.minHistoricalSamples,
+      (r) =>
+        r.lastUpdated >= cutoff &&
+        (r.sampleCount >= this.minHistoricalSamples ||
+          (r.sampleCount >= 1 &&
+            r.probeSamples >= 1 &&
+            r.avgCongestionRatio <= HISTORICAL_THIN_EVIDENCE_RATIO)),
     );
   }
 
