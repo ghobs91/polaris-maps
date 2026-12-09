@@ -8,7 +8,7 @@
     "scheme": ["polaris-maps", "app.polarismaps.app"],
     "userInterfaceStyle": "automatic",
     "ios": {
-      "supportsTablet": true,
+      "supportsTablet": false,
       "bundleIdentifier": "com.polarismaps.app",
       "icon": "./assets/AppIcon.icon",
       "infoPlist": {
@@ -94,7 +94,8 @@
             ]
           }
         ]
-      }
+      },
+      "buildNumber": "531"
     },
     "android": {
       "adaptiveIcon": {

@@ -67,10 +67,12 @@ everything in "Remaining" was not, and is labelled as such.
    `app.polarismaps.app`. The apex `polarismaps.app` still answers with a Porkbun
    parking page / TLS failure, so `SITE_BASE_URL` stays on the app host until DNS
    redirects.
-2. **iPad 13" screenshots** — 1 of the 3 required cards exists
-   (`screenshots/out/ipad-01-explore.png`). iPad is enabled
-   (`supportsTablet: true`), so App Store Connect will not accept the listing
-   without them. Instructions below.
+2. ~~**iPad 13" screenshots**~~ — **not required for the 1.0 launch.** The app
+   ships iPhone-only (`app.json` `ios.supportsTablet: false`,
+   `TARGETED_DEVICE_FAMILY = 1`), so App Store Connect removes the iPad 13"
+   slot and `scripts/check-listing-assets.mjs` stops demanding it. Only 1 of the
+   3 cards exists (`screenshots/out/ipad-01-explore.png`); re-enable tablet
+   support and capture the rest when iPad returns — instructions in section 2.
 3. **CarPlay card** — captured: `screenshots/raw/carplay.png` (1920x720, active
    guidance with the maneuver banner, arrival bar and carousel) and copied to
    `screenshots/out/08-carplay.png`. `scripts/check-listing-assets.mjs` now
@@ -119,7 +121,12 @@ Version truth: `app.json` `version` is authoritative (`1.0`);
 numbers come from `scripts/next-build-number.mjs` (max of ASC and local) — use
 that script rather than `latest_testflight_build_number + 1` if you bump by hand.
 
-### 2. iPad 13" screenshots (required)
+### 2. iPad 13" screenshots (only when `supportsTablet` is true again)
+
+The 1.0 launch is iPhone-only, so this section does not apply yet. If iPad is
+re-enabled, `expo prebuild` restores `TARGETED_DEVICE_FAMILY = "1,2"`, App Store
+Connect requires 3 cards at 2064×2752, and the listing check fails until they
+exist.
 
 1. Install the simulator build on an iPad simulator and capture dark-mode screens:
    ```bash

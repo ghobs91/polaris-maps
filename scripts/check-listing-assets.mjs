@@ -27,6 +27,13 @@ const shotsDir = join(root, 'screenshots', 'out');
 const storeDir = join(root, 'screenshots', 'store');
 const offline = process.argv.includes('--offline');
 
+// A slot is only required when the binary actually targets that device family.
+// `expo.ios.supportsTablet` drives `TARGETED_DEVICE_FAMILY` at prebuild time, so
+// an iPhone-only build makes the iPad screenshot slot disappear from ASC — and
+// demanding iPad shots here would be a false blocker on every submission.
+const expo = JSON.parse(readFileSync(join(root, 'app.json'), 'utf8')).expo ?? {};
+const supportsTablet = expo.ios?.supportsTablet === true;
+
 const LIMITS = {
   'name.txt': 30,
   'subtitle.txt': 30,
@@ -52,8 +59,18 @@ const SHOT_SLOTS = [
   { name: 'iPhone 6.9"', width: 1320, height: 2868, minimum: 3, label: 'iphone-6.9' },
   // CarPlay guidance screens are only accepted at 1920x720 (and 800x480).
   { name: 'CarPlay', width: 1920, height: 720, minimum: 1, label: 'carplay' },
-  { name: 'iPad 13"', width: 2064, height: 2752, minimum: 3, label: 'ipad-13' },
+  {
+    name: 'iPad 13"',
+    width: 2064,
+    height: 2752,
+    minimum: 3,
+    label: 'ipad-13',
+    requiresTabletSupport: true,
+  },
 ];
+
+const requiredSlots = SHOT_SLOTS.filter((slot) => !slot.requiresTabletSupport || supportsTablet);
+const skippedSlots = SHOT_SLOTS.filter((slot) => !requiredSlots.includes(slot));
 
 // App Store Connect's Header and Search Results images are not screenshots and
 // fill no display slot, but they are dimension-checked just as strictly.
@@ -132,7 +149,7 @@ if (!existsSync(shotsDir)) {
   );
   const sizes = files.map((name) => ({ name, ...(pngSize(join(shotsDir, name)) ?? {}) }));
 
-  for (const slot of SHOT_SLOTS) {
+  for (const slot of requiredSlots) {
     const matching = sizes.filter((s) => s.width === slot.width && s.height === slot.height);
     if (matching.length < slot.minimum) {
       problems.push(
@@ -143,6 +160,12 @@ if (!existsSync(shotsDir)) {
     }
   }
 
+  for (const slot of skippedSlots) {
+    notes.push(`${slot.name} slot not required (ios.supportsTablet is not true)`);
+  }
+
+  // Stray detection still uses every known slot, so an iPad screenshot left
+  // behind from a tablet build is reported as legitimate rather than "unknown".
   const stray = sizes.filter(
     (s) => !SHOT_SLOTS.some((slot) => slot.width === s.width && slot.height === slot.height),
   );

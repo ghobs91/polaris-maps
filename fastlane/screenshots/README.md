@@ -9,13 +9,16 @@ and upload them before submission.
 
 ## Required sizes
 
-| Device                   | Size (portrait) | Required | Notes                        |
-| ------------------------ | --------------- | -------- | ---------------------------- |
-| iPhone 6.9" (16 Pro Max) | 1320 × 2868     | Yes      | Primary                      |
-| iPhone 6.5"              | 1284 × 2778     | Yes\*    | \*May be satisfied by 6.9"   |
-| iPad 13"                 | 2064 × 2752     | **Yes**  | `ios.supportsTablet` is true |
+| Device                   | Size (portrait) | Required | Notes                                |
+| ------------------------ | --------------- | -------- | ------------------------------------ |
+| iPhone 6.9" (16 Pro Max) | 1320 × 2868     | Yes      | Primary                              |
+| iPhone 6.5"              | 1284 × 2778     | Yes\*    | \*May be satisfied by 6.9"           |
+| iPad 13"                 | 2064 × 2752     | No       | Only if `ios.supportsTablet` is true |
 
-At least one iPhone size and the iPad size are required. Up to 10 per size.
+At least one iPhone size is required; the iPad size is required only when the
+build targets iPad. The 1.0 launch is iPhone-only
+(`app.json` `ios.supportsTablet: false`), so no iPad set is uploaded. Up to 10 per
+size.
 
 ## Suggested shots
 

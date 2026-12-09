@@ -65,11 +65,15 @@ Raw sources live in `screenshots/raw/` (gitignored): `live-traffic.png`,
 Edit the `CARDS` list in `compose.py` to change titles, icons, callouts, or the
 raw screen each card uses.
 
-## iPad (2064×2752)
+## iPad (2064×2752) — not shipped in 1.0
 
-`ios.supportsTablet` is `true`, so an iPad set is required. `compose_ipad()`
-renders the same card style on a 2064×2752 canvas; `IPAD_CARDS` currently has one
-card (`ipad-01-explore.png`) from `raw/ipad-map.png`. Add more entries as needed.
+The launch build is iPhone-only (`app.json` `ios.supportsTablet: false`), so App
+Store Connect has no iPad slot and nothing from `IPAD_CARDS` is uploaded.
+`compose_ipad()` still renders the same card style on a 2064×2752 canvas and
+`IPAD_CARDS` keeps `ipad-01-explore.png` (from `raw/ipad-map.png`), so turning
+tablet support back on later is a one-line config change plus two more entries
+here. The iPad captures in `raw/ipad-*.png` are all mid-transition frames with
+the rail and region drawer open — re-capture clean states before using them.
 
 ## Store hero images (Header + Search Results)
 
