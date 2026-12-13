@@ -22,22 +22,55 @@ import {
 // Exact hex matching fails because TomTom renders anti-aliased road
 // lines — pixel colors blend with the background.  Instead we classify
 // each pixel by Euclidean distance to these reference centroids.
+//
+// The flow tiles paint a road by *absolute speed band*, not by a delay
+// ratio: the color says "this stretch runs at roughly this speed". Reading a
+// color as a fraction of the road's own free flow mispriced every road that is
+// slow in absolute terms — a 27 mph residential street painted orange/red was
+// charged 10% of 27 mph (2.7 mph) for the 1.6 km around the sample. On the
+// Syosset→Levittown drive one such pixel took the whole route from 19 min of
+// free flow to 37 min on its own, while TomTom's own per-road flow data for the
+// same coordinates reported free flow. So the band's *speed* is what the tile
+// knows; `congestionRatio` is kept only because the map colors the route line
+// from it.
 
-const TRAFFIC_CENTROIDS: Array<{ r: number; g: number; b: number; ratio: number; label: string }> =
-  [
-    { r: 100, g: 200, b: 40, ratio: 1.0, label: 'green' },
-    { r: 230, g: 180, b: 40, ratio: 0.6, label: 'yellow' },
-    { r: 220, g: 110, b: 35, ratio: 0.35, label: 'orange' },
-    { r: 220, g: 70, b: 30, ratio: 0.1, label: 'red' },
-  ];
+const TRAFFIC_CENTROIDS: Array<{
+  r: number;
+  g: number;
+  b: number;
+  /** Ratio used for on-map route coloring only — never for pricing. */
+  displayRatio: number;
+  /**
+   * Upper edge of the absolute speed band the color stands for, in km/h.
+   * `null` means the color only says "free flow": it carries no slowing, so it
+   * reports no speed at all rather than a plausible-looking 75 mph that would
+   * then pollute the cell averages.
+   */
+  speedKmh: number | null;
+  label: string;
+}> = [
+  { r: 100, g: 200, b: 40, displayRatio: 1.0, speedKmh: null, label: 'green' },
+  { r: 230, g: 180, b: 40, displayRatio: 0.6, speedKmh: 50, label: 'yellow' },
+  { r: 220, g: 110, b: 35, displayRatio: 0.35, speedKmh: 30, label: 'orange' },
+  { r: 220, g: 70, b: 30, displayRatio: 0.1, speedKmh: 20, label: 'red' },
+];
+
+const KMH_TO_MPH = 0.621371;
 
 /** Maximum squared Euclidean distance from a reference centroid to still consider it a match. */
 const MAX_COLOR_DIST_SQ = 80 * 80; // ~80 units per channel
 
-/** Classify a pixel's RGB by finding the nearest traffic color centroid. Returns -1 for no match. */
-function rgbToRatio(r: number, g: number, b: number): number {
+/** What a matched pixel tells us: the band's speed and a display-only ratio. */
+export interface TileColorReading {
+  displayRatio: number;
+  currentSpeedMph: number;
+  label: string;
+}
+
+/** Classify a pixel's RGB by finding the nearest traffic color centroid. */
+function classifyTrafficColor(r: number, g: number, b: number): TileColorReading | null {
   let bestDistSq = Infinity;
-  let bestRatio = -1;
+  let best: (typeof TRAFFIC_CENTROIDS)[number] | null = null;
 
   for (const c of TRAFFIC_CENTROIDS) {
     const dr = r - c.r;
@@ -46,12 +79,16 @@ function rgbToRatio(r: number, g: number, b: number): number {
     const dSq = dr * dr + dg * dg + db * db;
     if (dSq < bestDistSq) {
       bestDistSq = dSq;
-      bestRatio = c.ratio;
+      best = c;
     }
   }
 
-  if (bestDistSq > MAX_COLOR_DIST_SQ) return -1;
-  return bestRatio;
+  if (!best || bestDistSq > MAX_COLOR_DIST_SQ) return null;
+  return {
+    displayRatio: best.displayRatio,
+    currentSpeedMph: best.speedKmh === null ? 0 : Math.round(best.speedKmh * KMH_TO_MPH * 10) / 10,
+    label: best.label,
+  };
 }
 
 // ── Web Mercator tile math ─────────────────────────────────────────
@@ -408,8 +445,8 @@ export async function sampleRouteTileColors(
     for (const pt of points) {
       const [r, g, b, a] = readPixel(tile, pt.px, pt.py);
       if (a < 128) continue; // transparent / no data
-      const ratio = rgbToRatio(r, g, b);
-      if (ratio < 0) continue;
+      const reading = classifyTrafficColor(r, g, b);
+      if (!reading) continue;
 
       // Build a synthetic segment for this point
       const id = `tile:${tx}/${ty}/${pt.px}/${pt.py}`;
@@ -419,9 +456,12 @@ export async function sampleRouteTileColors(
       segments.push({
         id,
         coordinates: [[pt.lng, pt.lat]],
-        currentSpeedMph: 0, // derived from ratio × route free-flow in ETA calc
+        // The band's own speed (mph); 0 for green = "no slowing". Priced
+        // against the segment's free-flow speed by the ETA calculator, which
+        // may only slow a road down.
+        currentSpeedMph: reading.currentSpeedMph,
         freeFlowSpeedMph: 0, // unknown — use route segment's own free-flow speed
-        congestionRatio: ratio,
+        congestionRatio: reading.displayRatio, // display only, never priced
         confidence: 0.8,
         source: 'tomtom',
         timestamp: Math.floor(Date.now() / 1000),
@@ -432,9 +472,9 @@ export async function sampleRouteTileColors(
   await Promise.all(tilePromises);
 
   if (__DEV__) {
-    const ratios = segments.map((s) => s.congestionRatio.toFixed(2));
+    const speeds = segments.map((s) => `${Math.round(s.currentSpeedMph)}mph`);
     console.log(
-      `[TileSampler] ${routeCoords.length} route coords → ${sampled.length} sampled points → ${byTile.size} tiles → ${segments.length} colored segments; ratios: ${ratios.slice(0, 20).join(', ')}`,
+      `[TileSampler] ${routeCoords.length} route coords → ${sampled.length} sampled points → ${byTile.size} tiles → ${segments.length} colored segments; band speeds: ${speeds.slice(0, 20).join(', ')}`,
     );
   }
 

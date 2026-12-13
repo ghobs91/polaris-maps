@@ -103,7 +103,13 @@ function solidTilePng(rgb: [number, number, number]): Buffer {
 
 /** TomTom's "stopped / heavy delay" red. */
 const RED_TILE = solidTilePng([220, 70, 30]);
-const mockTileBase64 = () => RED_TILE.toString('base64');
+/** Slow band (yellow). */
+const YELLOW_TILE = solidTilePng([230, 180, 40]);
+/** Free flow (green). */
+const GREEN_TILE = solidTilePng([100, 200, 40]);
+/** Bytes the fake cache / fetch hand back for every tile (red by default). */
+let currentTilePng = RED_TILE;
+const mockTileBase64 = () => currentTilePng.toString('base64');
 
 // ── Route under test ───────────────────────────────────────────────
 
@@ -123,6 +129,7 @@ beforeEach(() => {
   mockProviderCalls.length = 0;
   mockCachedAgeSec = null;
   mockFetch.mockReset();
+  currentTilePng = RED_TILE;
   global.fetch = mockFetch as unknown as typeof fetch;
   // eslint-disable-next-line @typescript-eslint/no-require-imports
   ({ sampleRouteTileColors } = require('../../src/services/traffic/tilePixelSampler') as Sampler);
@@ -180,5 +187,46 @@ describe('sampleRouteTileColors tile reuse', () => {
 
     expect(mockFetch).not.toHaveBeenCalled();
     expect(second.length).toBeGreaterThan(0);
+  });
+});
+
+// The flow tiles encode an *absolute* speed band, not a share of the road's free
+// flow. Pricing a color as a ratio charged a 27 mph residential street painted
+// orange at 10% of 27 mph for the 1.6 km around the sample, and one such pixel
+// took a 19 min Syosset→Levittown drive to 37 min while TomTom's per-road flow
+// data reported free flow for the same coordinates.
+describe('sampleRouteTileColors speed bands', () => {
+  it('prices a red band at its absolute speed, not 10% of free flow', async () => {
+    mockCachedAgeSec = 60;
+
+    const segments = await sampleRouteTileColors(ROUTE);
+
+    expect(segments.length).toBeGreaterThan(0);
+    // 20 km/h band → ~12.4 mph; the ratio stays for on-map coloring only.
+    expect(segments[0].currentSpeedMph).toBeCloseTo(12.4, 1);
+    expect(segments[0].congestionRatio).toBe(0.1);
+  });
+
+  it('reports a mid band speed for yellow', async () => {
+    mockCachedAgeSec = 60;
+    currentTilePng = YELLOW_TILE;
+
+    const segments = await sampleRouteTileColors(ROUTE);
+
+    // 50 km/h band → ~31.1 mph.
+    expect(segments[0].currentSpeedMph).toBeCloseTo(31.1, 1);
+    expect(segments[0].congestionRatio).toBe(0.6);
+  });
+
+  it('reports no slowing at all for green', async () => {
+    mockCachedAgeSec = 60;
+    currentTilePng = GREEN_TILE;
+
+    const segments = await sampleRouteTileColors(ROUTE);
+
+    // 0 = "no speed reading", so the segment keeps its own free flow and the
+    // cell averages are never polluted with an invented 75 mph.
+    expect(segments[0].currentSpeedMph).toBe(0);
+    expect(segments[0].congestionRatio).toBe(1);
   });
 });

@@ -539,9 +539,10 @@ export function calculateTrafficETA(
       nearest && Math.abs(nearest.distanceMeters - mid) <= MAX_READING_GAP_METERS ? nearest : null;
 
     // Determine the current speed to use for this segment:
-    // - If the matched segment has a live speed (Flow Segment API), use it directly.
-    // - If it only has a congestionRatio (tile sampler), derive speed from the
-    //   route segment's free-flow speed × congestionRatio.
+    // - If the reading carries its own speed (Flow Segment API, tile band,
+    //   probe), use it directly.
+    // - If it only has a congestionRatio, derive speed from the route
+    //   segment's free-flow speed × congestionRatio.
     // - Otherwise fall back to free-flow.
     // The baseline every price on this segment is measured against is the
     // router's own free-flow speed for it — the same speed the free-flow total
