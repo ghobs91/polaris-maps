@@ -102,13 +102,34 @@ describe('applyNavigationFocus', () => {
       }
     });
 
-    it('leaves buildings at their browse opacity so they stay visible', () => {
+    it('leaves the 2D building fill at its browse opacity', () => {
       const focused = applyNavigationFocus(DARK_MAP_STYLE_JSON, true);
-      for (const id of ['building', 'building-3d']) {
-        const key = id === 'building-3d' ? 'fill-extrusion-opacity' : 'fill-opacity';
-        expect(layer(focused, id)?.paint?.[key]).toEqual(
-          layer(DARK_MAP_STYLE_JSON, id)?.paint?.[key],
-        );
+      expect(layer(focused, 'building')?.paint?.['fill-opacity']).toEqual(
+        layer(DARK_MAP_STYLE_JSON, 'building')?.paint?.['fill-opacity'],
+      );
+    });
+
+    it('drops extruded buildings to a see-through opacity while navigating', () => {
+      // A block at 55° pitch hides the cross-street behind it, which is exactly
+      // the road the driver is about to turn onto.
+      const focused = applyNavigationFocus(DARK_MAP_STYLE_JSON, true);
+      const opacity = layer(focused, 'building-3d')?.paint?.['fill-extrusion-opacity'];
+      expect(opacity).toEqual(['interpolate', ['linear'], ['zoom'], 14, 0, 15, 0.6, 17, 0.6]);
+    });
+
+    it('keeps browse extrusion opacity opaque in both appearances', () => {
+      for (const styleJson of [DARK_MAP_STYLE_JSON, LIGHT_MAP_STYLE_JSON]) {
+        expect(layer(styleJson, 'building-3d')?.paint?.['fill-extrusion-opacity']).toEqual([
+          'interpolate',
+          ['linear'],
+          ['zoom'],
+          14,
+          0,
+          15,
+          1,
+          17,
+          1,
+        ]);
       }
     });
 

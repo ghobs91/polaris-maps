@@ -49,6 +49,99 @@ const LABEL_H = 30;
 
 const METERS_PER_DEG_LAT = 111_320;
 
+/**
+ * Camera attitude for POI thinning. Bearing is MapLibre's degrees clockwise
+ * from north; pitch is degrees above the horizon-facing plan view.
+ */
+export interface CameraTilt {
+  pitch: number;
+  bearing: number;
+}
+
+/**
+ * Below this pitch the camera still reads as plan view, so plan-view spacing is
+ * what the user sees and no foreshortening is applied.
+ */
+export const TILT_PITCH_THRESHOLD_DEG = 25;
+
+/**
+ * Floor on the depth compression, reached around 63°.
+ *
+ * Without a floor a 60°+ camera compresses the far field so hard that a single
+ * exclusion column would clear the whole horizon band and the map would go
+ * empty. 0.45 keeps roughly the far-field separation of a 63° camera, which the
+ * browse pinch gesture can reach but the navigation camera's 55° does not.
+ */
+export const MIN_DEPTH_SCALE = 0.45;
+
+/**
+ * How much the pitched camera compresses screen distance along its depth axis.
+ *
+ * 1 means no pitch (plan view). At 55° a screen pixel along the view direction
+ * covers 1/cos(55°) ≈ 1.74× the ground distance of a pixel across it, so POIs
+ * spaced for plan view pile up on the horizon band — the density blow-up that
+ * only appears once the map is tilted.
+ */
+export function depthScaleForPitch(pitch: number): number {
+  if (!Number.isFinite(pitch) || pitch <= TILT_PITCH_THRESHOLD_DEG) return 1;
+  const clamped = Math.min(85, pitch);
+  return Math.max(MIN_DEPTH_SCALE, Math.cos((clamped * Math.PI) / 180));
+}
+
+/**
+ * Floor on how much extra exclusion area a tilted camera earns, reached at the
+ * same angle as {@link MIN_DEPTH_SCALE}.
+ */
+export const MAX_TILT_DENSITY = 2.2;
+
+/**
+ * Extra exclusion area a tilted camera needs on top of the depth compression.
+ *
+ * `depthScaleForPitch` only restores screen-space spacing along the view
+ * direction, which keeps a tilted map pinning exactly as many labels *per
+ * screen pixel* as a flat one. That is still too dense: the pitched trapezoid
+ * covers several times more ground near the horizon, so the same per-pixel
+ * spacing packs 2–3× the labels onto the screen (the horizon band of a 55°
+ * camera, where the user reported the crowding). Scaling both axes by
+ * `1 / depthScale` trades that expanded ground area back, so the label count per
+ * screen stays close to the plan-view count instead of growing with tilt.
+ */
+export function tiltDensity(tilt?: CameraTilt): number {
+  const depthScale = depthScaleForPitch(tilt?.pitch ?? 0);
+  if (depthScale >= 1) return 1;
+  return Math.min(MAX_TILT_DENSITY, 1 / depthScale);
+}
+
+/**
+ * Map plan-view offsets into the pitched camera's screen axes.
+ *
+ * Returns null when the camera is flat enough that the work would be wasted.
+ *
+ * Offsets are expressed east/south (screen-right and screen-down at bearing 0),
+ * the axes the mercator pixel space and the exclusion grids already use. The
+ * camera's screen-right unit vector is `(cos h, sin h)` and its screen-down unit
+ * vector is `(-sin h, cos h)` for bearing h, so the rotation alone would only
+ * re-orient the grid; the useful part is the depth compression afterwards.
+ *
+ * Compressing depth *coordinates* is deliberate. It scales every depth
+ * difference inside `hasOverlap`, which is exactly equivalent to widening the
+ * depth gap by `1/depthScale` for each pair — without having to touch the
+ * gap/cell arithmetic that the placement grid depends on.
+ */
+function cameraProjector(
+  tilt?: CameraTilt,
+): ((xEast: number, ySouth: number) => { x: number; y: number }) | null {
+  const depthScale = depthScaleForPitch(tilt?.pitch ?? 0);
+  if (depthScale >= 1) return null;
+  const bearing = (((tilt?.bearing ?? 0) % 360) * Math.PI) / 180;
+  const cos = Math.cos(bearing);
+  const sin = Math.sin(bearing);
+  return (xEast, ySouth) => ({
+    x: xEast * cos + ySouth * sin,
+    y: (-xEast * sin + ySouth * cos) * depthScale,
+  });
+}
+
 function viewportMargin(bounds: ViewportBounds): { lat: number; lng: number } {
   return {
     lat: Math.max(0.00015, (bounds.maxLat - bounds.minLat) * 0.08),
@@ -164,16 +257,21 @@ function selectStreetLevelCandidates(
   entries: Array<{ poi: OsmPoi; x: number; y: number }>,
   bounds: ViewportBounds,
   zoom: number,
+  tilt?: CameraTilt,
 ): Array<{ poi: OsmPoi; x: number; y: number }> {
   const refLat = (bounds.minLat + bounds.maxLat) / 2;
-  const buildingGapMeters = streetLevelBuildingGapMeters(zoom);
+  const buildingGapMeters = streetLevelBuildingGapMeters(zoom) * tiltDensity(tilt);
   const buildingGrid = new PlacementGrid(buildingGapMeters, buildingGapMeters);
+  const project = cameraProjector(tilt);
   const selected: Array<{ poi: OsmPoi; x: number; y: number }> = [];
 
   for (const entry of entries) {
     const { x: meterX, y: meterY } = toLocalMeters(entry.poi.lat, entry.poi.lng, refLat);
-    if (buildingGrid.hasOverlap(meterX, meterY, buildingGapMeters, buildingGapMeters)) continue;
-    buildingGrid.insert(meterX, meterY);
+    // `toLocalMeters` counts latitude upwards; the grid's depth axis counts
+    // downwards, so the sign flips on the way into camera space.
+    const placed = project ? project(meterX, -meterY) : { x: meterX, y: -meterY };
+    if (buildingGrid.hasOverlap(placed.x, placed.y, buildingGapMeters, buildingGapMeters)) continue;
+    buildingGrid.insert(placed.x, placed.y);
     selected.push(entry);
   }
 
@@ -213,6 +311,7 @@ export function filterPoisForDisplay(
   pois: OsmPoi[],
   bounds: ViewportBounds,
   zoom: number,
+  tilt?: CameraTilt,
 ): OsmPoi[] {
   if (pois.length === 0) return [];
 
@@ -224,10 +323,17 @@ export function filterPoisForDisplay(
   if (viewportPois.length === 0) return [];
 
   // -- 1. Compute pixel positions -------------------------------------------
+  // A pitched camera foreshortens depth, so positions are moved into camera
+  // space first: the exclusion grid below then measures screen distance, not
+  // ground distance. Without this the horizon band of a tilted map renders at
+  // plan-view density and the pins pile up (see `depthScaleForPitch`).
+  const project = cameraProjector(tilt);
   type Entry = { poi: OsmPoi; x: number; y: number };
   const entries: Entry[] = viewportPois.map((poi) => {
     const { x, y } = toPixel(poi.lat, poi.lng, zoom);
-    return { poi, x, y };
+    if (!project) return { poi, x, y };
+    const placed = project(x, y);
+    return { poi, x: placed.x, y: placed.y };
   });
 
   // -- 2. Candidate ordering -------------------------------------------------
@@ -236,7 +342,7 @@ export function filterPoisForDisplay(
     // At street level, Google/Apple-style rendering favours local completeness
     // over viewport-wide category diversity. Collapse only near-identical
     // storefront coordinates so adjacent buildings can all remain visible.
-    candidates = selectStreetLevelCandidates(entries, bounds, zoom);
+    candidates = selectStreetLevelCandidates(entries, bounds, zoom, tilt);
   } else {
     // Group by subtype so we interleave categories: restaurant, cafe,
     // pharmacy, restaurant (2nd), cafe (2nd), … rather than all restaurants
@@ -260,7 +366,10 @@ export function filterPoisForDisplay(
 
   // -- 3. Greedy pixel-exclusion selection (grid-accelerated) ---------------
   const maxTotal = maxTotalForZoom(zoom);
-  const { gapX, gapY } = exclusionGaps(zoom);
+  const density = tiltDensity(tilt);
+  const { gapX: planGapX, gapY: planGapY } = exclusionGaps(zoom);
+  const gapX = planGapX * density;
+  const gapY = planGapY * density;
   const grid = new PlacementGrid(gapX, gapY);
   const result: OsmPoi[] = [];
 
@@ -283,18 +392,25 @@ export function filterPoiLabelsForDisplay(
   pois: OsmPoi[],
   bounds: ViewportBounds,
   zoom: number,
+  tilt?: CameraTilt,
 ): OsmPoi[] {
   if (pois.length === 0) return [];
 
+  const project = cameraProjector(tilt);
   const entries = pois
     .filter((poi) => isWithinViewport(poi, bounds))
-    .map((poi) => ({
-      poi,
-      ...toPixel(poi.lat, poi.lng, zoom),
-    }));
+    .map((poi) => {
+      const { x, y } = toPixel(poi.lat, poi.lng, zoom);
+      if (!project) return { poi, x, y };
+      const placed = project(x, y);
+      return { poi, x: placed.x, y: placed.y };
+    });
   if (entries.length === 0) return [];
 
-  const { gapX, gapY } = labelExclusionGaps(zoom);
+  const density = tiltDensity(tilt);
+  const { gapX: planGapX, gapY: planGapY } = labelExclusionGaps(zoom);
+  const gapX = planGapX * density;
+  const gapY = planGapY * density;
   const grid = new PlacementGrid(gapX, gapY);
   const result: OsmPoi[] = [];
 

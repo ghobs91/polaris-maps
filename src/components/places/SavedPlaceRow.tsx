@@ -24,6 +24,8 @@ interface SavedPlaceRowProps {
   distanceMeters?: number | null;
   /** Community or already-resolved external rating, when known. */
   reviewSummary?: PlaceReviewSummary | null;
+  /** Place is called out on the map pane above the list. */
+  highlighted?: boolean;
 }
 
 const PROVIDER_LABEL: Record<RatingSourceId, string> = {
@@ -45,6 +47,7 @@ export const SavedPlaceRow = memo(function SavedPlaceRow({
   websiteUrl,
   distanceMeters,
   reviewSummary,
+  highlighted = false,
 }: SavedPlaceRowProps) {
   const { colors } = useTheme();
   const styles = useMemo(() => createStyles(colors), [colors]);
@@ -58,7 +61,11 @@ export const SavedPlaceRow = memo(function SavedPlaceRow({
 
   return (
     <Pressable
-      style={({ pressed }) => [styles.container, pressed && styles.pressed]}
+      style={({ pressed }) => [
+        styles.container,
+        highlighted && styles.highlighted,
+        pressed && styles.pressed,
+      ]}
       onPress={onPress}
       onLongPress={onLongPress}
       delayLongPress={350}
@@ -165,4 +172,5 @@ const createStyles = (colors: ReturnType<typeof useTheme>['colors']) =>
     },
     bookmark: { paddingTop: 2 },
     pressed: { opacity: 0.7 },
+    highlighted: { backgroundColor: colors.primary + '1A' },
   });

@@ -413,7 +413,10 @@ const style = {
         'fill-extrusion-color': '#425670',
         'fill-extrusion-height': ['coalesce', ['get', 'render_height'], ['get', 'height'], 10],
         'fill-extrusion-base': ['coalesce', ['get', 'render_min_height'], ['get', 'min_height'], 0],
-        'fill-extrusion-opacity': ['interpolate', ['linear'], ['zoom'], 14, 0, 15, 0.85, 17, 0.95],
+        // Solid in browse. The navigation-focus variant (navFocusStyle.ts)
+        // re-states the same expression with see-through outputs so the driver
+        // can read the road/route through a block.
+        'fill-extrusion-opacity': ['interpolate', ['linear'], ['zoom'], 14, 0, 15, 1, 17, 1],
         'fill-extrusion-vertical-gradient': true,
       },
     },

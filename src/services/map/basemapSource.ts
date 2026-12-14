@@ -26,6 +26,19 @@ import { logDiagnostic } from '../diagnostics/diagnosticsLog';
 
 const VECTOR_SOURCE_ID = 'openmaptiles';
 
+/**
+ * Attribution that must stay visible for the vector basemap.
+ *
+ * MapLibre's own attribution control is disabled app-wide (the satellite style
+ * supplies its own), so the base map credit has to be rendered by the app. The
+ * OpenMapTiles schema is ODbL-derived data served by OpenFreeMap, and ODbL
+ * requires the credit to be visible next to the map — not buried in Settings.
+ */
+export const BASEMAP_ATTRIBUTIONS: readonly string[] = [
+  '© OpenMapTiles',
+  '© OpenStreetMap contributors (ODbL)',
+];
+
 let _override: string | null = null;
 
 /** True when `url` is a usable https tile template. */

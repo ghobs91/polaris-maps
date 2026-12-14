@@ -37,6 +37,7 @@ import { IncidentLayer } from './IncidentLayer';
 import { StreetViewCoverageLayer } from './StreetViewCoverageLayer';
 import { MapChrome } from './MapChrome';
 import { MapAttribution } from './MapAttribution';
+import { BASEMAP_ATTRIBUTIONS } from '../../services/map/basemapSource';
 import { useReducedMotion } from '../../hooks/useReducedMotion';
 import { consumeMapLongPress, consumeMapPress, extractScreenPoint } from './mapPressHandlers';
 import { resolveMapStyle } from './mapStyleResolver';
@@ -989,6 +990,19 @@ export const MapView = forwardRef<MapViewHandle, MapViewProps>(function MapView(
     satelliteUpdateRef.current = updateSatelliteViewportStyle;
   }, [updateSatelliteViewportStyle]);
 
+  /**
+   * The basemap credit is always present; satellite sources are appended when
+   * that style is mounted. MapLibre's own attribution control is disabled, so
+   * this is the only place the ODbL credit is rendered next to the map.
+   */
+  const mapAttributions = useMemo(
+    () =>
+      mapStylePref === 'satellite'
+        ? [...BASEMAP_ATTRIBUTIONS, ...satelliteAttributions]
+        : [...BASEMAP_ATTRIBUTIONS],
+    [mapStylePref, satelliteAttributions],
+  );
+
   // Apply the scoped style as soon as satellite mode turns on, using the last
   // settled viewport (the region handler may not fire again until a pan).
   useEffect(() => {
@@ -1422,8 +1436,11 @@ export const MapView = forwardRef<MapViewHandle, MapViewProps>(function MapView(
         {/* POI badges are hidden while navigating: the focus style strips the
             basemap's own POI labels, and pills on top of the route would
             undo that. Transit stays mounted (toggled by style visibility) to
-            avoid a GPU re-upload. */}
-        {!navigationMode && <POILayer />}
+            avoid a GPU re-upload.
+            Pitch/bearing come from the live camera: a tilted camera compresses
+            depth, so plan-view pin spacing would otherwise pile badges up in
+            the horizon band. */}
+        {!navigationMode && <POILayer pitch={camera.pitch} bearing={camera.bearing} />}
 
         {/* Street-view coverage overlay — tapping a covered area opens the 3D
             viewer. Hidden while navigating, like the POI pills. */}
@@ -1450,12 +1467,12 @@ export const MapView = forwardRef<MapViewHandle, MapViewProps>(function MapView(
         />
       )}
 
-      {/* Imagery attribution for the satellite style (MapLibre's own control is
-          disabled app-wide). Tapping reveals the visible sources. */}
-      {!navigationMode && mapStylePref === 'satellite' && (
+      {/* Basemap + imagery attribution (MapLibre's own control is disabled
+          app-wide). Tapping reveals the visible sources. */}
+      {!navigationMode && (
         <MapAttribution
-          attributions={satelliteAttributions}
-          latestScene={satelliteLatestScene}
+          attributions={mapAttributions}
+          latestScene={mapStylePref === 'satellite' ? satelliteLatestScene : null}
           bottomInset={insets.bottom + 12}
         />
       )}

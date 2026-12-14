@@ -1,8 +1,13 @@
 import {
+  depthScaleForPitch,
   filterPoiLabelsForDisplay,
   filterPoisForDisplay,
   filterPoisInViewport,
+  MAX_TILT_DENSITY,
+  MIN_DEPTH_SCALE,
   STREET_LEVEL_POI_ZOOM,
+  TILT_PITCH_THRESHOLD_DEG,
+  tiltDensity,
   ViewportBounds,
 } from '../../src/utils/poiSpatialFilter';
 import type { OsmPoi } from '../../src/services/poi/osmFetcher';
@@ -188,6 +193,146 @@ describe('filterPoisForDisplay', () => {
 
     expect(visible.length).toBeGreaterThan(labeled.length);
     expect(labeled.length).toBeGreaterThan(0);
+  });
+});
+
+describe('camera pitch', () => {
+  /** Viewport around Herald Square, the block in the reported screenshot. */
+  const MIDTOWN_BOUNDS: ViewportBounds = {
+    minLat: 40.745,
+    minLng: -73.995,
+    maxLat: 40.755,
+    maxLng: -73.98,
+  };
+
+  it('treats a camera under 25° as plan view', () => {
+    expect(depthScaleForPitch(0)).toBe(1);
+    expect(depthScaleForPitch(TILT_PITCH_THRESHOLD_DEG)).toBe(1);
+    expect(depthScaleForPitch(-10)).toBe(1);
+    expect(depthScaleForPitch(Number.NaN)).toBe(1);
+  });
+
+  it('compresses depth by cos(pitch) once the camera tilts', () => {
+    expect(depthScaleForPitch(55)).toBeCloseTo(Math.cos((55 * Math.PI) / 180), 10);
+    expect(depthScaleForPitch(60)).toBeCloseTo(0.5, 10);
+    expect(depthScaleForPitch(80)).toBe(MIN_DEPTH_SCALE);
+  });
+
+  it('trades back the extra ground a tilted camera shows', () => {
+    expect(tiltDensity()).toBe(1);
+    expect(tiltDensity({ pitch: TILT_PITCH_THRESHOLD_DEG, bearing: 0 })).toBe(1);
+    expect(tiltDensity({ pitch: 55, bearing: 0 })).toBeCloseTo(
+      1 / Math.cos((55 * Math.PI) / 180),
+      10,
+    );
+    // Floored so a very steep camera cannot thin the map into emptiness.
+    expect(tiltDensity({ pitch: 80, bearing: 0 })).toBe(MAX_TILT_DENSITY);
+  });
+
+  it('leaves the cull untouched at plan-view pitch', () => {
+    const pois = generatePois(300, MIDTOWN_BOUNDS);
+    const flat = filterPoisForDisplay(pois, MIDTOWN_BOUNDS, 16);
+
+    expect(filterPoisForDisplay(pois, MIDTOWN_BOUNDS, 16, { pitch: 0, bearing: 32 })).toEqual(flat);
+    expect(filterPoisForDisplay(pois, MIDTOWN_BOUNDS, 16, { pitch: 20, bearing: 32 })).toEqual(
+      flat,
+    );
+  });
+
+  it('drops pins on a tilted camera, and drops more the further it tilts', () => {
+    const pois = generatePois(400, MIDTOWN_BOUNDS);
+    const flat = filterPoisForDisplay(pois, MIDTOWN_BOUNDS, 16).length;
+    const tilted = filterPoisForDisplay(pois, MIDTOWN_BOUNDS, 16, { pitch: 55, bearing: 0 }).length;
+    const steep = filterPoisForDisplay(pois, MIDTOWN_BOUNDS, 16, { pitch: 75, bearing: 0 }).length;
+
+    expect(flat).toBeGreaterThan(0);
+    expect(tilted).toBeLessThan(flat);
+    // 75° is past the compression floor, so it can only be as sparse as 55°.
+    expect(steep).toBeLessThanOrEqual(tilted);
+  });
+
+  it('thins harder along the camera depth axis than across it', () => {
+    // At zoom 16 the exclusion gap is ~61px across and ~19px deep. Pins 24px
+    // apart along the view direction therefore collide long before pins 68px
+    // apart across it, which is the pile-up the tilted screenshot showed.
+    const lat = 40.7505;
+    const lng = -73.985;
+    const column: OsmPoi[] = Array.from({ length: 5 }, (_, i) =>
+      makePoi(`column ${i}`, lat + i * 0.000406, lng),
+    );
+    const row: OsmPoi[] = Array.from({ length: 5 }, (_, i) =>
+      makePoi(`row ${i}`, lat, lng + i * 0.0015),
+    );
+    const tilt = { pitch: 55, bearing: 0 };
+
+    expect(filterPoisForDisplay(column, MIDTOWN_BOUNDS, 16)).toHaveLength(5);
+    expect(filterPoisForDisplay(row, MIDTOWN_BOUNDS, 16)).toHaveLength(5);
+
+    const acrossCount = filterPoisForDisplay(row, MIDTOWN_BOUNDS, 16, tilt).length;
+    const depthCount = filterPoisForDisplay(column, MIDTOWN_BOUNDS, 16, tilt).length;
+    expect(acrossCount).toBeLessThan(5);
+    expect(depthCount).toBeLessThan(acrossCount);
+  });
+
+  it('rotates the depth axis with the camera bearing', () => {
+    // A north-south leg of pins ~48px apart survives a flat camera and is still
+    // legible at bearing 0, where it runs away from the camera. Turn the camera
+    // 90° and the same leg lies across the view, so it must clear the wider
+    // pill gap and thins harder.
+    const lat = 40.7505;
+    const lng = -73.985;
+    const column: OsmPoi[] = Array.from({ length: 5 }, (_, i) =>
+      makePoi(`leg ${i}`, lat + i * 0.00081, lng),
+    );
+
+    expect(filterPoisForDisplay(column, MIDTOWN_BOUNDS, 16)).toHaveLength(5);
+    const downTheView = filterPoisForDisplay(column, MIDTOWN_BOUNDS, 16, {
+      pitch: 55,
+      bearing: 0,
+    }).length;
+    const acrossTheView = filterPoisForDisplay(column, MIDTOWN_BOUNDS, 16, {
+      pitch: 55,
+      bearing: 90,
+    }).length;
+
+    expect(downTheView).toBeLessThan(5);
+    expect(acrossTheView).toBeLessThanOrEqual(downTheView);
+  });
+
+  it('thins a dense field whichever way the camera faces', () => {
+    // Irregular offsets on purpose: a perfect grid aliases against the
+    // rotation and hides the effect behind a coincidence.
+    const pois: OsmPoi[] = Array.from({ length: 400 }, (_, i) => {
+      const h = Math.sin(i * 12.9898) * 43758.5453;
+      const fx = h - Math.floor(h);
+      const fy = (h * 7.31) % 1;
+      return makePoi(
+        `jitter ${i}`,
+        40.745 + 0.01 * fy,
+        -73.995 + 0.015 * fx,
+        ['restaurant', 'cafe', 'pharmacy', 'bank'][i % 4],
+      );
+    });
+    const flat = filterPoisForDisplay(pois, MIDTOWN_BOUNDS, 16).length;
+
+    for (const bearing of [0, 45, 90, 135, 270]) {
+      expect(
+        filterPoisForDisplay(pois, MIDTOWN_BOUNDS, 16, { pitch: 55, bearing }).length,
+      ).toBeLessThan(flat);
+    }
+  });
+
+  it('thins name pills on a tilted camera too', () => {
+    const pois = generatePois(400, MIDTOWN_BOUNDS);
+    const tilt = { pitch: 55, bearing: 0 };
+    const flatVisible = filterPoisForDisplay(pois, MIDTOWN_BOUNDS, 16);
+    const tiltedVisible = filterPoisForDisplay(pois, MIDTOWN_BOUNDS, 16, tilt);
+
+    const flatLabels = filterPoiLabelsForDisplay(flatVisible, MIDTOWN_BOUNDS, 16);
+    const tiltedLabels = filterPoiLabelsForDisplay(tiltedVisible, MIDTOWN_BOUNDS, 16, tilt);
+
+    expect(flatLabels.length).toBeGreaterThan(0);
+    expect(tiltedLabels.length).toBeLessThan(flatLabels.length);
   });
 });
 

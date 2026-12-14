@@ -5,7 +5,7 @@ import { MAX_FONT_SCALE_CHROME } from '../../constants/a11y';
 import type { SentinelScene } from '../../services/map/sentinelStac';
 
 interface MapAttributionProps {
-  /** Attribution strings for the currently visible imagery sources. */
+  /** Attribution strings for the currently visible map and imagery sources. */
   attributions: string[];
   /** Freshest Sentinel-2 scene over the viewport, when known. */
   latestScene?: SentinelScene | null;
@@ -19,12 +19,13 @@ function formatSceneDate(iso: string): string {
 }
 
 /**
- * Attribution control for the satellite imagery layers.
+ * Attribution control for the basemap and the satellite imagery layers.
  *
- * MapLibre's own attribution is disabled app-wide, but the satellite style's
- * per-source attribution must still be surfaced. A compact pill opens a panel
- * listing the attributions of the currently visible imagery sources, plus the
- * freshest Sentinel-2 acquisition date discovered for the viewport.
+ * MapLibre's own attribution is disabled app-wide, so both the ODbL credit for
+ * the vector basemap and the satellite style's per-source attributions have to
+ * be surfaced here. A compact pill opens a panel listing the attributions of
+ * the currently visible sources, plus the freshest Sentinel-2 acquisition date
+ * discovered for the viewport.
  */
 export function MapAttribution({
   attributions,
@@ -41,11 +42,11 @@ export function MapAttribution({
         onPress={() => setOpen(true)}
         hitSlop={8}
         accessibilityRole="button"
-        accessibilityLabel="Map imagery attribution"
+        accessibilityLabel="Map attribution"
       >
         <Ionicons name="information-circle-outline" size={14} color="#FFFFFF" />
         <Text style={styles.pillText} maxFontSizeMultiplier={MAX_FONT_SCALE_CHROME}>
-          Imagery
+          ©
         </Text>
       </Pressable>
 
@@ -58,7 +59,7 @@ export function MapAttribution({
         >
           <View style={styles.card}>
             <Text style={styles.cardTitle} maxFontSizeMultiplier={MAX_FONT_SCALE_CHROME}>
-              Imagery attribution
+              Map attribution
             </Text>
             {latestScene && (
               <Text style={styles.scene} maxFontSizeMultiplier={MAX_FONT_SCALE_CHROME}>

@@ -6,7 +6,9 @@ import { useOsmPoiStore } from '../../stores/osmPoiStore';
 import { useMapStore } from '../../stores/mapStore';
 import { useShallow } from 'zustand/react/shallow';
 import { useTheme } from '../../contexts/ThemeContext';
+import { logDiagnostic } from '../../services/diagnostics/diagnosticsLog';
 import {
+  depthScaleForPitch,
   filterPoiLabelsForDisplay,
   filterPoisForDisplay,
   filterPoisInViewport,
@@ -27,6 +29,8 @@ const CLUSTER_ANCHOR = { x: 0.5, y: 0.5 } as const;
 
 const ICON_SIZE = 20;
 const ICON_HALF = ICON_SIZE / 2;
+/** Screen-pixel spacing the cluster grid aims for on a flat camera. */
+const CLUSTER_GRID_PIXELS = 44;
 /** Max width of the name pill, including its horizontal padding. */
 const PILL_MAX_WIDTH = 126;
 /**
@@ -146,7 +150,14 @@ const ClusterBadge = memo(function ClusterBadge({
   );
 });
 
-export function POILayer() {
+export interface POILayerProps {
+  /** Camera pitch in degrees. A tilted camera compresses depth, so plan-view spacing reads far too dense. */
+  pitch?: number;
+  /** Camera bearing in degrees clockwise from north; rotates the thinning grid. */
+  bearing?: number;
+}
+
+export function POILayer({ pitch = 0, bearing = 0 }: POILayerProps = {}) {
   const { pois, categorySearchResults, zoom, bounds } = useOsmPoiStore(
     useShallow((s) => ({
       pois: s.pois,
@@ -176,6 +187,8 @@ export function POILayer() {
   // displaying search-result pills on the map.
   const activePois = categorySearchResults ?? pois;
 
+  const tilt = useMemo(() => ({ pitch, bearing }), [pitch, bearing]);
+
   /** Non-overlapping, category-diverse subset — recomputed when pois/bounds/zoom change */
   const visiblePois = useMemo(() => {
     if (!bounds || activePois.length === 0) return [];
@@ -187,8 +200,8 @@ export function POILayer() {
     if (categorySearchResults && zoom < STREET_LEVEL_POI_ZOOM) {
       return filterPoisInViewport(activePois, bounds);
     }
-    return filterPoisForDisplay(activePois, bounds, zoom);
-  }, [activePois, bounds, zoom, categorySearchResults]);
+    return filterPoisForDisplay(activePois, bounds, zoom, tilt);
+  }, [activePois, bounds, zoom, tilt, categorySearchResults]);
 
   // Dev-only readout of the cull: "the layer looks empty" must be answerable
   // with numbers (how many pins the store holds vs. how many survive bounds
@@ -196,21 +209,32 @@ export function POILayer() {
   useEffect(() => {
     if (!__DEV__ || !bounds) return;
     const kept = visiblePois.length;
-    console.log(
+    const message =
       `[poi-layer] active=${activePois.length} drawn=${kept} z=${zoom} ` +
-        `mode=${zoom < STREET_LEVEL_POI_ZOOM ? 'cluster' : 'exclusion'} ` +
-        `bounds=${bounds.minLat.toFixed(3)},${bounds.minLng.toFixed(3)}..` +
-        `${bounds.maxLat.toFixed(3)},${bounds.maxLng.toFixed(3)}`,
-    );
-  }, [activePois.length, visiblePois.length, zoom, bounds]);
+      `pitch=${Math.round(pitch)} depthScale=${depthScaleForPitch(pitch).toFixed(2)} ` +
+      `mode=${zoom < STREET_LEVEL_POI_ZOOM ? 'cluster' : 'exclusion'} ` +
+      `bounds=${bounds.minLat.toFixed(3)},${bounds.minLng.toFixed(3)}..` +
+      `${bounds.maxLat.toFixed(3)},${bounds.maxLng.toFixed(3)}`;
+    console.log(message);
+    // TEMPORARY (verification only): also land in the on-device diagnostic log
+    // so the numbers can be read from the host when Metro log forwarding is off.
+    logDiagnostic('poi-layer', 'info', message);
+  }, [activePois.length, visiblePois.length, zoom, bounds, pitch]);
 
   // Below street level, collapse nearby POIs into count badges instead of
   // dropping them (2.1/2.2). Offline-safe: purely computed from cached POIs.
+  //
+  // The cell is sized in screen pixels, and a pitched camera shows more ground
+  // per pixel along its depth axis — so the cell grows by `1/depthScale` to keep
+  // the on-screen badge separation that a flat camera gets from 44px. Without
+  // it, tilting the map packs count badges into the horizon band, which is the
+  // same density blow-up the pin thinning above corrects.
   const clusters = useMemo(() => {
     if (visiblePois.length === 0 || zoom >= STREET_LEVEL_POI_ZOOM || !bounds) return null;
     const centerLat = (bounds.minLat + bounds.maxLat) / 2;
-    return clusterPoisForDisplay(visiblePois, gridDegreesForPixels(zoom, centerLat));
-  }, [visiblePois, zoom, bounds]);
+    const cellPixels = CLUSTER_GRID_PIXELS / depthScaleForPitch(pitch);
+    return clusterPoisForDisplay(visiblePois, gridDegreesForPixels(zoom, centerLat, cellPixels));
+  }, [visiblePois, zoom, bounds, pitch]);
 
   const labeledPoiIds = useMemo(() => {
     if (!bounds || visiblePois.length === 0) return new Set<number>();
@@ -226,9 +250,9 @@ export function POILayer() {
       individuallyRendered = visiblePois.filter((poi) => singleIds.has(poi.id));
     }
     return new Set(
-      filterPoiLabelsForDisplay(individuallyRendered, bounds, zoom).map((poi) => poi.id),
+      filterPoiLabelsForDisplay(individuallyRendered, bounds, zoom, tilt).map((poi) => poi.id),
     );
-  }, [bounds, visiblePois, zoom, clusters]);
+  }, [bounds, visiblePois, zoom, clusters, tilt]);
 
   if (visiblePois.length === 0) return null;
 

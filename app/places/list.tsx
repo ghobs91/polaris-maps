@@ -1,4 +1,4 @@
-import React, { useMemo, useState, useCallback, useEffect } from 'react';
+import React, { useMemo, useState, useCallback, useEffect, useRef } from 'react';
 import {
   View,
   Text,
@@ -10,7 +10,7 @@ import {
   ActivityIndicator,
   Share,
 } from 'react-native';
-import { FlashList } from '@shopify/flash-list';
+import { FlashList, type FlashListRef } from '@shopify/flash-list';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
@@ -25,6 +25,7 @@ import { suggestEmojiForList } from '../../src/utils/placeListEmoji';
 import { searchPlaceAll } from '../../src/native/mapkit';
 import type { NativeMapKitPoi } from '../../src/native/mapkit';
 import { SavedPlaceRow } from '../../src/components/places';
+import { PlaceListMap } from '../../src/components/places';
 import { PlaceActionBar } from '../../src/components/places';
 import type { PlaceActionBarAction } from '../../src/components/places';
 import { SaveToListSheet } from '../../src/components/places/SaveToListSheet';
@@ -85,6 +86,10 @@ export default function PlaceListDetailScreen() {
   const [addQuery, setAddQuery] = useState('');
   const [addResults, setAddResults] = useState<NativeMapKitPoi[]>([]);
   const [isSearching, setIsSearching] = useState(false);
+  // Place called out from the map pane above the list; its row is highlighted
+  // and scrolled into view.
+  const [selectedPlaceId, setSelectedPlaceId] = useState<string | null>(null);
+  const listRef = useRef<FlashListRef<SavedPlace>>(null);
 
   const sortedPlaces = useMemo(() => {
     if (!list) return [];
@@ -167,6 +172,19 @@ export default function PlaceListDetailScreen() {
       ]);
     },
     [list, removePlace],
+  );
+
+  // A pin in the map pane was tapped: stay on this screen, highlight the
+  // matching row and bring it into view.
+  const handleSelectOnMap = useCallback(
+    (place: SavedPlace) => {
+      setSelectedPlaceId(place.id);
+      const index = sortedPlaces.findIndex((candidate) => candidate.id === place.id);
+      if (index >= 0) {
+        void listRef.current?.scrollToIndex({ index, animated: true, viewPosition: 0.3 });
+      }
+    },
+    [sortedPlaces],
   );
 
   // Extract a region hint from the list name (e.g. "Long Island" from "Long Island - Eats")
@@ -355,10 +373,11 @@ export default function PlaceListDetailScreen() {
         onPress={() => handlePlacePress(item)}
         onLongPress={() => handleRemovePlace(item)}
         onSaveToList={() => setPlaceForSheet(item)}
+        highlighted={item.id === selectedPlaceId}
         reviewSummary={reviewSummaries[item.id] ?? null}
       />
     ),
-    [handlePlacePress, handleRemovePlace, enrichment, reviewSummaries, userCoords],
+    [handlePlacePress, handleRemovePlace, enrichment, reviewSummaries, userCoords, selectedPlaceId],
   );
 
   const handleExport = useCallback(() => {
@@ -457,19 +476,32 @@ export default function PlaceListDetailScreen() {
           </View>
         </View>
 
-        <FlashList
-          data={sortedPlaces}
-          keyExtractor={(item) => item.id}
-          renderItem={renderItem}
-          contentContainerStyle={styles.listContent}
-          ListEmptyComponent={
-            <View style={styles.emptyState}>
-              <Text style={styles.emptyText}>
-                No places saved yet. Tap + to add a place, or save places from the map.
-              </Text>
-            </View>
-          }
-        />
+        {/* Top half: the list's places pinned on a compact map. */}
+        <View style={styles.mapPane}>
+          <PlaceListMap
+            places={sortedPlaces}
+            selectedPlaceId={selectedPlaceId}
+            onSelectPlace={handleSelectOnMap}
+          />
+        </View>
+
+        {/* Bottom half: the list itself. */}
+        <View style={styles.listPane}>
+          <FlashList
+            data={sortedPlaces}
+            ref={listRef}
+            keyExtractor={(item) => item.id}
+            renderItem={renderItem}
+            contentContainerStyle={styles.listContent}
+            ListEmptyComponent={
+              <View style={styles.emptyState}>
+                <Text style={styles.emptyText}>
+                  No places saved yet. Tap + to add a place, or save places from the map.
+                </Text>
+              </View>
+            }
+          />
+        </View>
 
         <PlaceActionBar actions={actions} />
 
@@ -652,7 +684,13 @@ const createStyles = (colors: ReturnType<typeof useTheme>['colors']) =>
       borderBottomColor: colors.primary,
       paddingBottom: 2,
     },
-    listContent: { paddingBottom: 120 },
+    listContent: { paddingBottom: 96 },
+    mapPane: { flex: 1, minHeight: 160 },
+    listPane: {
+      flex: 1,
+      borderTopWidth: StyleSheet.hairlineWidth,
+      borderTopColor: colors.border,
+    },
     emptyState: { padding: spacing.xl, alignItems: 'center' },
     emptyText: { ...typography.body, color: colors.textSecondary, textAlign: 'center' },
     disambigHeader: {

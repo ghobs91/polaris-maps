@@ -1,4 +1,5 @@
 export { PlaceListCard } from './PlaceListCard';
+export { PlaceListMap } from './PlaceListMap';
 export { SavedPlaceRow } from './SavedPlaceRow';
 export { SaveToListSheet } from './SaveToListSheet';
 export { PlaceActionBar } from './PlaceActionBar';
