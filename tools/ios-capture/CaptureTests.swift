@@ -632,4 +632,329 @@ final class CaptureTests: XCTestCase {
         }
         dump("\(prefix)-final")
     }
+
+    // MARK: - saved list split view
+
+    /// Real-scenario check for the split layout on a saved list: create a list in
+    /// My Places, open it, add three real places through MKLocalSearch, and save
+    /// the screen. The PNG must show the map on the top half with a pin per
+    /// place and the list on the bottom half.
+    func testCapturePlaceListSplit() {
+        allowSystemAlerts()
+        walkOnboardingIfNeeded()
+        allowSystemAlerts()
+        if element("Close place details").exists { tap("Close place details") }
+
+        // The takeout explainer (step 4 of 5) is only dismissible via "Maybe
+        // later"; the generic onboarding walk above does not know that button.
+        for _ in 0..<10 {
+            if element("Maybe later").exists { tap("Maybe later", wait: 4) }
+            if element("Quick category search").exists { break }
+            // The match-preferences step keeps "Done" / "Skip for now" below the
+            // fold, so scroll the card before looking for them.
+            if element("What do you usually like?").exists {
+                app.scrollViews.firstMatch.swipeUp()
+                sleep(2)
+                if element("Skip for now").exists { tap("Skip for now", wait: 4) }
+            }
+            sleep(2)
+        }
+        print("ONBOARDING-DONE quick-category=\(element("Quick category search").exists)")
+
+        // My Places has no tab bar (`tabBar={() => null}`) and its entry points are
+        // icon-only buttons, so the host opens the route with a deep link while
+        // the test waits: `xcrun simctl openurl booted polaris-maps:///places`,
+        // the same route `router.push('/(tabs)/places')` targets.
+        print("WAITING-FOR-OPENURL")
+        var onPlaces = false
+        // iOS 27 asks "Open in Polaris Maps?" for a custom-scheme URL; the alert
+        // lives in SpringBoard, not the app, so it is tapped from there.
+        let springboard = XCUIApplication(bundleIdentifier: "com.apple.springboard")
+        for _ in 0..<60 {
+            if element("My Places").waitForExistence(timeout: 2) {
+                onPlaces = true
+                break
+            }
+            let open = springboard.buttons["Open"]
+            if open.waitForExistence(timeout: 1) {
+                print("TAP-OPEN-CONFIRM")
+                open.tap()
+                sleep(3)
+            }
+        }
+        guard onPlaces else {
+            print("MISSING: My Places (deep link never landed)")
+            dump("split-no-tab")
+            return
+        }
+        sleep(3)
+        dump("split-places-tab")
+
+        tap("New list", wait: 10)
+        sleep(2)
+        let nameField = app.textFields.firstMatch
+        guard nameField.waitForExistence(timeout: 10) else {
+            dump("split-no-name-field")
+            return
+        }
+        // Unique name per run so the card query below only matches this run's list
+        // (earlier runs leave their own lists behind). ``typeText`` drops the odd
+        // character while the keyboard animates, so retype until it sticks.
+        let stamp = String(Int(Date().timeIntervalSince1970) % 100000)
+        let listName = "Split \(stamp)"
+        for _ in 0..<4 {
+            nameField.tap()
+            sleep(1)
+            nameField.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: 30))
+            nameField.typeText(listName)
+            sleep(1)
+            let typed = (nameField.value as? String) ?? ""
+            print("NAME-FIELD \"\(typed)\"")
+            if typed.contains("Split") { break }
+        }
+        sleep(1)
+        tap("Create", wait: 8)
+        sleep(3)
+        dump("split-after-create")
+
+        // Open the list we just made. The press occasionally lands while the
+        // create-modal is still dismissing, so retry until the list screen's
+        // own action bar appears.
+        var opened = false
+        if let sv = app.scrollViews.allElementsBoundByIndex.first, sv.exists {
+            sv.swipeDown()
+            sleep(2)
+        }
+        for attempt in 0..<4 {
+            let card = app.descendants(matching: .any)
+                .matching(NSPredicate(format: "label CONTAINS %@", stamp))
+                .firstMatch
+            guard card.waitForExistence(timeout: 10) else {
+                dump("split-no-card")
+                return
+            }
+            let cardFrame = card.frame
+            print("CARD \(attempt) frame=\(cardFrame) hittable=\(card.isHittable)")
+            if card.isHittable {
+                card.tap()
+            } else {
+                app.coordinate(withNormalizedOffset: .zero)
+                    .withOffset(CGVector(dx: cardFrame.midX, dy: cardFrame.midY))
+                    .tap()
+            }
+            sleep(4)
+            if element("Add a place to this list").exists {
+                opened = true
+                break
+            }
+            print("RETRY card tap \(attempt)")
+            dump("split-card-retry-\(attempt)")
+        }
+        guard opened else {
+            dump("split-card-tap-failed")
+            return
+        }
+        dump("split-empty-list")
+        save("list-split-0-empty")
+
+        let adds = [
+            ("Buddakan New York", "Buddakan"),
+            ("Chelsea Market", "Chelsea"),
+            ("Joe's Pizza", "Joe's"),
+            ("Starbucks", "Starbucks"),
+            ("Washington Square Park", "Washington"),
+        ]
+        var addedPlaces = 0
+        for (query, rowPrefix) in adds {
+            if addedPlaces >= 3 { break }
+            guard tap("Add a place to this list", wait: 10) else {
+                dump("split-no-add")
+                return
+            }
+            sleep(2)
+            let field = app.textFields.firstMatch
+            guard field.waitForExistence(timeout: 10) else {
+                dump("split-no-search-field")
+                return
+            }
+            field.tap()
+            sleep(1)
+            // The modal keeps the previous query, so clear before typing.
+            field.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: 40))
+            field.typeText(query)
+            sleep(1)
+            print("QUERY-FIELD \"\((field.value as? String) ?? "")\"")
+            tap("Search", wait: 6)
+
+            // Results stream in from MKLocalSearch; the row label starts with the
+            // place name, so match on that (addresses differ per borough).
+            let rows = waitForRows(prefix: rowPrefix, timeout: 40)
+            print("ADD-ROWS \(query): \(rows.map(\.label))")
+            guard let row = rows.first else {
+                print("NO-RESULTS \(query)")
+                if element("Cancel").exists { tap("Cancel", wait: 3) }
+                sleep(2)
+                continue
+            }
+            var pressed = false
+            // The results list's ScrollView keeps the keyboard up, and its first
+            // tap only dismisses it (keyboardShouldPersistTaps defaults to
+            // "never"), so press until the row actually fires.
+            for attempt in 0..<4 {
+                let current = app.descendants(matching: .any)
+                    .matching(NSPredicate(format: "label BEGINSWITH %@", rowPrefix))
+                    .firstMatch
+                guard current.exists else { break }
+                let f = current.frame
+                print("ROW-\(rowPrefix) tap \(attempt) frame=\(f) hittable=\(current.isHittable)")
+                if current.isHittable {
+                    current.tap()
+                } else {
+                    app.coordinate(withNormalizedOffset: .zero)
+                        .withOffset(CGVector(dx: f.midX, dy: f.midY))
+                        .tap()
+                }
+                sleep(3)
+                if !element("Add a place").exists || element("Which location?").exists {
+                    pressed = true
+                    break
+                }
+            }
+            print("ROW-PRESSED \(query)=\(pressed) add-modal-open=\(element("Add a place").exists)")
+            if element("Which location?").exists {
+                let pick = app.descendants(matching: .any)
+                    .matching(NSPredicate(format: "label BEGINSWITH %@", rowPrefix))
+                    .allElementsBoundByIndex
+                if let chosen = pick.last {
+                    let f = chosen.frame
+                    app.coordinate(withNormalizedOffset: .zero)
+                        .withOffset(CGVector(dx: f.midX, dy: f.midY))
+                        .tap()
+                    sleep(3)
+                }
+            }
+            if element("Cancel").exists { tap("Cancel", wait: 3) }
+            sleep(2)
+            if pressed { addedPlaces += 1 }
+            print("ADDED \(query) count=\(addedPlaces)")
+            save("list-split-add-\(addedPlaces)")
+            for text in app.staticTexts.allElementsBoundByIndex where text.label.hasPrefix("DBG") {
+                print("FRAMING \(text.label)")
+                print("FRAMINGFRAME \(text.frame)")
+            }
+            if element("Something went wrong").exists {
+                let message = app.staticTexts.allElementsBoundByIndex.map { $0.label }.joined(separator: " | ")
+                print("ERROR-SCREEN after \(query): \(message)")
+                save("list-split-error")
+                return
+            }
+        }
+
+        sleep(6)
+        save("list-split-1-three-places")
+        dump("split-with-places")
+
+        // Every pin must be on screen and tappable in the top half, and tapping
+        // one must highlight / scroll the matching row in the bottom half.
+        let pins = app.descendants(matching: .any)
+            .matching(NSPredicate(format: "label BEGINSWITH %@", "Show "))
+            .allElementsBoundByIndex
+        print("PINS \(pins.count)")
+        for pin in pins {
+            print("PIN label=\(pin.label) frame=\(pin.frame) hittable=\(pin.isHittable)")
+        }
+        if let pin = pins.first(where: { $0.label.contains("Buddakan") }) ?? pins.first {
+            let f = pin.frame
+            print("PIN-TAP \(pin.label)")
+            if pin.isHittable {
+                pin.tap()
+            } else {
+                app.coordinate(withNormalizedOffset: .zero)
+                    .withOffset(CGVector(dx: f.midX, dy: f.midY))
+                    .tap()
+            }
+            sleep(3)
+        }
+        save("list-split-2-after-pin-tap")
+        dump("split-after-pin-tap")
+        hold(2)
+    }
+
+    /// Reopens an already-saved "Split …" list (created by
+    /// `testCapturePlaceListSplit`) so the map pane can be inspected without
+    /// re-adding places: `xcrun simctl openurl booted polaris-maps:///places`.
+    func testCaptureSplitExisting() {
+        allowSystemAlerts()
+        walkOnboardingIfNeeded()
+        allowSystemAlerts()
+        if element("Close place details").exists { tap("Close place details") }
+        for _ in 0..<10 {
+            if element("Maybe later").exists { tap("Maybe later", wait: 4) }
+            if element("Quick category search").exists { break }
+            if element("What do you usually like?").exists {
+                app.scrollViews.firstMatch.swipeUp()
+                sleep(2)
+                if element("Skip for now").exists { tap("Skip for now", wait: 4) }
+            }
+            sleep(2)
+        }
+        print("ONBOARDING-DONE quick-category=\(element("Quick category search").exists)")
+        print("WAITING-FOR-OPENURL")
+        let springboard = XCUIApplication(bundleIdentifier: "com.apple.springboard")
+        var onPlaces = false
+        for _ in 0..<60 {
+            if element("My Places").waitForExistence(timeout: 2) {
+                onPlaces = true
+                break
+            }
+            let open = springboard.buttons["Open"]
+            if open.waitForExistence(timeout: 1) { open.tap(); sleep(3) }
+        }
+        guard onPlaces else {
+            print("MISSING: My Places (deep link never landed)")
+            dump("split-existing-no-tab")
+            return
+        }
+        sleep(3)
+
+        let card = app.descendants(matching: .any)
+            .matching(NSPredicate(format: "label BEGINSWITH %@", "🗺️, Split"))
+            .firstMatch
+        guard card.waitForExistence(timeout: 10) else {
+            print("MISSING: saved Split list card")
+            dump("split-existing-no-card")
+            return
+        }
+        print("CARD label=\(card.label) frame=\(card.frame) hittable=\(card.isHittable)")
+        var opened = false
+        for attempt in 0..<4 {
+            let current = app.descendants(matching: .any)
+                .matching(NSPredicate(format: "label BEGINSWITH %@", "🗺️, Split"))
+                .firstMatch
+            guard current.exists else { break }
+            let f = current.frame
+            print("CARD tap \(attempt) frame=\(f) hittable=\(current.isHittable)")
+            if current.isHittable {
+                current.tap()
+            } else {
+                app.coordinate(withNormalizedOffset: .zero)
+                    .withOffset(CGVector(dx: f.midX, dy: f.midY))
+                    .tap()
+            }
+            sleep(3)
+            if element("Add a place to this list").exists {
+                opened = true
+                break
+            }
+        }
+        print("LIST-OPENED \(opened)")
+        guard opened else {
+            dump("split-existing-not-opened")
+            return
+        }
+        sleep(8)
+        save("split-existing-0")
+        dump("split-existing")
+        hold(4)
+    }
 }

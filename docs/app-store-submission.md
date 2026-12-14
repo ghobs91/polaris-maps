@@ -41,8 +41,15 @@ everything in "Remaining" was not, and is labelled as such.
   imagery upload path refuses to publish unblurred photos and every user-facing
   "blurred on device" string was corrected (Mapillary blurs server-side).
 - **Info.plist cleanup.** `NSAllowsArbitraryLoads` removed (local networking
-  kept for the loopback tile server), audio background mode dropped (TTS only),
-  dev-server local-network string replaced, camera string matches reality.
+  kept for the loopback tile server), audio background mode retained for locked-screen
+  voice guidance, dev-server local-network string replaced, camera string matches reality.
+  The stale `fetch` background mode was removed from `ios/PolarisMaps/Info.plist` on
+  2026-12-13: nothing in the app uses background fetch and `app.json` never declared it,
+  so the shipped plist was drift from an older prebuild.
+- **Map-visible ODbL credit.** `MapAttribution` now renders a `©` pill on the map in every
+  non-navigation mode, backed by `BASEMAP_ATTRIBUTIONS` in `src/services/map/basemapSource.ts`;
+  satellite sources are appended when that style is active. Previously the credit existed
+  only in Settings → About, which does not satisfy ODbL's "visible next to the map" rule.
 - **Legal surface.** `docs/privacy-policy.md` and
   `netlify-deploy/privacy/index.html` rewritten to match the code; new
   `netlify-deploy/support/index.html`; canonical host is the one that resolves
@@ -91,10 +98,14 @@ everything in "Remaining" was not, and is labelled as such.
 6. **Associated Domains capability** in the Apple Developer portal — the
    entitlement and AASA are live and the shipped profile already carries it, but
    confirm the capability is enabled on the identifier.
-7. **Google Street View exposure.** `src/services/imagery/streetlevelService.ts`
-   reaches Google's internal `streetlevel` endpoint with no API key and a spoofed
-   browser UA, default-on. That is a 5.2.1 / content-rights risk independent of
-   the privacy answers. Decide: license the API, or make it opt-in and documented.
+7. **Google Street View exposure — decided: keep as shipped.**
+   `src/services/imagery/streetlevelService.ts` reaches Google's internal `streetlevel`
+   endpoint with no API key and a spoofed browser UA, default-on. That is a 5.2.1 /
+   content-rights risk independent of the privacy answers. On 2026-12-13 the decision was
+   to keep the feature and answer the 2.1 review truthfully instead of claiming a licence:
+   panoramas are shown with Google's own copyright notice, are online-only and are never
+   cached or redistributed (`streetViewService.ts:6,10`). The residual 5.2.1 exposure is
+   accepted; see `docs/app-store-review-response-2.1.md` → Decision log.
 8. **Legal review** of the policy and terms (the terms still have no
    governing-law clause), and the **App Privacy questionnaire**, age rating and
    content-rights answers entered in App Store Connect by hand.

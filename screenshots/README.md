@@ -8,7 +8,7 @@ bezel, callout bubble).
 
 | Path                    | What                                                                         |
 | ----------------------- | ---------------------------------------------------------------------------- |
-| `raw/`                  | Full-resolution 1320×2868 simulator captures (gitignored)                    |
+| `raw/`                  | Full-resolution captures: iPhone 1320×2868, iPad 2064×2752 (gitignored)      |
 | `out/`                  | Composed 1320×2868 cards + `_contact-sheet.png` (gitignored) — the 6.9" slot |
 | `out/iphone-1206x2622/` | Same 7 cards downscaled for the 6.3" (iPhone 16/17 Pro) slot                 |
 | `out/iphone-1179x2556/` | Same 7 cards downscaled for the 6.1"/6.3" (iPhone 15/16 Pro) slot            |
@@ -65,15 +65,19 @@ Raw sources live in `screenshots/raw/` (gitignored): `live-traffic.png`,
 Edit the `CARDS` list in `compose.py` to change titles, icons, callouts, or the
 raw screen each card uses.
 
-## iPad (2064×2752) — not shipped in 1.0
+## iPad (2064×2752)
 
-The launch build is iPhone-only (`app.json` `ios.supportsTablet: false`), so App
-Store Connect has no iPad slot and nothing from `IPAD_CARDS` is uploaded.
-`compose_ipad()` still renders the same card style on a 2064×2752 canvas and
-`IPAD_CARDS` keeps `ipad-01-explore.png` (from `raw/ipad-map.png`), so turning
-tablet support back on later is a one-line config change plus two more entries
-here. The iPad captures in `raw/ipad-*.png` are all mid-transition frames with
-the rail and region drawer open — re-capture clean states before using them.
+Tablet support is on (`app.json` `ios.supportsTablet: true`), so App Store Connect
+exposes the 13" iPad Pro slot (2064×2752) and it needs its own set.
+`compose_ipad()` renders the same card style on a 2064×2752 canvas and
+`IPAD_CARDS` mirrors the iPhone set 1:1 (`ipad-01`…`ipad-07`), reading
+`raw/ipad-*.png`.
+
+Captured from the iPad Pro 13" (M5) simulator in portrait at native resolution
+(2064×2752, no scaling), status bar overridden to 9:41. One trap worth knowing:
+the `Map Layers` popup is a `GlassView` that is invisible to the accessibility
+tree and it sits on top of the layers rail button — close it by tapping the rail
+button that has slid down below the popup, not by tapping the popup itself.
 
 ## Store hero images (Header + Search Results)
 

@@ -207,12 +207,50 @@ def compose_ipad(card):
     return os.path.join(OUT, card["out"])
 
 
+# iPad (2064x2752) mirrors the iPhone set 1:1 so both slots can be filled from
+# the same run. Raw captures come from the iPad Pro 13" simulator (portrait).
 IPAD_CARDS = [
     {
-        "out": "ipad-01-explore.png",
-        "raw": os.path.join(RAW, "ipad-map.png"),
-        "title": "Explore\nin 3D",
-        "icon": "cube-outline",
+        "out": "ipad-01-live-traffic.png",
+        "raw": os.path.join(RAW, "ipad-live-traffic.png"),
+        "title": "Live traffic,\ncrowd-sourced",
+        "icon": "traffic-light",
+    },
+    {
+        "out": "ipad-02-transit.png",
+        "raw": os.path.join(RAW, "ipad-transit.png"),
+        "title": "Every mode,\none trip",
+        "icon": "train",
+    },
+    {
+        "out": "ipad-03-satellite.png",
+        "raw": os.path.join(RAW, "ipad-satellite.png"),
+        "title": "Satellite\nimagery",
+        "icon": "satellite-variant",
+    },
+    {
+        "out": "ipad-04-street-level.png",
+        "raw": os.path.join(RAW, "ipad-street-view.png"),
+        "title": "Walk the street\nbefore you go",
+        "icon": "panorama",
+    },
+    {
+        "out": "ipad-05-best-route.png",
+        "raw": os.path.join(RAW, "ipad-route.png"),
+        "title": "The best route,\nright now",
+        "icon": "routes",
+    },
+    {
+        "out": "ipad-06-place-details.png",
+        "raw": os.path.join(RAW, "ipad-place-details.png"),
+        "title": "Rich details,\nwithout the clutter",
+        "icon": "map-marker-star",
+    },
+    {
+        "out": "ipad-07-offline-maps.png",
+        "raw": os.path.join(RAW, "ipad-regions.png"),
+        "title": "Download\noffline maps",
+        "icon": "download",
     },
 ]
 
