@@ -93,8 +93,7 @@ export function PlaceListMap({ places, selectedPlaceId = null, onSelectPlace }: 
   const [styleReady, setStyleReady] = useState(false);
 
   const located = useMemo(() => placesWithCoordinates(places), [places]);
-  const locatedRef = useRef<{ name: string; lat: number; lng: number }[]>([]);
-  locatedRef.current = located;
+  const missingLocationCount = places.length - located.length;
   const bounds = useMemo(() => boundsForPlaces(places), [places]);
   // Primitive key so the fit effect only reruns when the framed area changes,
   // not on every store update that hands us a new array.
@@ -111,8 +110,6 @@ export function PlaceListMap({ places, selectedPlaceId = null, onSelectPlace }: 
   // — the outermost pins land outside the frame. Keying the fit on the size is
   // what keeps them on screen, including on the first place added to a list.
   const [paneViewport, setPaneViewport] = useState('');
-  const [framingInfo, setFramingInfo] = useState('framing=?');
-  const mapRef = useRef<MapLibreGL.MapViewRef>(null);
 
   const handlePaneLayout = useCallback(
     (event: LayoutChangeEvent) => {
@@ -141,30 +138,6 @@ export function PlaceListMap({ places, selectedPlaceId = null, onSelectPlace }: 
   useEffect(() => {
     if (!styleReady || !boundsKey || !paneViewport) return;
     fitToPlaces();
-    const timer = setTimeout(() => {
-      const map = mapRef.current;
-      if (!map) return;
-      Promise.all([
-        map.getVisibleBounds(),
-        map.getZoom(),
-        Promise.all(locatedRef.current.map((p) => map.getPointInView([p.lng, p.lat]))),
-      ])
-        .then(([visible, zoom, points]) =>
-          setFramingInfo(
-            `DBG visible=${visible
-              .flat()
-              .map((v) => v.toFixed(5))
-              .join(',')} zoom=${zoom.toFixed(3)} pane=${paneViewport} pts=${locatedRef.current
-              .map(
-                (p, i) =>
-                  `${p.name.slice(0, 6)}@${Math.round(points[i][0])},${Math.round(points[i][1])}`,
-              )
-              .join(' ')}`,
-          ),
-        )
-        .catch((error: unknown) => setFramingInfo(`DBG error=${String(error)}`));
-    }, 900);
-    return () => clearTimeout(timer);
   }, [styleReady, boundsKey, paneViewport, fitToPlaces]);
 
   // The fallback latch is deliberately not cleared here: a style that failed
@@ -194,7 +167,6 @@ export function PlaceListMap({ places, selectedPlaceId = null, onSelectPlace }: 
     <View style={styles.mapPane} onLayout={handlePaneLayout}>
       {isMeasurable ? (
         <MapLibreGL.MapView
-          ref={mapRef}
           style={styles.map}
           mapStyle={resolvedMapStyle}
           logoEnabled={false}
@@ -232,11 +204,17 @@ export function PlaceListMap({ places, selectedPlaceId = null, onSelectPlace }: 
           ))}
         </MapLibreGL.MapView>
       ) : null}
-      <View style={styles.debugOverlay}>
-        <Text
-          style={styles.debugText}
-        >{`${framingInfo} pins=${located.length} ${located.map((p) => p.name).join('|')}`}</Text>
-      </View>
+      {missingLocationCount > 0 ? (
+        <View
+          pointerEvents="none"
+          style={[styles.missingPill, { backgroundColor: colors.surface }]}
+        >
+          <Ionicons name="location-outline" size={12} color={colors.textSecondary} />
+          <Text style={[styles.missingText, { color: colors.textSecondary }]}>
+            {`${located.length} of ${places.length} places have a location`}
+          </Text>
+        </View>
+      ) : null}
     </View>
   );
 }
@@ -266,6 +244,18 @@ const styles = StyleSheet.create({
     elevation: 4,
   },
   pinDot: { width: 6, height: 6, borderRadius: 3 },
-  debugOverlay: { position: 'absolute', top: 2, left: 2, right: 2, backgroundColor: '#000000dd' },
-  debugText: { color: '#ffffff', fontSize: 8 },
+  missingPill: {
+    position: 'absolute',
+    bottom: spacing.sm,
+    left: spacing.sm,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    paddingHorizontal: spacing.sm,
+    paddingVertical: 4,
+    borderRadius: 999,
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: 'rgba(128,128,128,0.35)',
+  },
+  missingText: { ...typography.caption, fontSize: 11 },
 });

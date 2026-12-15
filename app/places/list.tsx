@@ -9,6 +9,7 @@ import {
   Modal,
   ActivityIndicator,
   Share,
+  Dimensions,
 } from 'react-native';
 import { FlashList, type FlashListRef } from '@shopify/flash-list';
 import { useLocalSearchParams, useRouter } from 'expo-router';
@@ -90,6 +91,10 @@ export default function PlaceListDetailScreen() {
   // and scrolled into view.
   const [selectedPlaceId, setSelectedPlaceId] = useState<string | null>(null);
   const listRef = useRef<FlashListRef<SavedPlace>>(null);
+  // Height of the area shared by the map pane and the list pane, measured on
+  // layout. The split is computed from this rather than from flexGrow ratios,
+  // which did not render proportionally in this screen.
+  const [splitBodyH, setSplitBodyH] = useState(0);
 
   const sortedPlaces = useMemo(() => {
     if (!list) return [];
@@ -437,6 +442,11 @@ export default function PlaceListDetailScreen() {
     [sortMode, handleExport],
   );
 
+  const mapPaneHeight =
+    splitBodyH > 0
+      ? Math.round(splitBodyH * 0.45)
+      : Math.max(160, Math.round(Dimensions.get('window').height * 0.4));
+
   return (
     <ErrorBoundary>
       <View style={[styles.container, { paddingTop: insets.top }]}>
@@ -477,30 +487,35 @@ export default function PlaceListDetailScreen() {
         </View>
 
         {/* Top half: the list's places pinned on a compact map. */}
-        <View style={styles.mapPane}>
-          <PlaceListMap
-            places={sortedPlaces}
-            selectedPlaceId={selectedPlaceId}
-            onSelectPlace={handleSelectOnMap}
-          />
-        </View>
+        <View
+          style={styles.splitBody}
+          onLayout={(e) => setSplitBodyH(Math.round(e.nativeEvent.layout.height))}
+        >
+          <View style={[styles.mapPane, { height: mapPaneHeight }]}>
+            <PlaceListMap
+              places={sortedPlaces}
+              selectedPlaceId={selectedPlaceId}
+              onSelectPlace={handleSelectOnMap}
+            />
+          </View>
 
-        {/* Bottom half: the list itself. */}
-        <View style={styles.listPane}>
-          <FlashList
-            data={sortedPlaces}
-            ref={listRef}
-            keyExtractor={(item) => item.id}
-            renderItem={renderItem}
-            contentContainerStyle={styles.listContent}
-            ListEmptyComponent={
-              <View style={styles.emptyState}>
-                <Text style={styles.emptyText}>
-                  No places saved yet. Tap + to add a place, or save places from the map.
-                </Text>
-              </View>
-            }
-          />
+          {/* Bottom half: the list itself. */}
+          <View style={styles.listPane}>
+            <FlashList
+              data={sortedPlaces}
+              ref={listRef}
+              keyExtractor={(item) => item.id}
+              renderItem={renderItem}
+              contentContainerStyle={styles.listContent}
+              ListEmptyComponent={
+                <View style={styles.emptyState}>
+                  <Text style={styles.emptyText}>
+                    No places saved yet. Tap + to add a place, or save places from the map.
+                  </Text>
+                </View>
+              }
+            />
+          </View>
         </View>
 
         <PlaceActionBar actions={actions} />
@@ -685,9 +700,15 @@ const createStyles = (colors: ReturnType<typeof useTheme>['colors']) =>
       paddingBottom: 2,
     },
     listContent: { paddingBottom: 96 },
-    mapPane: { flex: 1, minHeight: 160 },
+    // 45/55 split: the list carries the photos and metadata, so it gets the
+    // larger share. The map pane gets an explicit height computed from the
+    // measured split body (see splitBodyH) instead of flexGrow ratios, which
+    // did not render proportionally on this screen.
+    splitBody: { flex: 1 },
+    mapPane: { flexGrow: 0, flexShrink: 0, overflow: 'hidden' },
     listPane: {
       flex: 1,
+      minHeight: 0,
       borderTopWidth: StyleSheet.hairlineWidth,
       borderTopColor: colors.border,
     },
