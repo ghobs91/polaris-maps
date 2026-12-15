@@ -19,21 +19,26 @@ default_platform(:ios)
 # ---------------------------------------------------------------------------
 
 platform :ios do
-  # Increment the build number in the Xcode project.
-  # Fastlane's increment_build_number reads CURRENT_PROJECT_VERSION from the
-  # project and bumps it.  This prevents "build number already used" errors.
+  # Set the next build number in the Xcode project.
+  #
+  # Resolve it the same way docs/ios-release.md prescribes: the highest build
+  # number on App Store Connect, with the project's current value as a floor
+  # (max(asc, local) + 1). Fastlane's latest_testflight_build_number returns
+  # the most recently *uploaded* build, not the highest one — build 541 was
+  # uploaded before 540, so it resolved 540 + 1 = 541 and failed on upload.
   private_lane :bump_build do
+    repo_root = File.expand_path("..", __dir__)
+    output = Dir.chdir(repo_root) { `node scripts/next-build-number.mjs 2>&1` }
+    unless $?.success?
+      UI.user_error!("Could not resolve the next build number: #{output.strip}")
+    end
+    next_number = output.strip.lines.last.to_s.strip
+    unless next_number.match?(/\A\d+\z/)
+      UI.user_error!("next-build-number.mjs returned an unexpected value: #{output.strip}")
+    end
     increment_build_number(
       xcodeproj: "ios/PolarisMaps.xcodeproj",
-      build_number: latest_testflight_build_number(
-        app_identifier: "com.polarismaps.app",
-        api_key: app_store_connect_api_key(
-          key_id: ENV["APP_STORE_CONNECT_KEY_ID"],
-          issuer_id: ENV["APP_STORE_CONNECT_ISSUER_ID"],
-          key_filepath: ENV["APP_STORE_CONNECT_KEY_PATH"],
-        ),
-        initial_build_number: 1,
-      ) + 1,
+      build_number: next_number.to_i,
     )
     build_number = get_build_number(xcodeproj: "ios/PolarisMaps.xcodeproj")
     UI.success("Build number set to #{build_number}")
