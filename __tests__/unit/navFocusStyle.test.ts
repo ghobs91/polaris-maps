@@ -122,6 +122,20 @@ describe('applyNavigationFocus', () => {
       }
     });
 
+    it('keeps the solid extrusion when there is no replacement layer (CarPlay)', () => {
+      // CarPlay renders the pushed style natively and does not mount the JS
+      // filtered extrusion, so hiding `building-3d` would flatten all buildings.
+      for (const styleJson of [DARK_MAP_STYLE_JSON, LIGHT_MAP_STYLE_JSON]) {
+        const focused = applyNavigationFocus(styleJson, styleJson === DARK_MAP_STYLE_JSON, {
+          hideBuildings: false,
+        });
+        expect(layer(focused, 'building-3d')?.layout?.visibility).not.toBe('none');
+        expect(layer(focused, 'building-3d')?.paint).toEqual(
+          layer(styleJson, 'building-3d')?.paint,
+        );
+      }
+    });
+
     it('keeps browse extrusion opacity opaque in both appearances', () => {
       for (const styleJson of [DARK_MAP_STYLE_JSON, LIGHT_MAP_STYLE_JSON]) {
         expect(layer(styleJson, 'building-3d')?.paint?.['fill-extrusion-opacity']).toEqual([

@@ -240,8 +240,21 @@ function applyPaintOverride(layer: StyleLayer, key: string, value: unknown): voi
  *
  * `isDark` selects the dark-map overrides (water); the structural changes —
  * hidden labels and faded ground cover — apply to both appearances.
+ *
+ * Callers that render their own filtered building layer pass
+ * `hideBuildings: true` (the default) so the flat style extrusion steps aside.
+ * CarPlay consumes the style without that JS layer, so it keeps the style's
+ * solid extrusion visible there.
  */
-export function applyNavigationFocus(styleJson: string, isDark: boolean): string {
+export interface NavigationFocusOptions {
+  hideBuildings?: boolean;
+}
+
+export function applyNavigationFocus(
+  styleJson: string,
+  isDark: boolean,
+  options: NavigationFocusOptions = {},
+): string {
   let style: Style;
   try {
     style = JSON.parse(styleJson) as Style;
@@ -255,6 +268,10 @@ export function applyNavigationFocus(styleJson: string, isDark: boolean): string
     if (typeof id !== 'string') continue;
 
     if (HIDDEN_LAYER_IDS.has(id)) {
+      // The phone replaces `building-3d` with its own filtered extrusion
+      // layer; surfaces like CarPlay render the style directly and must keep
+      // the solid extrusion instead of losing all 3D buildings.
+      if (id === 'building-3d' && options.hideBuildings === false) continue;
       layer.layout = { ...layer.layout, visibility: 'none' };
       continue;
     }

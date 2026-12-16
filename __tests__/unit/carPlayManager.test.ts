@@ -668,6 +668,40 @@ describe('CarPlayManager', () => {
     );
   });
 
+  it('keeps solid 3D buildings in the CarPlay navigation style', () => {
+    const route = makeRoute();
+    initCarPlay();
+    fireEvent('carPlayConnected');
+    jest.clearAllMocks();
+
+    useNavigationStore
+      .getState()
+      .startNavigation(route, [], { lat: 40.76, lng: -73.97, name: 'Dest' }, 'auto');
+
+    const calls = (NativeModules.PolarisCarPlay.updateMapStyle as jest.Mock).mock.calls;
+    expect(calls.length).toBeGreaterThan(0);
+    const style = JSON.parse(calls[calls.length - 1][0] as string) as {
+      layers: Array<{
+        id: string;
+        layout?: Record<string, unknown>;
+        paint?: Record<string, unknown>;
+      }>;
+    };
+    const building = style.layers.find((l) => l.id === 'building-3d');
+    expect(building?.layout?.visibility).not.toBe('none');
+    expect(building?.paint?.['fill-extrusion-opacity']).toEqual([
+      'interpolate',
+      ['linear'],
+      ['zoom'],
+      14,
+      0,
+      15,
+      1,
+      17,
+      1,
+    ]);
+  });
+
   it('follows the car content style over the phone theme in system mode', () => {
     initCarPlay();
     fireEvent('carPlayConnected');

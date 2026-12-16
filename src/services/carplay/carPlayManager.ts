@@ -1224,7 +1224,9 @@ export function syncMapStyle(): void {
   try {
     let style = resolveMapStyle({ mapStylePref, isDark, styleLoadFailed: false, language });
     if (isNavigating) {
-      style = applyNavigationFocus(style, isDark);
+      // CarPlay renders the pushed style natively and has no JS polygon
+      // occlusion layer, so keep the style's solid `building-3d` extrusion.
+      style = applyNavigationFocus(style, isDark, { hideBuildings: false });
     }
     CarPlay.updateMapStyle(style);
   } catch {
