@@ -6,14 +6,15 @@ bezel, callout bubble).
 
 ## Layout
 
-| Path                    | What                                                                         |
-| ----------------------- | ---------------------------------------------------------------------------- |
-| `raw/`                  | Full-resolution captures: iPhone 1320×2868, iPad 2064×2752 (gitignored)      |
-| `out/`                  | Composed 1320×2868 cards + `_contact-sheet.png` (gitignored) — the 6.9" slot |
-| `out/iphone-1206x2622/` | Same 7 cards downscaled for the 6.3" (iPhone 16/17 Pro) slot                 |
-| `out/iphone-1179x2556/` | Same 7 cards downscaled for the 6.1"/6.3" (iPhone 15/16 Pro) slot            |
-| `compose.py`            | Renders each card from a raw capture, then writes the extra size sets        |
-| `contact_sheet.py`      | Builds the dark multi-card preview sheet                                     |
+| Path                    | What                                                                                                           |
+| ----------------------- | -------------------------------------------------------------------------------------------------------------- |
+| `raw/`                  | Full-resolution captures: iPhone 1320×2868, iPad 2064×2752 (gitignored)                                        |
+| `out/`                  | Composed 1320×2868 cards + `08-carplay.png` + `ipad-*.png` + `_contact-sheet.png` (gitignored) — the 6.9" slot |
+| `out/iphone-1206x2622/` | Same 7 cards downscaled for the 6.3" (iPhone 16/17 Pro) slot                                                   |
+| `out/iphone-1179x2556/` | Same 7 cards downscaled for the 6.1"/6.3" (iPhone 15/16 Pro) slot                                              |
+| `store/`                | Committed Store hero images (Header + Search Results)                                                          |
+| `compose.py`            | Renders each card from a raw capture, then writes the extra size sets                                          |
+| `contact_sheet.py`      | Builds the dark multi-card preview sheet                                                                       |
 
 App Store Connect rejects a card whose pixel size does not match the display
 slot you drop it into ("File dimensions are invalid"). 1320×2868 is only valid
@@ -54,9 +55,10 @@ route, right now (navigation) · Rich details, without the clutter (place detail
 · Download offline maps (North America → United States expanded).
 
 **CarPlay** card: `08-carplay.png`, 1920x720 (the size App Store Connect accepts
-for CarPlay), cropped from `raw/carplay.png` — a live guidance screen with the
-maneuver banner, arrival bar and the app carousel. `scripts/check-listing-assets.mjs`
-fails the listing when this slot is empty.
+for CarPlay), copied verbatim from `raw/carplay.png` (already 1920x720; no
+crop/resize) — a live guidance screen with the maneuver banner, arrival bar and
+app carousel. `scripts/check-listing-assets.mjs` fails the listing when this
+slot is empty.
 
 Raw sources live in `screenshots/raw/` (gitignored): `live-traffic.png`,
 `transit.png`, `satellite.png`, `street-level.png`, `navigation.png`,
@@ -117,5 +119,6 @@ bottom sheet and blurred hard on purpose — a light blur leaves legible street
 names floating behind the wordmark.
 
 `scripts/check-listing-assets.mjs` fails the listing if the Header image is
-missing, if a Search Results image is missing, or if any of them has the wrong
-pixel size (verified: a 1000×429 search card and a stray `.jpg` are both caught).
+missing, if no Search Results image exists (one of the two sizes is sufficient),
+if any present hero image has the wrong pixel size, or if a `.jpg`/`.jpeg`
+appears in `store/`.

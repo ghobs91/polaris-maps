@@ -33,7 +33,7 @@ gets a shell on the Mac.
 ## Install (once, on the Mac)
 
 ```bash
-cd ~/projects/polaris-maps
+cd ~/Projects/polaris-maps
 ./scripts/host-deploy/install.sh
 ```
 
@@ -63,16 +63,20 @@ node scripts/host-deploy/client.mjs cancel <job_id>
 
 `submit` follows the job by default and exits with the lane's result:
 
-| exit | meaning                                                                            |
-| ---- | ---------------------------------------------------------------------------------- |
-| 0    | lane succeeded (a `.ipa` exists; for `beta` it was accepted by App Store Connect)  |
-| 1    | lane failed — `status.json.failure` carries `kind`, `message`, `hint`              |
-| 2    | request rejected (unknown lane, bad schema)                                        |
-| 3    | bridge unavailable, or a local gate refused (dirty tree, not on `main`, no `.env`) |
+| exit | meaning                                                                                                                                                                                                                                                      |
+| ---- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| 0    | lane exited 0 (for beta, the Fastlane upload succeeded); the runner records any `.ipa` present under build_derived_data but does not independently require one                                                                                               |
+| 1    | lane failed — `status.json.failure` carries `kind`, `message`, `hint`                                                                                                                                                                                        |
+| 2    | request rejected (unknown lane, bad schema)                                                                                                                                                                                                                  |
+| 3    | `client.mjs bridge` when the Mac executor is stale/unavailable, or `submit` when a local preflight gate refuses (dirty tree, not on main, no `.env`; see overrides). `submit` does not fail just because the bridge is currently down — it warns and queues. |
 
 Lanes: `preflight` (built-in, host-only checks), `beta`, `release`, `validate`.
-The commands are fixed in `LANE_COMMANDS` inside `polaris_host_deploy.py`; a
-request can only name a lane, never a command.
+The build-lane commands are fixed in `LANE_COMMANDS` and `preflight` is
+implemented as a built-in lane (`BUILTIN_LANES`/`run_preflight`) inside
+`polaris_host_deploy.py`; a request can only name a lane, never a command.
+
+Local overrides: `--allow-dirty` and `--allow-non-main` bypass the preflight
+gates; `--allow-missing-env` bypasses the missing `.env` gate.
 
 ## What the request may say
 
@@ -84,13 +88,16 @@ request can only name a lane, never a command.
   "requested_by": "openhands",
   "allow_dirty": false,
   "allow_non_main": false,
-  "skip_match": false
+  "skip_match": false,
+  "job_id": "<id>",
+  "created_at": "<iso timestamp>"
 }
 ```
 
 Anything else is rejected, as is any lane outside the whitelist, any symlinked
-`request.json`, any file over 8 KiB, and any job directory not owned by the
-logged-in user. `allow_dirty` / `allow_non_main` map to `POLARIS_ALLOW_DIRTY` /
+`request.json` (it is ignored rather than executed), any file over 8 KiB, and
+any request with unknown keys, bad schema, invalid booleans, or a lane outside
+the whitelist. `allow_dirty` / `allow_non_main` map to `POLARIS_ALLOW_DIRTY` /
 `POLARIS_ALLOW_NON_MAIN`, and `skip_match` to `SKIP_MATCH`, exactly as the
 `beta` lane documents — use them deliberately, they bypass the lane's own
 release-source guard.
@@ -101,7 +108,7 @@ release-source guard.
   `Gemfile.lock` (`BUNDLED WITH 4.0.10`). The runner puts
   `/opt/homebrew/opt/ruby/bin` first on `PATH`, so `bundle exec fastlane` uses
   Homebrew Ruby 4.x even though an interactive shell resolves the system one.
-- **Xcode.** `DEVELOPER_DIR` is forced to `/Applications/Xcode.app/Contents/Developer`.
+- **Xcode.** `DEVELOPER_DIR` is set to `/Applications/Xcode.app/Contents/Developer` when present.
   A beta Xcode archives fine and then gets rejected at upload with code 90534.
 - **Sleep.** Each job runs under `caffeinate -i -m`; the Mac will not idle-sleep
   mid-archive. Closing the lid still stops it.

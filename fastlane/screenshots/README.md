@@ -9,26 +9,28 @@ and upload them before submission.
 
 ## Required sizes
 
-| Device                   | Size (portrait) | Required | Notes                                |
-| ------------------------ | --------------- | -------- | ------------------------------------ |
-| iPhone 6.9" (16 Pro Max) | 1320 × 2868     | Yes      | Primary                              |
-| iPhone 6.5"              | 1284 × 2778     | Yes\*    | \*May be satisfied by 6.9"           |
-| iPad 13"                 | 2064 × 2752     | No       | Only if `ios.supportsTablet` is true |
+| Device                   | Size (portrait) | Required | Notes                                                                       |
+| ------------------------ | --------------- | -------- | --------------------------------------------------------------------------- |
+| iPhone 6.9" (16 Pro Max) | 1320 × 2868     | Yes      | Primary                                                                     |
+| iPhone 6.5"              | 1284 × 2778     | Yes\*    | \*May be satisfied by 6.9"                                                  |
+| iPad 13"                 | 2064 × 2752     | Yes      | Required (`ios.supportsTablet: true`); pipeline renders `ipad-01`…`ipad-07` |
+| CarPlay                  | 1920 × 720      | Yes      | `08-carplay.png`; minimum 1                                                 |
 
-At least one iPhone size is required; the iPad size is required only when the
-build targets iPad. The 1.0 launch is iPhone-only
-(`app.json` `ios.supportsTablet: false`), so no iPad set is uploaded. Up to 10 per
-size.
+At least one iPhone size is required; the iPad size is required because the
+build targets iPad (`app.json` `ios.supportsTablet: true`). The pipeline
+generates the 13" iPad set (`ipad-01`…`ipad-07`) alongside the iPhone cards.
+Up to 10 per size.
 
 ## Suggested shots
 
-1. Map with live traffic overlay + coverage badge
-2. Turn-by-turn navigation with maneuver banner
-3. Place search results
-4. Transit trip planning / departures
-5. Offline region download
-6. Incident report or incident-ahead warning banner
-7. Street-level imagery viewer
+1. Live traffic, crowd-sourced
+2. Every mode, one trip (transit)
+3. Satellite imagery
+4. Walk the street before you go (street-level)
+5. The best route, right now (navigation)
+6. Rich details, without the clutter (place details)
+7. Download offline maps
+8. CarPlay guidance (1920×720, required min 1)
 
 ## Capture
 
