@@ -133,24 +133,25 @@ All UI consumers (search tab, floating search panel, add-stop search, add destin
 
 ### Search (`src/services/search/`)
 
-| File                      | Description                                                                                                                                                                                                                                                                              |
-| ------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `unifiedSearch.ts`        | Top-level orchestrator — runs sources in parallel, emits stages, gates named sources on local sufficiency, runs the Overpass name-search **gap-filler** after primaries settle, applies the area-of-interest gate, merges/caches/deduplicates/ranks. Entry point for all search.         |
-| `mapKitPlaceSource.ts`    | Apple MapKit (`MKLocalSearch`) nearby POIs adapted to `OsmPoi` — commercial place coverage for iOS, empty elsewhere.                                                                                                                                                                     |
-| `searchHorizon.ts`        | The adaptive answer radius: a per-intent ladder of rings, a strong-match target, `decideSearchHorizon` (smallest ring holding the target, else the farthest match), `horizonFitBounds` (camera box), and `horizonFetchRadiusDeg` (fetch width). Pure — engine, panel and pills share it. |
-| `devSearchProbe.ts`       | Dev-only runtime probe: publishes `globalThis.__polarisSearchProbe` and, with `EXPO_PUBLIC_SEARCH_PROBE=1`, writes a sweep of real queries (radius, counts, top names) to `Documents/search-probe.json`. The only way to verify search quality against the real index/network.           |
-| `queryPlan.ts`            | Shared result-governance policy owned in one place: intent classification (address / nearby / named-place), the 75 km area gate, the panel's tail/pin/fit radii, and distant-framing permission.                                                                                         |
-| `searchSession.ts`        | Non-React session: debounce, abort lifecycle, local-first pass, generation checks, optional coordinate pre-flight.                                                                                                                                                                       |
-| `searchCache.ts`          | Bounded LRU result cache: per-source TTLs (5 min results / 60 s empty), quantized-bbox keys, in-flight dedupe, bbox invalidation.                                                                                                                                                        |
-| `queryParser.ts`          | Parses natural-language queries into structured intent (brand, cuisine, modifiers, categories, address heuristics).                                                                                                                                                                      |
-| `searchRanker.ts`         | Scores results 0–100: bm25 + text match, distance, category, popularity, viewport, intent modifiers (open now / quality / cheap), canonical dedup.                                                                                                                                       |
-| `searchFilters.ts`        | Pure filter/sort view layer over ranked results: open-now, min rating, max price, max distance, categories; sorts by relevance/distance/rating/price; intent-seeded defaults with explicit override (unknown data passes through).                                                       |
-| `searchSession.ts`        | Keystroke lifecycle (debounce/abort/local-first). Reads `getCategoryFilters` at search time so a category-filter change is folded into the parsed intent and re-gates sources; non-category filters just re-apply locally.                                                               |
-| `openingHours.ts`         | Minimal `parseOpenNow` for common OSM hours syntax; returns null (unknown) when unparseable.                                                                                                                                                                                             |
-| `photonGeocoder.ts`       | Komoot Photon API client — fuzzy, typo-tolerant OSM-based geocoding.                                                                                                                                                                                                                     |
-| `requestThrottle.ts`      | Shared abort-aware request throttles (Nominatim 1 req/s across all call sites).                                                                                                                                                                                                          |
-| `searchHistoryService.ts` | MMKV-persisted last 10 selections (query + result); personalization boost lookups.                                                                                                                                                                                                       |
-| `abortUtils.ts`           | Abort helpers (`throwIfAborted`, `sleepWithAbort`, `withTimeout`, `withSourceTimeout`).                                                                                                                                                                                                  |
+| File                      | Description                                                                                                                                                                                                                                                                               |
+| ------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `unifiedSearch.ts`        | Top-level orchestrator — runs sources in parallel, emits stages, gates named sources on local sufficiency, runs the Overpass name-search **gap-filler** after primaries settle, applies the area-of-interest gate, merges/caches/deduplicates/ranks. Entry point for all search.          |
+| `mapKitPlaceSource.ts`    | Apple MapKit (`MKLocalSearch`) nearby POIs adapted to `OsmPoi` — commercial place coverage for iOS, empty elsewhere.                                                                                                                                                                      |
+| `searchHorizon.ts`        | The adaptive answer radius: a per-intent ladder of rings, a strong-match target, `decideSearchHorizon` (smallest ring holding the target, else the farthest match), `horizonFitBounds` (camera box), and `horizonFetchRadiusDeg` (fetch width). Pure — engine, panel and pills share it.  |
+| `devSearchProbe.ts`       | Dev-only runtime probe: publishes `globalThis.__polarisSearchProbe` and, with `EXPO_PUBLIC_SEARCH_PROBE=1`, writes a sweep of real queries (radius, counts, top names) to `Documents/search-probe.json`. The only way to verify search quality against the real index/network.            |
+| `queryPlan.ts`            | Shared result-governance policy owned in one place: intent classification (address / nearby / named-place), the 75 km area gate, the panel's tail/pin/fit radii, and distant-framing permission.                                                                                          |
+| `searchSession.ts`        | Non-React session: debounce, abort lifecycle, immediate local-first pass, generation checks, optional coordinate pre-flight, and `getCategoryFilters` read at search time so category-filter changes fold into the parsed intent and re-gate sources; non-category filters apply locally. |
+| `searchCache.ts`          | Bounded LRU result cache: per-source TTLs (5 min results / 60 s empty), quantized-bbox keys, in-flight dedupe, bbox invalidation.                                                                                                                                                         |
+| `queryParser.ts`          | Parses natural-language queries into structured intent (brand, cuisine, modifiers, categories, address heuristics).                                                                                                                                                                       |
+| `searchRanker.ts`         | Scores results 0–100: bm25 + text match, distance, category, popularity, viewport, intent modifiers (open now / quality / cheap), canonical dedup.                                                                                                                                        |
+| `searchFilters.ts`        | Pure filter/sort view layer over ranked results: open-now, min rating, max price, max distance, categories; sorts by relevance/distance/rating/price; intent-seeded defaults with explicit override (unknown data passes through).                                                        |
+| `openingHours.ts`         | Minimal `parseOpenNow` for common OSM hours syntax; returns null (unknown) when unparseable.                                                                                                                                                                                              |
+| `photonGeocoder.ts`       | Komoot Photon API client — fuzzy, typo-tolerant OSM-based geocoding.                                                                                                                                                                                                                      |
+| `photonFallbackPolicy.ts` | Build/signed-config gate for the Photon text-search fallback: enabled by default unless `EXPO_PUBLIC_PHOTON_FALLBACK=0` or signed `photonFallback: false`; exports the per-device daily allowance (`PHOTON_FALLBACK_BUDGET_PER_DAY = 50`).                                                |
+| `photonFallbackBudget.ts` | Persisted per-UTC-day Photon query budget (MMKV, key `search.photon-budget.v1`): rolls over at UTC midnight, counts spent queries, and answers whether one more fallback query is allowed; relaunch does not reset it.                                                                    |
+| `requestThrottle.ts`      | Shared abort-aware request throttles (Nominatim 1 req/s across all call sites).                                                                                                                                                                                                           |
+| `searchHistoryService.ts` | MMKV-persisted last 10 selections (query + result); personalization boost lookups.                                                                                                                                                                                                        |
+| `abortUtils.ts`           | Abort helpers (`throwIfAborted`, `sleepWithAbort`, `withTimeout`, `withSourceTimeout`).                                                                                                                                                                                                   |
 
 ### Geocoding (`src/services/geocoding/`)
 
@@ -159,6 +160,9 @@ All UI consumers (search tab, floating search panel, add-stop search, add destin
 | `geocodingService.ts`          | Local address search over the unified index (structured query → prefix → trigram → query-time interpolation), then Nominatim strictly as an opt-in fallback (off by default, rate-limited, 8 s timeout). |
 | `globalGeocoderService.ts`     | Offline GeoNames cities1000 geocoder (download, FTS5 + population + proximity ranking).                                                                                                                  |
 | `geonamesDownloadScheduler.ts` | Opportunistic Wi-Fi-preferred download on first online idle; silent no-op when no URL is configured.                                                                                                     |
+| `coarseGeocoder.ts`            | Bundled ~6k-city coarse geocoder used for the cities stage when the GeoNames database has not been downloaded (`searchCoarseCities`, nearest-place lookup, city-name recognition).                       |
+| `nominatimPolicy.ts`           | Nominatim fallback gate: off by default, enabled only by `EXPO_PUBLIC_NOMINATIM_FALLBACK=1` or signed remote `nominatimFallback: true`; resets without a build update.                                   |
+| `reverseQuery.ts`              | Reverse-geocoding tier/window helpers (tier radii, search windows, longitude weighting, SQL predicate fragments) for address and map-selection reverse lookups.                                          |
 
 ### The unified index (`searchIndex.ts`, `database/init.ts`)
 
@@ -224,20 +228,28 @@ request per second across every user, so a shipped fallback cannot scale: an
 empty local result is answered as empty rather than by turning 1M devices into
 one geocoding client.
 
+The Photon fallback is **rationed rather than disabled**: it is enabled by
+default, but every device gets a hard 50-query UTC-day allowance persisted in
+MMKV (`photonFallbackBudget.ts`), and it still runs only when the local index
+produced no strong match. Set `EXPO_PUBLIC_PHOTON_FALLBACK=0` at build time or
+publish signed `photonFallback: false` to turn the tier off entirely without an
+App Store release (`photonFallbackPolicy.ts`).
+
 Both log through `diagnosticsLog`, so a degraded local index is visible rather
 than silently answered by the network.
 
 ## Key Constants
 
-| Constant                       | Value   | Description                                         |
-| ------------------------------ | ------- | --------------------------------------------------- |
-| `NOMINATIM_MIN_INTERVAL_MS`    | 1,000   | Shared minimum gap between Nominatim requests       |
-| `SEARCH_CACHE_TTL_MS`          | 300,000 | Result cache TTL (non-empty results)                |
-| `SEARCH_CACHE_NEGATIVE_TTL_MS` | 60,000  | Negative cache TTL (empty results)                  |
-| `SUFFICIENT_LOCAL_MATCHES`     | 8       | Strong local matches before named sources are gated |
-| `SEARCH_AREA_RADIUS_KM`        | 75      | Area that answers a local-intent query (km)         |
-| `PERSONALIZATION_BOOST`        | 5       | Bounded boost for previously selected results       |
-| `MAX_HISTORY`                  | 10      | Maximum saved search history entries                |
+| Constant                         | Value   | Description                                         |
+| -------------------------------- | ------- | --------------------------------------------------- |
+| `NOMINATIM_MIN_INTERVAL_MS`      | 1,000   | Shared minimum gap between Nominatim requests       |
+| `SEARCH_CACHE_TTL_MS`            | 300,000 | Result cache TTL (non-empty results)                |
+| `SEARCH_CACHE_NEGATIVE_TTL_MS`   | 60,000  | Negative cache TTL (empty results)                  |
+| `SUFFICIENT_LOCAL_MATCHES`       | 8       | Strong local matches before named sources are gated |
+| `SEARCH_AREA_RADIUS_KM`          | 75      | Area that answers a local-intent query (km)         |
+| `PERSONALIZATION_BOOST`          | 5       | Bounded boost for previously selected results       |
+| `MAX_HISTORY`                    | 10      | Maximum saved search history entries                |
+| `PHOTON_FALLBACK_BUDGET_PER_DAY` | 50      | Per-device daily Photon fallback query allowance    |
 
 ## Benchmarks & Evaluation
 

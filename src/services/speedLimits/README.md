@@ -17,13 +17,22 @@ in street-level imagery.
 | `normalizeSpeedLimitSigns(payload, unit)`   | `/map_features` response → `SpeedLimitSign[]`, **converted to mph** |
 | `speedUnitForCountry(code)`                 | `mph` for US/GB/LR/MM, `km/h` otherwise                             |
 | `countryCodeFromRegionId(id)`               | `us-ny-new-york` → `US`; null when the id isn't `<iso2>-…`          |
+| `signLimitToMph(value, unit)`               | Convert a raw sign value in its country unit to mph                 |
 | `fetchSpeedLimitSigns(bbox, unit)`          | One box, best-effort; never throws                                  |
 | `findNearestSpeedLimitMph(signs, lng, lat)` | Nearest sign within 25 m, or null                                   |
 | `SpeedLimitSignCache`                       | Per-trip in-memory box fetcher + matcher                            |
+| `MAX_BBOX_SPAN_DEG`                         | Mapillary's 0.01° square bbox hard limit                            |
+| `DEFAULT_SIGN_MATCH_METERS`                 | 25 m nearest-sign match radius                                      |
+| `isMapillarySpeedSignsConfigured(token?)`   | True when a Mapillary token is configured                           |
+| `bboxAround(lng, lat, spanDeg)`             | Build the centered square bbox used by the cache                    |
 
-Everything returned across the module boundary is **mph**, matching the rest of
-the app. Values are deliberately not rounded — see
-`src/native/routeMapping.ts` for why rounding corrupts metric displays.
+All normalized speed values (`SpeedLimitSign.limitMph`, `signLimitToMph`, and
+`findNearestSpeedLimitMph`) are **mph**, matching the rest of the app. Values are
+deliberately not rounded — see `src/native/routeMapping.ts` for why rounding
+corrupts metric displays.
+
+The companion module `countryForPosition.ts` exports `countryCodeForPosition(lat, lng)`,
+which queries the `regions` table bounds for the country at a position.
 
 ## API constraints (Mapillary Graph API v4, verified 2026-10)
 

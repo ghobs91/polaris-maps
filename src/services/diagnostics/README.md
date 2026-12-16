@@ -16,7 +16,8 @@ Settings → Developer → Export Diagnostics.
 - **Bounded**: 250 entries, oldest dropped first.
 - **Redacted**: URL query strings are replaced with `?<redacted>`; strings are
   truncated to 300 chars; nested data is depth- and key-limited.
-- **Persisted**: encrypted MMKV, debounced 1 s, best-effort.
+- **Persisted**: MMKV (currently via the deprecated unencrypted `storage`
+  export), debounced 1 s, best-effort.
 - **Non-fatal**: logging never throws and degrades to memory-only if storage is
   unavailable.
 - **Manual only**: export writes `polaris-diagnostics.json` to the cache dir and
@@ -30,7 +31,8 @@ with the _reason_ a feature degraded, which crash reports do not capture.
 
 ## Files
 
-| File                   | Purpose                                                         |
-| ---------------------- | --------------------------------------------------------------- |
-| `diagnosticsLog.ts`    | Pure ring buffer + redaction + lazy MMKV persistence            |
-| `diagnosticsExport.ts` | JSON file + share sheet (native imports kept out of the logger) |
+| File                    | Purpose                                                                                                                                               |
+| ----------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `diagnosticsLog.ts`     | Pure ring buffer + redaction + lazy MMKV persistence                                                                                                  |
+| `diagnosticsExport.ts`  | JSON file + share sheet (native imports kept out of the logger)                                                                                       |
+| `globalErrorHandler.ts` | Installs an `ErrorUtils` handler that records uncaught JS errors via the diagnostics log and suppresses fatal rethrow in release builds (`index.js`). |

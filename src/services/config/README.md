@@ -7,15 +7,17 @@ does not run a user-data backend.
 
 ## Contract
 
-- **Source**: `EXPO_PUBLIC_REMOTE_CONFIG_URL`, defaulting to
-  `https://app.polarismaps.app/config.json` (the project's existing static site).
+- **Source**: `EXPO_PUBLIC_REMOTE_CONFIG_URL`; when unset, derived as `${REGION_DATA_BASE_URL}/config.json` from `REGION_DATA_REPO` / `REGION_DATA_TAG` (`map-data-latest`) in `src/constants/config.ts`, i.e. the same pack release as the catalog/packs (default repo `ghobs91/polaris-maps`).
 - **Verification**: `parseRemoteConfig` requires a trusted publisher
   (`TRUSTED_REGION_PUBLISHERS`) and a valid Schnorr signature over a canonical
   payload. Unsigned, tampered, or untrusted documents are ignored.
-- **Cache**: the last verified document is stored in encrypted MMKV and
-  re-verified on hydration. A failed refresh keeps the last good flags.
+- **Cache**: the last verified document is stored in MMKV (currently via the
+  deprecated unencrypted `storage` export) and re-verified on hydration. A
+  failed refresh keeps the last good flags.
 - **Defaults**: everything enabled. A missing config never disables a feature;
-  only a verified document can.
+  only a verified document can. Missing keys of the five signed flags default
+  to `true`; later unsigned flags use their own defaults (`overpassQuery` on,
+  `nominatimFallback` off, `transitousPlan` off, `photonFallback` on).
 - **No targeting**: flags are global, not per-user, per-region, or per-device.
 
 ## Flags
@@ -28,8 +30,8 @@ does not run a user-data backend.
 | `overturePlaces`  | Overture PMTiles viewport/search enrichment                   |
 | `tomtomBridge`    | TomTom cold-start bridge (flow grid, tiles, route ETA)        |
 
-Missing flag keys default to `true`, so adding a new flag cannot silently
-disable it in an old document.
+Missing flag keys of the five signed flags default to `true`, so adding a new
+flag cannot silently disable it in an old document.
 
 ### Flags added after signing
 
@@ -73,3 +75,9 @@ Payload order is fixed: `version`, `issuedAt`, then the four flags in
 `FLAG_ORDER` as `1`/`0`, then `publisherPubkey`. The
 `remoteConfigSignature` unit test runs the signer and verifies its output, so
 the app and script cannot drift.
+
+Note: the current signer only forwards the five signed flags plus
+`overpassQuery` and `nominatimFallback` (`UNSIGNED_FLAGS` in
+`scripts/sign-remote-config.mjs`). The later unsigned flags `transitousPlan`,
+`photonFallback`, and `basemapTilesUrl` must be added to `UNSIGNED_FLAGS`
+before the signer will include them in output config.json.

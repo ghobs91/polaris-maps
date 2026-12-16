@@ -6,10 +6,11 @@ Turn-by-turn navigation with Valhalla routing, GPS snap-to-route, off-route dete
 
 The routing service provides:
 
-1. **Valhalla routing** — online route computation with maneuver-level turn instructions and precision-6 encoded polyline geometry
+1. **Routing cascade** — on-device Valhalla → OSRM → Apple MapKit / FOSSGIS Valhalla, with maneuver-level turn instructions and precision-6 encoded polyline geometry
 2. **Route snap** — GPS position snapped to nearest polyline point with bearing computation, remaining distance tracking, and off-route detection (50m threshold)
 3. **Park-and-ride** — detects when the user is >20 min walk from a rail/subway station and suggests a combined drive + transit trip
 4. **Route history** — persisted navigated routes in SQLite for recall and analysis
+5. **Alternative routes & turn-hassle preference** — normalized primary/alternative display options (`routeAlternatives.ts`) and preferring candidates whose turns are managed by a stop sign or traffic light (`hassleTurns.ts`, using Mapillary detections only where coverage exists)
 
 Traffic-aware ETA and automatic rerouting are handled by the [traffic service](../traffic/README.md).
 
@@ -92,13 +93,14 @@ installed — download a region pack to route offline`.
 | `routingGraphStatus.ts` | Leaf module recording install and selection outcomes, and summarising them onto the routing tier badge as a one-line reason.                                                                                                                           |
 | `hassleTurns.ts`        | Prefers route candidates whose turns are managed by a stop sign or traffic light, using Mapillary detections only where imagery coverage exists. Never trades more than 5 min / 25% for a calmer route.                                                |
 | `parkAndRideService.ts` | Determines if user is >20 min walk from a rail/subway station. Computes combined drive-to-station + transit trip as a park-and-ride suggestion.                                                                                                        |
+| `routeAlternatives.ts`  | Normalizes a primary route plus alternates into display-ready `RouteAlternative[]`: optional duration scaling, fastest-first ordering, and delay relative to the fastest option; returns `[]` when there is no route.                                  |
 
 ## Navigation Flow
 
 ```
 User requests directions
     ↓
-routingService.ts → Valhalla API
+routingService.ts → routing cascade (on-device Valhalla → OSRM → MapKit/FOSSGIS)
     ↓
 Route + maneuvers → navigationStore
     ↓
