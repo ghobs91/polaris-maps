@@ -56,6 +56,7 @@ describe('applyNavigationFocus', () => {
       'place-suburb',
       'place-neighbourhood',
       'water-name-lake',
+      'building-3d',
     ])('hides %s on the dark style', (id) => {
       const focused = applyNavigationFocus(DARK_MAP_STYLE_JSON, true);
       expect(layer(focused, id)?.layout?.visibility).toBe('none');
@@ -109,12 +110,16 @@ describe('applyNavigationFocus', () => {
       );
     });
 
-    it('drops extruded buildings to a see-through opacity while navigating', () => {
-      // A block at 55° pitch hides the cross-street behind it, which is exactly
-      // the road the driver is about to turn onto.
-      const focused = applyNavigationFocus(DARK_MAP_STYLE_JSON, true);
-      const opacity = layer(focused, 'building-3d')?.paint?.['fill-extrusion-opacity'];
-      expect(opacity).toEqual(['interpolate', ['linear'], ['zoom'], 14, 0, 15, 0.6, 17, 0.6]);
+    it('hides the style extrusion layer because navigation supplies a solid one', () => {
+      // The Map view mounts a solid replacement that filters only the volumes
+      // blocking the road ahead. The style layer itself is simply hidden.
+      for (const styleJson of [DARK_MAP_STYLE_JSON, LIGHT_MAP_STYLE_JSON]) {
+        const focused = applyNavigationFocus(styleJson, styleJson === DARK_MAP_STYLE_JSON);
+        expect(layer(focused, 'building-3d')?.layout?.visibility).toBe('none');
+        expect(layer(focused, 'building-3d')?.paint).toEqual(
+          layer(styleJson, 'building-3d')?.paint,
+        );
+      }
     });
 
     it('keeps browse extrusion opacity opaque in both appearances', () => {

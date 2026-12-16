@@ -21,10 +21,12 @@
  *     which shows the *lit vertical faces* of extruded buildings rather than
  *     their darker roofs, so roads that sit close to the building tone in plan
  *     view blend into them on screen.
- *   - Extruded buildings go see-through. At 55° pitch a city block hides the
- *     cross-street behind it exactly when the driver needs to see where to turn,
- *     so the volumes drop to 60% opacity under navigation and stay opaque in
- *     browse, where hiding the streets has no cost.
+ *   - The style's own extruded building layer is hidden. The Map view renders
+ *     the same vector source as a navigation layer where every volume stays
+ *     solid except the buildings geometrically blocking the road ahead (see
+ *     navBuildingVisibility.ts). At 55° pitch a city block can hide the
+ *     cross-street behind it exactly when the driver needs to see where to
+ *     turn, but making every volume translucent washes out the whole skyline.
  *   - On the dark style, water brightens. That widens the hue gap against the
  *     land without raising luminance contrast, which is what makes a dark
  *     navigation map read instantly at a glance.
@@ -59,6 +61,9 @@ const NAV_HIDDEN_LAYER_IDS: readonly string[] = [
   'water-name-lake',
   // Present in the light style only.
   'water-name-other',
+  // The original extrusion layer is replaced by a navigation one that can
+  // exclude the few buildings obstructing the road ahead.
+  'building-3d',
 ];
 
 /**
@@ -124,20 +129,6 @@ const NAV_ROAD_WIDTH_SCALE = 1.35;
 const NAV_ROAD_LIGHTEN = 0.25;
 
 /**
- * Buildings seen through, so the driver can read the road they are turning onto
- * even when it disappears behind a block at the navigation camera's 55° pitch.
- *
- * Applied by scaling the *outputs* of the style's own opacity expression, not by
- * re-stating one: the browse styles ship `0` at zoom 14 and full opacity above
- * 15, so scaling keeps the fade-in stop untouched and leaves the expression the
- * exact shape the style already validated (see `scaleWidthExpression`).
- */
-const NAV_BUILDING_EXTRUSION_OPACITY_SCALE = 0.6;
-
-/** Layers whose extruded building volumes become see-through under navigation. */
-const NAV_TRANSLUCENT_BUILDING_LAYER_IDS: readonly string[] = ['building-3d'];
-
-/**
  * Water on the dark basemap: `#15405C` is close enough in luminance to the
  * `#18262E` land that the two read as one field at a glance.
  */
@@ -147,7 +138,6 @@ const DARK_NAV_WATERWAY_LINE = '#2A7DA0';
 const HIDDEN_LAYER_IDS = new Set(NAV_HIDDEN_LAYER_IDS);
 const WIDENED_ROAD_LAYER_IDS = new Set(NAV_WIDENED_ROAD_LAYER_IDS);
 const LIGHTENED_ROAD_LAYER_IDS = new Set(NAV_LIGHTENED_ROAD_LAYER_IDS);
-const TRANSLUCENT_BUILDING_LAYER_IDS = new Set(NAV_TRANSLUCENT_BUILDING_LAYER_IDS);
 
 interface StyleLayer {
   id?: string;
@@ -282,20 +272,6 @@ export function applyNavigationFocus(styleJson: string, isDark: boolean): string
     if (LIGHTENED_ROAD_LAYER_IDS.has(id)) {
       const lightened = lightenPaintValue(layer.paint?.['line-color'], NAV_ROAD_LIGHTEN);
       if (lightened !== undefined) applyPaintOverride(layer, 'line-color', lightened);
-    }
-
-    if (
-      TRANSLUCENT_BUILDING_LAYER_IDS.has(id) &&
-      layer.paint?.['fill-extrusion-opacity'] !== undefined
-    ) {
-      applyPaintOverride(
-        layer,
-        'fill-extrusion-opacity',
-        scaleWidthExpression(
-          layer.paint['fill-extrusion-opacity'],
-          NAV_BUILDING_EXTRUSION_OPACITY_SCALE,
-        ),
-      );
     }
 
     if (isDark && id === 'water') {

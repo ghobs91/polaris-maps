@@ -42,6 +42,16 @@ import { useReducedMotion } from '../../hooks/useReducedMotion';
 import { consumeMapLongPress, consumeMapPress, extractScreenPoint } from './mapPressHandlers';
 import { resolveMapStyle } from './mapStyleResolver';
 import { applyNavigationFocus } from '../../services/map/navFocusStyle';
+import {
+  buildNavBuildingFilter,
+  buildNavBuildingRestoration,
+  extractNavBuildingLayer,
+  selectOccludingBuildingIds,
+  type NavBuildingRestoration,
+} from '../../services/map/navBuildingVisibility';
+import { loadNavBuildingFeatures } from '../../services/map/navBuildingTiles';
+import { getRouteCoordinates } from '../../services/traffic/routeTrafficCache';
+import { splitRouteAtRemaining } from './routeRibbon';
 import { getDeviceLanguage } from '../../services/map/labelLanguage';
 import { useSatelliteViewportStyle } from '../../hooks/useSatelliteViewportStyle';
 import type { BBox } from '../../services/map/tileRouter';
@@ -83,6 +93,7 @@ const OSM_FETCH_DEBOUNCE_MS = 300;
 const POI_PREFETCH_DEBOUNCE_MS = 500;
 const POI_ZOOM_REUSE_THRESHOLD = 0.35;
 const NAVIGATION_CAMERA_PITCH = 55;
+const NAV_BUILDING_DEBUG = __DEV__ || process.env.EXPO_PUBLIC_NAV_DEBUG === '1';
 /**
  * Fraction of the screen height kept clear *above* the map centre. MapLibre
  * centres the camera in the unpadded rectangle, so the vehicle puck ends up at
@@ -214,6 +225,8 @@ interface MapViewProps {
    * drawn dimmed so progress reads at a glance (Google/Apple Maps parity).
    */
   remainingDistanceMeters?: number | null;
+  /** Next maneuver point [lng, lat], so its approach stays visible. */
+  upcomingTurnCoordinate?: [number, number] | null;
 }
 
 export const MapView = forwardRef<MapViewHandle, MapViewProps>(function MapView(
@@ -231,6 +244,7 @@ export const MapView = forwardRef<MapViewHandle, MapViewProps>(function MapView(
     followCamera = true,
     destination,
     remainingDistanceMeters,
+    upcomingTurnCoordinate,
   },
   ref,
 ) {
@@ -1055,6 +1069,161 @@ export const MapView = forwardRef<MapViewHandle, MapViewProps>(function MapView(
 
   const resolvedMapStyle = offlineMapStyle ?? satelliteViewportStyle ?? vectorOrRasterStyle;
 
+  // Navigation mounts its own solid extrusion layer over the style source.
+  // The original `building-3d` layer is hidden by applyNavigationFocus; this
+  // copy can filter out only the buildings hiding the road ahead.
+  const navBuildingSpec = useMemo(
+    () => (navigationMode ? extractNavBuildingLayer(resolvedMapStyle) : null),
+    [navigationMode, resolvedMapStyle],
+  );
+
+  const navRouteAhead = useMemo(() => {
+    if (!navigationMode || !routeGeometry) return null;
+    if (remainingDistanceMeters != null && remainingDistanceMeters <= 0) return null;
+    const coordinates = getRouteCoordinates(routeGeometry);
+    const split = splitRouteAtRemaining(coordinates, remainingDistanceMeters);
+    const ahead = split?.remaining ?? coordinates;
+    return ahead.length >= 2 ? ahead : null;
+  }, [navigationMode, routeGeometry, remainingDistanceMeters]);
+
+  const [navBuildingRestoration, setNavBuildingRestoration] = useState<NavBuildingRestoration>({
+    hiddenGroupIds: [],
+    restoreFeatures: [],
+  });
+  const navBuildingRestorationKeyRef = useRef('');
+  const navBuildingInputRef = useRef<{
+    route: [number, number][] | null;
+    position: [number, number] | null;
+    bearing: number;
+    upcomingTurn: [number, number] | null;
+  }>({ route: null, position: null, bearing: 0, upcomingTurn: null });
+
+  useEffect(() => {
+    navBuildingInputRef.current = {
+      route: navRouteAhead,
+      position: navPosition ?? null,
+      bearing: navBearing,
+      upcomingTurn: upcomingTurnCoordinate ?? null,
+    };
+  }, [navRouteAhead, navPosition, navBearing, upcomingTurnCoordinate]);
+
+  // Fetch and decode building vector tiles directly in JS. Native
+  // `queryRenderedFeaturesInRect` calls serialise every matched feature across
+  // the bridge and visibly stall navigation, so occluders are computed from
+  // the same tile source with a small tile cache instead. Debounced because
+  // route/pose props update about once a second.
+  const navBuildingLayerActive = !!navigationMode && !!navBuildingSpec;
+  useEffect(() => {
+    if (!navBuildingLayerActive || !mapIsMeasurable || !navBuildingSpec) {
+      navBuildingRestorationKeyRef.current = '';
+      setNavBuildingRestoration((prev) =>
+        prev.hiddenGroupIds.length > 0 || prev.restoreFeatures.length > 0
+          ? { hiddenGroupIds: [], restoreFeatures: [] }
+          : prev,
+      );
+      return;
+    }
+
+    let cancelled = false;
+    const timer = setTimeout(async () => {
+      const input = navBuildingInputRef.current;
+      if (!input.route || !input.position) {
+        navBuildingRestorationKeyRef.current = '';
+        setNavBuildingRestoration((prev) =>
+          prev.hiddenGroupIds.length > 0 || prev.restoreFeatures.length > 0
+            ? { hiddenGroupIds: [], restoreFeatures: [] }
+            : prev,
+        );
+        return;
+      }
+      const startedAt = Date.now();
+      try {
+        const { buildings, tileCount } = await loadNavBuildingFeatures(
+          {
+            routeCoordinates: input.route,
+            navPosition: input.position,
+            upcomingTurn: input.upcomingTurn,
+          },
+          navBuildingSpec,
+        );
+        if (cancelled) return;
+        const ids = selectOccludingBuildingIds({
+          buildings,
+          routeCoordinates: input.route,
+          navPosition: input.position,
+          navBearing: input.bearing,
+          upcomingTurn: input.upcomingTurn,
+          viewportHeight: Dimensions.get('window').height,
+        });
+        const restoration = buildNavBuildingRestoration(buildings, ids);
+        let restoredVertices = 0;
+        for (const feature of restoration.restoreFeatures) {
+          const ring = (feature.geometry.coordinates as unknown[])[0];
+          if (Array.isArray(ring)) restoredVertices += ring.length;
+        }
+        const restorationKey = `${restoration.hiddenGroupIds.join(',')}|${ids.join(',')}|${restoration.restoreFeatures.length}|${restoredVertices}`;
+        if (restorationKey !== navBuildingRestorationKeyRef.current) {
+          navBuildingRestorationKeyRef.current = restorationKey;
+          setNavBuildingRestoration(restoration);
+        }
+        if (NAV_BUILDING_DEBUG) {
+          const computeMs = Date.now() - startedAt;
+          console.log(
+            `[Map] nav building occluders: ${ids.length}/${buildings.length}`,
+            `groups ${restoration.hiddenGroupIds.length}`,
+            `restore ${restoration.restoreFeatures.length}`,
+            `tiles ${tileCount}`,
+            `compute ${computeMs}ms`,
+            ids.length > 0 ? ids.slice(0, 12) : '',
+          );
+          const debugUrl = process.env.EXPO_PUBLIC_NAV_DEBUG_URL;
+          if (debugUrl) {
+            const detail = `occluders=${ids.length}/${buildings.length}&groups=${restoration.hiddenGroupIds.length}&restore=${restoration.restoreFeatures.length}&tiles=${tileCount}&computeMs=${computeMs}&ids=${ids.slice(0, 12).join(',')}`;
+            void fetch(`${debugUrl}?${detail}`).catch(() => {});
+          }
+        }
+      } catch (error) {
+        if (NAV_BUILDING_DEBUG) {
+          console.warn('[Map] nav building load failed', error);
+          const debugUrl = process.env.EXPO_PUBLIC_NAV_DEBUG_URL;
+          if (debugUrl) {
+            void fetch(`${debugUrl}?error=${encodeURIComponent(String(error))}`).catch(() => {});
+          }
+        }
+      }
+    }, 250);
+
+    return () => {
+      cancelled = true;
+      clearTimeout(timer);
+    };
+  }, [
+    navBuildingLayerActive,
+    mapIsMeasurable,
+    navBuildingSpec,
+    navRouteAhead,
+    navPosition,
+    navBearing,
+    upcomingTurnCoordinate,
+  ]);
+
+  const navBuildingFilter = useMemo(
+    () => buildNavBuildingFilter(navBuildingRestoration.hiddenGroupIds),
+    [navBuildingRestoration.hiddenGroupIds],
+  );
+
+  const navBuildingRestoreShape = useMemo(
+    () => ({
+      type: 'FeatureCollection' as const,
+      features: navBuildingRestoration.restoreFeatures.map((feature) => ({
+        type: 'Feature' as const,
+        properties: feature.properties,
+        geometry: feature.geometry as any,
+      })),
+    }),
+    [navBuildingRestoration.restoreFeatures],
+  );
+
   const handleMapLoadFail = useCallback(() => {
     if (styleLoadTimer.current) {
       clearTimeout(styleLoadTimer.current);
@@ -1182,6 +1351,31 @@ export const MapView = forwardRef<MapViewHandle, MapViewProps>(function MapView(
             pitch: viewport.pitch,
           }}
         />
+
+        {navBuildingSpec && navigationMode && (
+          <MapLibreGL.FillExtrusionLayer
+            id="nav-buildings-3d"
+            sourceID={navBuildingSpec.source}
+            sourceLayerID={navBuildingSpec.sourceLayer}
+            aboveLayerID={navBuildingSpec.aboveLayerID}
+            minZoomLevel={navBuildingSpec.minZoomLevel}
+            maxZoomLevel={navBuildingSpec.maxZoomLevel}
+            filter={navBuildingFilter as MapLibreGL.Expression | undefined}
+            style={navBuildingSpec.style as MapLibreGL.FillExtrusionLayerStyle}
+          />
+        )}
+
+        {navBuildingSpec && navigationMode && navBuildingRestoration.restoreFeatures.length > 0 && (
+          <MapLibreGL.ShapeSource id="nav-buildings-restore" shape={navBuildingRestoreShape}>
+            <MapLibreGL.FillExtrusionLayer
+              id="nav-buildings-3d-restore"
+              aboveLayerID="nav-buildings-3d"
+              minZoomLevel={navBuildingSpec.minZoomLevel}
+              maxZoomLevel={navBuildingSpec.maxZoomLevel}
+              style={navBuildingSpec.style as MapLibreGL.FillExtrusionLayerStyle}
+            />
+          </MapLibreGL.ShapeSource>
+        )}
 
         <MapLibreGL.UserLocation visible={!navigationMode} showsUserHeadingIndicator />
 

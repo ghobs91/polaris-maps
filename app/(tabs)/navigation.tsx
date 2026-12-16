@@ -413,6 +413,22 @@ export default function NavigationScreen() {
     [activeRoute, waypoints, currentLegIndex, remainingDistanceMeters],
   );
 
+  // Coordinate of the next maneuver, passed to the map so the occlusion pass
+  // keeps the approach to an upcoming turn visible even when it is a bit
+  // beyond the normal look-ahead.
+  const upcomingTurnCoordinate = useMemo<[number, number] | null>(() => {
+    if (!activeRoute) return null;
+    const maneuvers = activeRoute.legs.flatMap((leg) => leg.maneuvers);
+    const guidanceIndex = guidanceManeuverIndex(currentStepIndex, maneuvers);
+    const upcoming = maneuvers[guidanceIndex] ?? currentManeuver;
+    if (!upcoming) return null;
+    const coordinates = decodePolyline(activeRoute.geometry);
+    if (coordinates.length === 0) return null;
+    const index = Math.max(0, Math.min(coordinates.length - 1, upcoming.beginShapeIndex));
+    const coordinate = coordinates[index];
+    return coordinate ? [coordinate[0], coordinate[1]] : null;
+  }, [activeRoute, currentStepIndex, currentManeuver]);
+
   // Initialize navPosition from the route start so the chevron appears immediately
   useEffect(() => {
     if (isNavigating && activeRoute && !navPosition) {
@@ -739,6 +755,7 @@ export default function NavigationScreen() {
             onFollowCameraChange={handleFollowCameraChange}
             destination={destination}
             remainingDistanceMeters={remainingDistanceMeters}
+            upcomingTurnCoordinate={upcomingTurnCoordinate}
           />
         ) : null}
 
@@ -904,6 +921,7 @@ export default function NavigationScreen() {
         onFollowCameraChange={handleFollowCameraChange}
         destination={destination}
         remainingDistanceMeters={remainingDistanceMeters}
+        upcomingTurnCoordinate={upcomingTurnCoordinate}
       />
 
       {/* The road under the car, floating just below the vehicle puck like
