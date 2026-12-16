@@ -43,7 +43,7 @@ Every feature heading links to the technical README for that service — archite
 
 ### 🧭 [Navigation & Routing →](src/services/routing/README.md)
 
-Turn-by-turn directions via [Valhalla](https://github.com/valhalla/valhalla) with GPS snap-to-route, off-route detection, automatic rerouting, and park-and-ride suggestions that combine driving + transit. Route ETAs adjust in real time based on live traffic from both commercial feeds and peer-reported congestion.
+Turn-by-turn directions from an on-device [Valhalla](https://github.com/valhalla/valhalla) engine (cascading to OSRM, Apple MapKit, or FOSSGIS Valhalla when a graph or route is unavailable) with GPS snap-to-route, off-route detection, automatic rerouting, and park-and-ride suggestions that combine driving + transit. Route ETAs adjust in real time based on live traffic from both commercial feeds and peer-reported congestion.
 
 ### 🚗 [Live Traffic & Incidents →](src/services/traffic/README.md)
 
@@ -55,19 +55,19 @@ A 3-phase search that returns results in milliseconds: local Overture Maps SQLit
 
 ### 🔎 [Search & Geocoding →](src/services/search/README.md)
 
-Natural-language queries ("coffee shops open now near me") are parsed for brand, cuisine, and modifier hints, then run in parallel across local FTS5 indexes, Photon geocoding, Overpass, and address search. Results stream in by stage, are deduplicated, and are scored 0–100 by distance, name similarity, category match, and popularity.
+Search is staged and local-first: natural-language queries ("coffee shops open now near me") are parsed for brand, cuisine, intent, and modifier hints, then local FTS5 indexes, offline city data, and place tables answer in milliseconds before network stages (Photon, Overpass, Overture, MapKit) fill gaps. Results stream in by stage, are deduplicated, and are ranked 0–100 using text similarity, distance, category, popularity, and intent.
 
 ### 🚇 [Public Transit →](src/services/transit/README.md)
 
-Multi-modal trip planning via OpenTripPlanner with route line rendering, stop departures, and dedicated integrations for Amtrak and MBTA. An endpoint registry maps geographic regions to the correct OTP deployment automatically.
+Multi-modal trip planning via OpenTripPlanner and Transitous (MOTIS 2) with route line rendering, stop departures, and dedicated integrations for Amtrak and MBTA. An endpoint registry maps geographic regions to the correct OTP deployment automatically.
 
 ### 📥 [Offline Regions →](src/services/regions/README.md)
 
-Download region packs (vector tiles, Overture places, routing graphs, geocoding indexes) and use them without connectivity. Downloaded regions are automatically seeded back to the P2P network so nearby peers can grab them from you instead of a CDN. Canonical pack keys come from signed manifests, with peer-discovered manifests verified before merge.
+Download region packs (vector tiles, Overture places, routing graphs, geocoding indexes) and use them without connectivity. When a pack is downloaded, a seeding policy decides whether to seed it back to the P2P network (relay-aware and disk-headroom-gated rather than always seeding from cellular devices). Background auto-download can fetch the pack for the settled viewport under disk, consent, and metered-network rules. Canonical pack keys come from signed manifests, with peer-discovered manifests verified before merge.
 
 ### 📷 [Street-Level Imagery →](src/services/imagery/README.md)
 
-Capture geotagged street photos with automatic interval shooting, privacy blur, and Schnorr-signed metadata. Images are appended to your Hypercore feed and discoverable by other peers through Gun.js spatial queries. An online street-view layer also merges Google Street View, Panoramax, and Mapillary panoramas.
+Capture geotagged street photos with automatic interval shooting and Schnorr-signed metadata. The P2P upload pipeline is currently disabled until on-device face/plate blur exists (captures are not published). An online street-view layer merges Google Street View, Panoramax, and Mapillary panoramas.
 
 ### ⭐ [Place Lists & Favorites →](src/services/places/README.md)
 
@@ -107,15 +107,15 @@ When Hyperswarm peer count drops below 3, Polaris seamlessly falls back to **Nos
 
 ### Hyperdrive — File Replication
 
-When you download a region pack (tiles, routing graphs, place data), your device starts **seeding it via Hyperdrive** — the same way a BitTorrent client seeds after downloading. Other nearby peers can then download the region directly from you rather than hitting a CDN.
+When you download a region pack (tiles, routing graphs, place data), a seeding policy decides whether your device starts **seeding it via Hyperdrive** — the same way a BitTorrent client seeds after downloading — based on headroom, relay coverage, and user preference. Other nearby peers can then download the region directly from you rather than hitting a CDN.
 
 This creates an organic content delivery network where popular regions (say, the SF Bay Area) are served by dozens of local devices, while the CDN only handles cold starts for rarely-requested areas.
 
-A Node.js sidecar process ([`nodejs-assets/`](nodejs-assets/nodejs-project/)) manages Hyperdrive feeds, tar extraction, and bridge IPC with the React Native layer.
+A Bare worklet ([`backend/hyperdrive.mjs`](backend/hyperdrive.mjs), bundled to `backend/hyperdrive.bundle.mjs` and loaded via `react-native-bare-kit`) manages Hyperdrive feeds, tar extraction, and RPC IPC with the React Native layer. The legacy `nodejs-assets/` nodejs-mobile sidecar remains only for attestation publish/subscribe.
 
 ### Gun.js — Conflict-Free Data Sync
 
-[Gun.js](https://gun.eco/) handles all structured data that needs eventual consistency across the network: POI edits, reviews, ratings, attestations, and reputation scores. Its CRDT (Conflict-free Replicated Data Type) model means two users can edit the same café's hours simultaneously without conflicts — both edits merge deterministically.
+[Gun.js](https://gun.eco/) handles structured data that needs eventual consistency across the network: POI edits, place lists, attestations, region-manifest gossip, and reputation scores. Reviews are published as signed Mangrove Reviews claims (ES256 JWTs) rather than Gun records. Gun's CRDT (Conflict-free Replicated Data Type) model means two users can edit data simultaneously without conflicts — both edits merge deterministically.
 
 Gun runs with an MMKV storage adapter for fast local persistence and discovers relay peers automatically for data propagation beyond the local swarm.
 
@@ -123,7 +123,7 @@ Gun runs with an MMKV storage adapter for fast local persistence and discovers r
 
 There are no usernames, passwords, or account servers. On first launch, Polaris generates a **secp256k1 keypair** using a cryptographic random number generator and stores it in the OS secure enclave (iOS Keychain / Android Keystore). Your public key _is_ your identity.
 
-Every action you take — editing a POI, submitting a review, broadcasting a traffic probe — is **Schnorr-signed** with your private key. Other peers can verify authorship without trusting any central authority. Reputation scores are computed from your contribution history (edits, confirmations, traffic probe accuracy) and stored in Gun.js with signature verification.
+POI edits and attestations are **Schnorr-signed** with your secp256k1 private key. Reviews are signed as ES256 Mangrove JWT claims with a derived P-256 identity. Traffic probes are anonymous rotating-ID payloads; the Nostr fallback signs the wrapping event with Schnorr. Other peers can verify authorship without trusting any central authority. Reputation scores are computed from your contribution history (edits, confirmations, traffic probe accuracy) and stored with signature verification.
 
 **Proof-of-presence attestation** lets you cryptographically prove you were within 100 meters of a POI — confirming a business exists at its claimed location without revealing your exact position.
 
@@ -143,47 +143,50 @@ All outbound actions (probes, edits, reviews) are queued in MMKV (capped at 500 
 │  └──────────┘  └──────────┘  └──────────┘  └────────┘  │
 ├─────────────────────────────────────────────────────────┤
 │  Components    src/components/                           │
-│  map · navigation · search · poi · regions              │
-│  imagery · dashboard · places · common                  │
+│  common · dashboard · imagery · map · match                │
+│  navigation · onboarding · places · poi · regions          │
+│  relay · reviews · search · settings                      │
 ├─────────────────────────────────────────────────────────┤
 │  State         Zustand stores                            │
-│  map · traffic · osmPoi · navigation                    │
-│  transit · poi · placeList · peer                       │
+│  map · traffic · osmPoi · navigation · transit · poi     │
+│  placeList · peer · searchView · regionDownload          │
+│  carPlay · dashCam · settings                           │
 ├─────────────────────────────────────────────────────────┤
 │  Services      src/services/                             │
 │  traffic · routing · geocoding · poi · search           │
 │  transit · imagery · regions · sync · identity          │
-│  osm · carplay · places · favorites · icloud            │
+│  osm · carplay · places · favorites · relay · config    │
 ├─────────────────────────────────────────────────────────┤
 │  P2P Bridge                                              │
-│  nodejs-assets/  → Hyperdrive (file replication)         │
-│  backend/        → Hyperswarm  (Bare worklet, DHT)       │
-│  Gun.js          → CRDT sync   (edits, reviews, rep)     │
+│  backend/hyperdrive.mjs → Hyperdrive (Bare worklet)       │
+│  backend/traffic-swarm.mjs → Hyperswarm (Bare worklet)    │
+│  Gun.js          → CRDT sync   (edits, lists, manifests)  │
 ├─────────────────────────────────────────────────────────┤
 │  External APIs (fallback / enrichment)                   │
 │  P2P peers · open feeds · TomTom (cold-start)            │
-│  Valhalla · Overpass · Nominatim · Photon · Nostr        │
+│  on-device Valhalla/OSRM/MapKit/FOSSGIS · Overpass        │
+│  Nominatim · Photon · Transitous · Nostr                   │
 └─────────────────────────────────────────────────────────┘
 ```
 
 ### Tech Stack
 
-| Layer      | Technology                                                    |
-| ---------- | ------------------------------------------------------------- |
-| Framework  | React Native 0.86.0 + Expo SDK 57 (bare workflow)             |
-| Language   | TypeScript ~6.0.3 (strict)                                    |
-| Navigation | Expo Router (SDK 57) + React Navigation 7                     |
-| Maps       | MapLibre React Native 10 + OpenFreeMap tiles                  |
-| Imagery    | USGS NAIP · Sentinel-2 cloudless (EOX) · regional orthophotos |
-| State      | Zustand 5                                                     |
-| Storage    | expo-sqlite (FTS5) · react-native-mmkv · expo-secure-store    |
-| Identity   | @noble/curves secp256k1 · @noble/hashes SHA-256               |
-| P2P        | Hyperswarm · Hyperdrive · Hypercore · Gun.js                  |
-| Traffic    | P2P probes · free open feeds · TomTom (optional cold-start)   |
-| Routing    | Valhalla (online + offline graph tiles)                       |
-| Geocoding  | FTS5 local · Photon · Nominatim                               |
-| Transit    | OpenTripPlanner · MBTA V3 · Amtrak BTS                        |
-| Testing    | Jest 29 · @testing-library/react-native 13                    |
+| Layer      | Technology                                                                           |
+| ---------- | ------------------------------------------------------------------------------------ |
+| Framework  | React Native 0.86.3 + Expo SDK 57 (bare workflow)                                    |
+| Language   | TypeScript ~6.0.3 (strict)                                                           |
+| Navigation | Expo Router (SDK 57) + React Navigation 7                                            |
+| Maps       | MapLibre React Native 10 + OpenFreeMap tiles                                         |
+| Imagery    | USGS NAIP · Sentinel-2 cloudless (EOX) · regional orthophotos                        |
+| State      | Zustand 5                                                                            |
+| Storage    | expo-sqlite (FTS5) · react-native-mmkv · expo-secure-store                           |
+| Identity   | @noble/curves secp256k1 · @noble/hashes SHA-256                                      |
+| P2P        | Hyperswarm · Hyperdrive · Hypercore · Gun.js                                         |
+| Traffic    | P2P probes · free open feeds · TomTom (optional cold-start)                          |
+| Routing    | On-device Valhalla → OSRM → Apple MapKit / FOSSGIS Valhalla                          |
+| Geocoding  | FTS5 local · GeoNames cities (bundled coarse fallback) · Photon · Nominatim (opt-in) |
+| Transit    | OpenTripPlanner · Transitous MOTIS 2 · MBTA V3 · Amtrak BTS                          |
+| Testing    | Jest 29 · @testing-library/react-native 13                                           |
 
 ---
 
@@ -203,7 +206,7 @@ git clone https://github.com/nicepolarismaps/polaris-maps.git
 cd polaris-maps
 pnpm install
 # iOS only
-cd ios && pod install && cd ..
+pnpm ios:pods     # bare:link + bundle exec pod install (iOS)
 ```
 
 ### Run
@@ -216,13 +219,17 @@ pnpm start        # Metro bundler only
 
 ### Environment Variables
 
-Create a `.env` file in the project root (never commit):
+Create a `.env` file in the project root (never commit). Every variable is optional — `.env.example` documents the full annotated list:
 
 ```env
 # Optional — TomTom is a bounded cold-start traffic bridge only.
 EXPO_PUBLIC_TOMTOM_API_KEY=
 # Optional — free open traffic feeds (comma-separated URLs).
 # EXPO_PUBLIC_OPEN_TRAFFIC_FEEDS=https://example.gov/traffic.json
+# Optional — self-hosted OSRM (defaults to the public demo server, rate-limited).
+# EXPO_PUBLIC_OSRM_BASE_URL=https://router.project-osrm.org
+# Release builds should set the region catalog origin explicitly.
+# EXPO_PUBLIC_REGION_CATALOG_URL=
 ```
 
 ### Testing
@@ -230,10 +237,13 @@ EXPO_PUBLIC_TOMTOM_API_KEY=
 ```bash
 pnpm test                 # Unit tests
 pnpm test:integration     # Integration tests
+pnpm test:contract        # Contract tests
 pnpm test:benchmark       # Performance benchmarks
+pnpm search:bench         # Synthetic search index/FTS benchmark
 pnpm typecheck            # TypeScript
 pnpm lint                 # ESLint
-pnpm check                # All of the above
+pnpm format:check         # Prettier
+pnpm check                # Lint + format check + typecheck + unit tests
 ```
 
 ---
