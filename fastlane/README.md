@@ -47,8 +47,6 @@ Build and upload a new beta build to TestFlight
 [bundle exec] fastlane ios verify_listing
 ```
 
-Build and upload for App Store release (manual review submission)
-
 Check listing metadata limits, screenshot slots and listing URLs
 
 ### ios release
@@ -57,7 +55,7 @@ Check listing metadata limits, screenshot slots and listing URLs
 [bundle exec] fastlane ios release
 ```
 
-
+Build and upload for App Store release (manual review submission)
 
 ### ios validate
 

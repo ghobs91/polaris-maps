@@ -455,7 +455,6 @@ platform :ios do
   # Usage:
   #   bundle exec fastlane ios release
   # -----------------------------------------------------------------
-  desc "Build and upload for App Store release (manual review submission)"
   # App Store Connect never tells you that a support URL is dead, a screenshot is
   # the wrong pixel size, or a subtitle is one character too long — it rejects
   # the upload or silently drops the piece. Check the listing before uploading.
@@ -472,6 +471,7 @@ platform :ios do
     UI.user_error!("Listing assets failed verification — fix the items above before uploading")
   end
 
+  desc "Build and upload for App Store release (manual review submission)"
   lane :release do
     ensure_env_vars(
       env_vars: [
