@@ -574,6 +574,30 @@ describe('trackingService — off-route detection & rerouting', () => {
     expect(getAnchor()!.pos[0]).toBeCloseTo(A[0], 4);
   });
 
+  it('holds off auto-rerouting in the route start zone during the initial grace window', async () => {
+    const route = makeRoute();
+    startNav(route);
+    startTracking(route);
+    mockReroute.mockResolvedValue(route);
+
+    // ~85 m east of the route, still within 200 m of its start (the preview
+    // origin came from a one-shot fix that can sit slightly off-road).
+    const nearStartOffRoute = () =>
+      makeFix({ lat: A[1], lng: A[0] + 0.001, speed: 10, accuracy: 5 });
+    processFix(nearStartOffRoute());
+    processFix(nearStartOffRoute());
+    processFix(nearStartOffRoute());
+
+    expect(mockReroute).not.toHaveBeenCalled();
+
+    // Once the grace window ends, three genuine off-route fixes reroute again.
+    nowMs += 11_000;
+    processFix(nearStartOffRoute());
+    processFix(nearStartOffRoute());
+    processFix(nearStartOffRoute());
+    expect(mockReroute).toHaveBeenCalledTimes(1);
+  });
+
   it('triggers reroute on the third consecutive off-route reading and replaces the route', async () => {
     startNav(makeRoute());
     startTracking(makeRoute());

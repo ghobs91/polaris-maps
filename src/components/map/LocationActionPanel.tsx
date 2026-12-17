@@ -1,4 +1,4 @@
-import React, { useCallback, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   View,
   Text,
@@ -20,8 +20,10 @@ import { useTrafficStore } from '../../stores/trafficStore';
 import { computeRoute } from '../../services/routing/routingService';
 import { ensureOfflineRoutingForPoints } from '../../services/routing/offlineRouting';
 import { planTransitTrip } from '../../services/transit/transitRoutingService';
-import { fetchRouteTrafficEtaIfUnsaved } from '../../services/traffic/tomtomRouteEta';
-import { seedRoutePreviewTrafficEta } from '../../services/traffic/routePreviewEta';
+import {
+  localPreviewTrafficEta,
+  seedRoutePreviewTrafficEta,
+} from '../../services/traffic/routePreviewEta';
 import { colors, spacing, typography, borderRadius, shadow } from '../../constants/theme';
 import { formatDistance } from '../../utils/units';
 import { decodePolyline } from '../../utils/polyline';
@@ -54,6 +56,7 @@ export function LocationActionPanel() {
   const setRoutePreview = useNavigationStore((s) => s.setRoutePreview);
   const clearRoutePreview = useNavigationStore((s) => s.clearRoutePreview);
   const startNavigation = useNavigationStore((s) => s.startNavigation);
+  const routePreviewCosting = useNavigationStore((s) => s.routePreviewCosting);
   const { bottom: safeBottom } = useSafeAreaInsets();
   const [isRouting, setIsRouting] = useState(false);
   const [routeError, setRouteError] = useState<string | null>(null);
@@ -61,6 +64,14 @@ export function LocationActionPanel() {
   const [showParkAndRide, setShowParkAndRide] = useState(false);
   const [parkAndRideResult, setParkAndRideResult] = useState<ParkAndRideResult | null>(null);
   const router = useRouter();
+
+  // Keep the preview header priced by on-device traffic as the feed updates
+  // (no provider overwrite: provider ETAs were whole-route and inflated).
+  useEffect(() => {
+    if (routePreviewCosting !== 'auto' || !routePreview || parkAndRideResult) return;
+    const eta = localPreviewTrafficEta(routePreview, normalizedSegments);
+    useNavigationStore.getState().setRoutePreviewTrafficEta(eta.seconds, eta.matchRatio);
+  }, [routePreview, routePreviewCosting, normalizedSegments, parkAndRideResult]);
 
   const handleDismiss = useCallback(() => {
     setSelectedLocation(null);
@@ -83,7 +94,7 @@ export function LocationActionPanel() {
           return;
         }
         const pos = await Location.getCurrentPositionAsync({
-          accuracy: Location.Accuracy.Balanced,
+          accuracy: Location.Accuracy.High,
         });
 
         const origin = { lat: pos.coords.latitude, lng: pos.coords.longitude };
@@ -121,14 +132,6 @@ export function LocationActionPanel() {
         shouldOfferParkAndRide(pos.coords.latitude, pos.coords.longitude)
           .then((result) => setShowParkAndRide(result.offered))
           .catch(() => setShowParkAndRide(false));
-
-        // Fetch traffic-adjusted ETA in background
-        fetchRouteTrafficEtaIfUnsaved(routes[0].geometry).then((result) => {
-          if (result) {
-            // A provider answer is traffic-aware for the whole route.
-            useNavigationStore.getState().setRoutePreviewTrafficEta(result.travelTimeSeconds, 1);
-          }
-        });
       } catch (err: unknown) {
         const msg = err instanceof Error ? err.message : String(err);
         setRouteError(msg || 'Could not compute route');

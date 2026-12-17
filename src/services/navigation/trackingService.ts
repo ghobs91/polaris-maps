@@ -111,6 +111,8 @@ let latestFixWhileRerouting: LocationObject | null = null;
 // snapped near the polyline, so distance-based off-route never fires).
 let wrongWayCount = 0;
 let wrongWayActive = false;
+let hasBeenOnRoute = false;
+let trackingStartedAt = 0;
 let lastGpsHeading: number | null = null;
 let lastGpsSpeedMps = 0;
 let lastGpsRemaining: number | null = null;
@@ -127,6 +129,17 @@ export const WRONG_WAY_MIN_SPEED_MPS = 3;
 export const WRONG_WAY_HEADING_THRESHOLD_DEG = 120;
 /** Consecutive opposite-direction fixes required before rerouting. */
 export const WRONG_WAY_CONSECUTIVE_COUNT = 3;
+/**
+ * A route preview's origin comes from a one-shot location fix that can sit
+ * tens of metres from the first GPS fixes during navigation. Until the driver
+ * has snapped onto the route, a deviation reading inside this radius of the
+ * route's start is treated as that origin mismatch, not as leaving the route
+ * — otherwise the very first fixes immediately auto-reroute to another
+ * alternative and silently changed the chosen route.
+ */
+export const ROUTE_START_ZONE_METERS = 200;
+/** Maximum time the start-zone hold may suppress a first deviation reading. */
+export const ROUTE_START_GRACE_MS = 10_000;
 
 /** Monotonic id for each locked/background publish (duplicate-push detection). */
 let publishCounter = 0;
@@ -159,6 +172,8 @@ export function startTracking(route: ValhallaRoute): void {
   latestFixWhileRerouting = null;
   wrongWayCount = 0;
   wrongWayActive = false;
+  hasBeenOnRoute = false;
+  trackingStartedAt = performance.now();
   lastGpsHeading = null;
   lastGpsSpeedMps = 0;
   lastGpsRemaining = null;
@@ -180,6 +195,8 @@ export function stopTracking(): void {
   latestFixWhileRerouting = null;
   wrongWayCount = 0;
   wrongWayActive = false;
+  hasBeenOnRoute = false;
+  trackingStartedAt = 0;
   lastGpsHeading = null;
   lastGpsSpeedMps = 0;
   lastGpsRemaining = null;
@@ -351,11 +368,21 @@ export function processFix(location: LocationObject, opts?: ProcessFixOptions): 
   gpsSegmentIndex = segmentIndex;
   const now = performance.now();
 
+  // Once the driver is actually on the route, normal deviation logic applies.
+  // Before that, hold off on off-route/wrong-way triggers while a fix still
+  // sits inside the route's start neighbourhood during the initial grace
+  // window — the preview's one-shot origin can be slightly off the road.
+  if (distFromRoute <= OFF_ROUTE_THRESHOLD_METERS) hasBeenOnRoute = true;
+  const nearRouteStart =
+    coords.length > 0 && haversineMeters(gpsPos, coords[0]) <= ROUTE_START_ZONE_METERS;
+  const startZoneHold =
+    !hasBeenOnRoute && nearRouteStart && now - trackingStartedAt <= ROUTE_START_GRACE_MS;
+
   // --- Wrong-way detection (driving opposite the route while still near it) ---
   // Distance-based off-route never fires here: the snapped point stays close
   // to the polyline, so compare travel direction against the route bearing.
   const gpsRemainingNow = computeRemainingMeters(snapped, segmentIndex, coords);
-  if (distFromRoute <= OFF_ROUTE_THRESHOLD_METERS && movingFast) {
+  if (distFromRoute <= OFF_ROUTE_THRESHOLD_METERS && movingFast && !startZoneHold) {
     if (headingValid) {
       const headingDiff = angleDifferenceDeg(routeBearing, rawHeading!);
       // A large heading/route mismatch only proves wrong-way when the vehicle
@@ -404,7 +431,7 @@ export function processFix(location: LocationObject, opts?: ProcessFixOptions): 
     !Number.isFinite(rawAccuracy) ||
     rawAccuracy <= OFF_ROUTE_MAX_ACCURACY_METERS;
   if (distFromRoute > OFF_ROUTE_THRESHOLD_METERS) {
-    if (accuracyTrustworthy) offRouteCount++;
+    if (accuracyTrustworthy && !startZoneHold) offRouteCount++;
   } else {
     offRouteCount = 0;
   }

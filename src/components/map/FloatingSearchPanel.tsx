@@ -62,8 +62,10 @@ import { ensureOfflineRoutingForPoints } from '../../services/routing/offlineRou
 import { buildRouteAlternatives } from '../../services/routing/routeAlternatives';
 import type { ValhallaRoute } from '../../models/route';
 import { planTransitTrip } from '../../services/transit/transitRoutingService';
-import { fetchRouteTrafficEtaIfUnsaved } from '../../services/traffic/tomtomRouteEta';
-import { seedRoutePreviewTrafficEta } from '../../services/traffic/routePreviewEta';
+import {
+  localPreviewTrafficEta,
+  seedRoutePreviewTrafficEta,
+} from '../../services/traffic/routePreviewEta';
 import { TransitDirectionsPanel } from './TransitDirectionsPanel';
 import { TransportModeSelector, type TransportMode } from './TransportModeSelector';
 import { CategoryPills } from './CategoryPills';
@@ -938,6 +940,17 @@ export function FloatingSearchPanel({
     setResults(orderForView(mergedRowsRef.current));
   }, [searchFilters, searchSort, orderForView]);
 
+  // Keep the route preview header priced by the same on-device traffic model
+  // as its option rows. Provider whole-route ETAs used to overwrite the header
+  // for the primary only, so every option changed the moment one was selected
+  // (the alternate never got the same provider answer).
+  useEffect(() => {
+    if (mode !== 'route-preview' || routePreviewCosting !== 'auto' || !routePreview) return;
+    if (parkAndRideResult) return;
+    const eta = localPreviewTrafficEta(routePreview, normalizedSegments);
+    useNavigationStore.getState().setRoutePreviewTrafficEta(eta.seconds, eta.matchRatio);
+  }, [mode, routePreview, routePreviewCosting, normalizedSegments, parkAndRideResult]);
+
   const startAuxiliarySearch = useCallback(
     (text: string) => {
       auxAbortRef.current?.abort();
@@ -1649,7 +1662,7 @@ export function FloatingSearchPanel({
           return;
         }
         const pos = await Location.getCurrentPositionAsync({
-          accuracy: Location.Accuracy.Balanced,
+          accuracy: Location.Accuracy.High,
         });
 
         const origin = { lat: pos.coords.latitude, lng: pos.coords.longitude };
@@ -1678,9 +1691,10 @@ export function FloatingSearchPanel({
         setMode('route-preview');
 
         // Seed the header ETA from on-device traffic straight away, so the
-        // preview and the navigation HUD it starts share one computation. The
-        // provider request below (when it runs) replaces it with the same
-        // answer, traffic-aware.
+        // preview and the navigation HUD it starts share one computation. Do
+        // NOT overwrite it with a provider whole-route ETA: that answer only
+        // covered the primary, so rows disagreed and jumped when an option was
+        // selected.
         if (costing === 'auto') seedRoutePreviewTrafficEta(routes[0]);
 
         // Fetch traffic data along the route for color-coded segments
@@ -1691,17 +1705,6 @@ export function FloatingSearchPanel({
         shouldOfferParkAndRide(pos.coords.latitude, pos.coords.longitude)
           .then((result) => setShowParkAndRide(result.offered))
           .catch(() => setShowParkAndRide(false));
-
-        // Fetch the traffic-adjusted ETA in the background — car only, since
-        // TomTom traffic is meaningless for walking/cycling.
-        if (costing === 'auto') {
-          fetchRouteTrafficEtaIfUnsaved(routes[0].geometry).then((result) => {
-            if (result) {
-              // A provider answer is traffic-aware for the whole route.
-              useNavigationStore.getState().setRoutePreviewTrafficEta(result.travelTimeSeconds, 1);
-            }
-          });
-        }
       } catch (err: unknown) {
         const msg = err instanceof Error ? err.message : String(err);
         setRouteError(msg || 'Could not compute route');
@@ -2447,15 +2450,13 @@ export function FloatingSearchPanel({
         ? (routePreviewTrafficEta ?? routePreview.summary.durationSeconds)
         : routePreview.summary.durationSeconds;
 
-    // Traffic factor implied by the header ETA, applied to the option rows so
-    // the primary row and alternates read the same live time as the header
-    // instead of free-flow values.
-    const routePreviewTrafficScale =
-      routePreviewCosting === 'auto' &&
-      routePreviewTrafficEta != null &&
-      routePreview.summary.durationSeconds > 0
-        ? routePreviewTrafficEta / routePreview.summary.durationSeconds
-        : null;
+    // Price each option independently with its own traffic match instead of
+    // scaling every route by the selected route's ratio (which made all rows
+    // move whenever an option was selected).
+    const previewDurationFor =
+      routePreviewCosting === 'auto'
+        ? (route: ValhallaRoute) => localPreviewTrafficEta(route, normalizedSegments).seconds
+        : undefined;
 
     return (
       <View style={rootStyle} pointerEvents="box-none">
@@ -2501,63 +2502,61 @@ export function FloatingSearchPanel({
           {/* Route alternatives — pick a different path before starting */}
           {routePreview && routePreviewAlternates.length > 0 && (
             <View style={{ paddingHorizontal: spacing.md, marginTop: spacing.sm, gap: 6 }}>
-              {buildRouteAlternatives(
-                routePreview,
-                routePreviewAlternates,
-                routePreviewTrafficScale,
-              ).map((option, idx) => {
-                const isPrimary = option.route === routePreview;
-                const accent = isDark ? '#409CFF' : '#007AFF';
-                return (
-                  <TouchableOpacity
-                    key={`${idx}-${option.durationSeconds}`}
-                    activeOpacity={0.7}
-                    onPress={() => handleSelectAlternate(option.route)}
-                    accessibilityRole="button"
-                    accessibilityLabel={
-                      isPrimary
-                        ? 'Selected route'
-                        : `Alternative route, ${formatDuration(option.durationSeconds)}, ${
-                            option.delaySeconds > 0
-                              ? `${formatDuration(option.delaySeconds)} slower`
-                              : 'similar time'
-                          }`
-                    }
-                    style={{
-                      flexDirection: 'row',
-                      alignItems: 'center',
-                      gap: 8,
-                      paddingVertical: 8,
-                      paddingHorizontal: 10,
-                      borderRadius: borderRadius.md,
-                      borderWidth: 1,
-                      borderColor: isPrimary ? accent : subColor + '33',
-                      backgroundColor: isPrimary
-                        ? isDark
-                          ? 'rgba(64,156,255,0.15)'
-                          : 'rgba(0,122,255,0.10)'
-                        : 'transparent',
-                    }}
-                  >
-                    <Ionicons
-                      name={isPrimary ? 'checkmark-circle' : 'git-branch-outline'}
-                      size={16}
-                      color={isPrimary ? accent : subColor}
-                    />
-                    <Text style={[st.routeSummaryText, { color: textColor, flex: 1 }]}>
-                      {formatDuration(option.durationSeconds)} ·{' '}
-                      {formatDistance(option.distanceMeters)}
-                    </Text>
-                    <Text style={[st.routeSummaryText, { color: isPrimary ? accent : subColor }]}>
-                      {isPrimary
-                        ? 'Fastest'
-                        : option.delaySeconds > 0
+              {buildRouteAlternatives(routePreview, routePreviewAlternates, previewDurationFor).map(
+                (option, idx) => {
+                  const isPrimary = option.route === routePreview;
+                  const accent = isDark ? '#409CFF' : '#007AFF';
+                  return (
+                    <TouchableOpacity
+                      key={`${idx}-${option.durationSeconds}`}
+                      activeOpacity={0.7}
+                      onPress={() => handleSelectAlternate(option.route)}
+                      accessibilityRole="button"
+                      accessibilityLabel={
+                        isPrimary
+                          ? 'Selected route'
+                          : `Alternative route, ${formatDuration(option.durationSeconds)}, ${
+                              option.delaySeconds > 0
+                                ? `${formatDuration(option.delaySeconds)} slower`
+                                : 'similar time'
+                            }`
+                      }
+                      style={{
+                        flexDirection: 'row',
+                        alignItems: 'center',
+                        gap: 8,
+                        paddingVertical: 8,
+                        paddingHorizontal: 10,
+                        borderRadius: borderRadius.md,
+                        borderWidth: 1,
+                        borderColor: isPrimary ? accent : subColor + '33',
+                        backgroundColor: isPrimary
+                          ? isDark
+                            ? 'rgba(64,156,255,0.15)'
+                            : 'rgba(0,122,255,0.10)'
+                          : 'transparent',
+                      }}
+                    >
+                      <Ionicons
+                        name={isPrimary ? 'checkmark-circle' : 'git-branch-outline'}
+                        size={16}
+                        color={isPrimary ? accent : subColor}
+                      />
+                      <Text style={[st.routeSummaryText, { color: textColor, flex: 1 }]}>
+                        {formatDuration(option.durationSeconds)} ·{' '}
+                        {formatDistance(option.distanceMeters)}
+                      </Text>
+                      <Text style={[st.routeSummaryText, { color: isPrimary ? accent : subColor }]}>
+                        {option.delaySeconds > 0
                           ? `+${formatDuration(option.delaySeconds)}`
-                          : 'Similar'}
-                    </Text>
-                  </TouchableOpacity>
-                );
-              })}
+                          : isPrimary
+                            ? 'Fastest'
+                            : 'Similar'}
+                      </Text>
+                    </TouchableOpacity>
+                  );
+                },
+              )}
             </View>
           )}
 

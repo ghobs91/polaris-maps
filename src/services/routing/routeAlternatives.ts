@@ -14,28 +14,35 @@ export interface RouteAlternative {
  * an empty array when there is no route (callers must never render an empty
  * list as if it were a choice).
  *
- * `durationScale` (optional) multiplies every option's duration so the rows can
- * show the same live-traffic-adjusted time as the preview header instead of
- * free-flow values.
+ * `durationSecondsFor` (optional) prices each route independently (e.g. with
+ * live traffic along *that* route). A single shared scale factor made every
+ * row move when one option was selected, because the factor came from the
+ * selected route's traffic match rather than each route's own.
  */
 export function buildRouteAlternatives(
   primary: ValhallaRoute | null | undefined,
   alternates: readonly ValhallaRoute[],
-  durationScale: number | null = null,
+  durationSecondsFor?: ((route: ValhallaRoute) => number | null | undefined) | null,
 ): RouteAlternative[] {
   const all = primary ? [primary, ...alternates] : [...alternates];
   if (all.length === 0) return [];
 
-  const scale = durationScale != null && durationScale > 0 ? durationScale : 1;
-  const scaled = all.map((route) => ({
-    route,
-    durationSeconds: Math.round(route.summary.durationSeconds * scale),
-    distanceMeters: route.summary.distanceMeters,
-  }));
+  const priced = all.map((route) => {
+    const resolved = durationSecondsFor?.(route);
+    const durationSeconds =
+      resolved != null && Number.isFinite(resolved) && resolved >= 0
+        ? Math.round(resolved)
+        : Math.round(route.summary.durationSeconds);
+    return {
+      route,
+      durationSeconds,
+      distanceMeters: route.summary.distanceMeters,
+    };
+  });
 
-  const fastest = Math.min(...scaled.map((option) => option.durationSeconds));
+  const fastest = Math.min(...priced.map((option) => option.durationSeconds));
 
-  return scaled
+  return priced
     .map((option) => ({
       ...option,
       delaySeconds: Math.max(0, option.durationSeconds - fastest),
