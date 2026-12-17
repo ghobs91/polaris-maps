@@ -21,9 +21,19 @@ shared directly between devices instead of a corporate cloud.
 
 <table align="center">
   <tr>
-    <td align="center"><img src="docs/screenshots/search.jpg" width="220" alt="Search and category results" /><br /><sub><b>Search that stays out of the way</b></sub></td>
-    <td align="center"><img src="docs/screenshots/satellite.jpg" width="220" alt="Satellite map with place markers" /><br /><sub><b>Satellite, traffic, and transit layers</b></sub></td>
-    <td align="center"><img src="docs/screenshots/offline-regions.jpg" width="220" alt="Offline region download screen" /><br /><sub><b>Maps that work without a signal</b></sub></td>
+    <td align="center"><img src="docs/screenshots/app-store/01-live-traffic.jpg" width="200" alt="Live traffic, crowd-sourced" /></td>
+    <td align="center"><img src="docs/screenshots/app-store/02-transit.jpg" width="200" alt="Every mode, one trip" /></td>
+    <td align="center"><img src="docs/screenshots/app-store/03-satellite.jpg" width="200" alt="Satellite imagery" /></td>
+    <td align="center"><img src="docs/screenshots/app-store/04-street-level.jpg" width="200" alt="Walk the street before you go" /></td>
+  </tr>
+  <tr>
+    <td align="center"><img src="docs/screenshots/app-store/05-best-route.jpg" width="200" alt="The best route, right now" /></td>
+    <td align="center"><img src="docs/screenshots/app-store/06-place-details.jpg" width="200" alt="Rich details, without the clutter" /></td>
+    <td align="center"><img src="docs/screenshots/app-store/07-offline-maps.jpg" width="200" alt="Download offline maps" /></td>
+    <td></td>
+  </tr>
+  <tr>
+    <td colspan="4" align="center"><img src="docs/screenshots/app-store/08-carplay.jpg" width="800" alt="CarPlay navigation guidance" /></td>
   </tr>
 </table>
 
