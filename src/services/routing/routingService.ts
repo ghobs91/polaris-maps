@@ -679,15 +679,24 @@ async function runRouteCascade(
   // ── Tier 1 — on-device Valhalla ──────────────────────────────────────────
   if (initialized) {
     try {
-      const routes =
-        ctx.reroute && waypoints.length === 2
-          ? [await Valhalla.reroute(ctx.reroute.currentPosition, ctx.reroute.destination, costing)]
-          : await Valhalla.computeRoute(waypoints, costing, {
-              avoidTolls: options?.avoidTolls,
-              avoidHighways: options?.avoidHighways,
-              avoidFerries: options?.avoidFerries,
-              alternates: options?.alternates,
-            });
+      // The native single-destination reroute path is fast but takes no
+      // avoidance preferences, bearing, or alternates. Use it only when none
+      // of those are requested; otherwise let the full on-device call honour
+      // the user's route preferences and return every candidate.
+      const wantsAlternates = (options?.alternates ?? 0) > 0;
+      const hasAvoidance = Boolean(
+        options?.avoidTolls || options?.avoidHighways || options?.avoidFerries,
+      );
+      const canUseNativeReroute =
+        ctx.reroute != null && waypoints.length === 2 && !wantsAlternates && !hasAvoidance;
+      const routes = canUseNativeReroute
+        ? [await Valhalla.reroute(ctx.reroute!.currentPosition, ctx.reroute!.destination, costing)]
+        : await Valhalla.computeRoute(waypoints, costing, {
+            avoidTolls: options?.avoidTolls,
+            avoidHighways: options?.avoidHighways,
+            avoidFerries: options?.avoidFerries,
+            alternates: options?.alternates,
+          });
       if (routes.length > 0) {
         recordRoutingTier('on-device');
         return routes;

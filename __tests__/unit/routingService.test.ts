@@ -390,6 +390,22 @@ describe('routing cascade', () => {
       expect(svc.getRoutingTierState()).toMatchObject({ tier: 'on-device' });
     });
 
+    it('uses the full on-device call when avoid preferences are set', async () => {
+      const svc = loadRoutingService();
+      mockNativeComputeRoute.mockResolvedValue([nativeRoute()]);
+
+      await svc.initRouting('/tiles/');
+      await svc.reroute(reroutePos, destination, 'auto', { avoidHighways: true });
+
+      expect(mockNativeReroute).not.toHaveBeenCalled();
+      const [, , options] = mockNativeComputeRoute.mock.calls[0] as [
+        unknown,
+        unknown,
+        { avoidHighways?: boolean },
+      ];
+      expect(options.avoidHighways).toBe(true);
+    });
+
     it('routes through via-points on the on-device engine instead of reroute', async () => {
       const svc = loadRoutingService();
       mockNativeComputeRoute.mockResolvedValue([nativeRoute()]);
@@ -679,6 +695,23 @@ describe('routing cascade', () => {
 
 describe('rerouteCandidates', () => {
   beforeEach(baseBeforeEach);
+
+  it('uses the full on-device call (not native reroute) when alternates are requested', async () => {
+    const svc = loadRoutingService();
+    mockNativeComputeRoute.mockResolvedValue([nativeRoute(), nativeRoute(), nativeRoute()]);
+    await svc.initRouting('/tiles/');
+
+    const routes = await svc.rerouteCandidates(reroutePos, destination, 'auto', {
+      heading: 90,
+      alternates: 2,
+    });
+
+    expect(mockNativeReroute).not.toHaveBeenCalled();
+    expect(mockNativeComputeRoute).toHaveBeenCalledTimes(1);
+    const options = mockNativeComputeRoute.mock.calls[0][2] as { alternates?: number };
+    expect(options.alternates).toBe(2);
+    expect(routes).toHaveLength(3);
+  });
 
   it('requests alternates from the tier that answers (OSRM here)', async () => {
     const svc = loadRoutingService();

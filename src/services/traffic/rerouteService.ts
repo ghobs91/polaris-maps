@@ -14,7 +14,9 @@ import {
   FULL_ROUTE_COMPARE_INTERVAL_MS,
   SUGGESTION_TIMEOUT_MS,
   isSignificantlyFasterRoute,
+  requiredFasterRouteSaving,
 } from './reroutePolicy';
+import { routeHighwayShare } from '../../utils/routeRoadMix';
 import {
   isSuggestionCoolingDown,
   noteFasterRouteDismissed,
@@ -222,10 +224,13 @@ async function evaluateFasterRoute(): Promise<void> {
     );
 
     const traffic = useTrafficStore.getState().normalizedSegments;
+    const activeHighwayShare = routeHighwayShare(activeRoute);
     let best: { route: ValhallaRoute; duration: number } | null = null;
     for (const candidate of candidates) {
       const duration = trafficAdjustedDurationSeconds(candidate, traffic);
-      if (!isSignificantlyFasterRoute(duration, currentRemaining)) continue;
+      const candidateHighwayShare = routeHighwayShare(candidate);
+      const minSaving = requiredFasterRouteSaving(activeHighwayShare, candidateHighwayShare);
+      if (!isSignificantlyFasterRoute(duration, currentRemaining, minSaving)) continue;
       if (!best || duration < best.duration) best = { route: candidate, duration };
     }
     if (!best) return;

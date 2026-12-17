@@ -75,14 +75,14 @@ beforeEach(() => {
 describe('faster-route monitor', () => {
   it('suggests a candidate that saves at least the threshold without swapping the route', async () => {
     primeNavigation();
-    mockRerouteCandidates.mockResolvedValue([makeRoute('faster', 420)]); // saves 180s
+    mockRerouteCandidates.mockResolvedValue([makeRoute('faster', 240)]); // saves 360s
 
     runCongestionCheckIfDue(NOW);
     await flush();
 
     const state = useNavigationStore.getState();
     expect(state.activeRoute).toBe(active);
-    expect(state.fasterRouteSuggestion).toEqual({ route: expect.anything(), savingSeconds: 180 });
+    expect(state.fasterRouteSuggestion).toEqual({ route: expect.anything(), savingSeconds: 360 });
   });
 
   it('does not suggest a marginal saving', async () => {
@@ -116,7 +116,7 @@ describe('faster-route monitor', () => {
 
   it('suppresses suggestions inside the dismiss cooldown', async () => {
     primeNavigation();
-    mockRerouteCandidates.mockResolvedValue([makeRoute('faster', 420)]);
+    mockRerouteCandidates.mockResolvedValue([makeRoute('faster', 240)]);
     noteFasterRouteDismissed();
 
     runCongestionCheckIfDue(NOW);
@@ -129,7 +129,7 @@ describe('faster-route monitor', () => {
     jest.useFakeTimers();
     try {
       primeNavigation();
-      mockRerouteCandidates.mockResolvedValue([makeRoute('faster', 420)]);
+      mockRerouteCandidates.mockResolvedValue([makeRoute('faster', 240)]);
 
       runCongestionCheckIfDue(NOW);
       // Flush the async candidate computation (microtasks only; timers are fake).
@@ -145,6 +145,66 @@ describe('faster-route monitor', () => {
     } finally {
       jest.useRealTimers();
     }
+  });
+
+  it('requires a much larger saving before suggesting a highway route downgrade', async () => {
+    const highway = makeRoute('highway', 900);
+    highway.legs = [
+      {
+        distanceMeters: 8000,
+        durationSeconds: 900,
+        maneuvers: [
+          {
+            type: 'enter_highway',
+            instruction: 'Take the parkway',
+            distanceMeters: 7000,
+            durationSeconds: 700,
+            beginShapeIndex: 0,
+            endShapeIndex: 1,
+            verbalPreTransition: '',
+            speedLimitMph: 65,
+          },
+        ],
+      },
+    ];
+    const local = makeRoute('local', 500);
+    local.legs = [
+      {
+        distanceMeters: 7000,
+        durationSeconds: 500,
+        maneuvers: [
+          {
+            type: 'turn_right',
+            instruction: 'Turn onto Main St',
+            distanceMeters: 7000,
+            durationSeconds: 500,
+            beginShapeIndex: 0,
+            endShapeIndex: 1,
+            verbalPreTransition: '',
+            speedLimitMph: 25,
+          },
+        ],
+      },
+    ];
+    useNavigationStore.setState({
+      isNavigating: true,
+      activeRoute: highway,
+      destination,
+      etaSeconds: 900,
+      remainingDistanceMeters: highway.summary.distanceMeters,
+      trafficEtaSeconds: null,
+      fasterRouteSuggestion: null,
+      isRerouting: false,
+      waypoints: [],
+      currentLegIndex: 0,
+    });
+    mockRerouteCandidates.mockResolvedValue([local]);
+
+    runCongestionCheckIfDue(NOW);
+    await flush();
+
+    // 400 s saved is under the 10-minute downgrade threshold.
+    expect(useNavigationStore.getState().fasterRouteSuggestion).toBeNull();
   });
 
   it('forwards remaining waypoints, preferences, and alternates', async () => {
