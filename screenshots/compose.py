@@ -213,13 +213,13 @@ IPAD_CARDS = [
     {
         "out": "ipad-01-live-traffic.png",
         "raw": os.path.join(RAW, "ipad-live-traffic.png"),
-        "title": "Live traffic,\ncrowd-sourced",
+        "title": "Crowd-sourced\nlive traffic",
         "icon": "traffic-light",
     },
     {
         "out": "ipad-02-transit.png",
         "raw": os.path.join(RAW, "ipad-transit.png"),
-        "title": "Every mode,\none trip",
+        "title": "Transit directions\nand live schedules",
         "icon": "train",
     },
     {
@@ -257,14 +257,14 @@ IPAD_CARDS = [
 CARDS = [
     {
         "out": "01-live-traffic.png",
-        "raw": os.path.join(RAW, "live-traffic.png"),
-        "title": "Live traffic,\ncrowd-sourced",
+        "raw": os.path.join(RAW, "live-traffic-2026-10-29.png"),
+        "title": "Crowd-sourced\nlive traffic",
         "icon": "traffic-light",
     },
     {
         "out": "02-transit.png",
         "raw": os.path.join(RAW, "transit.png"),
-        "title": "Every mode,\none trip",
+        "title": "Transit directions\nand live schedules",
         "icon": "train",
     },
     {

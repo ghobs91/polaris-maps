@@ -23,8 +23,8 @@ Up to 10 per size.
 
 ## Suggested shots
 
-1. Live traffic, crowd-sourced
-2. Every mode, one trip (transit)
+1. Crowd-sourced live traffic
+2. Transit directions and live schedules
 3. Satellite imagery
 4. Walk the street before you go (street-level)
 5. The best route, right now (navigation)

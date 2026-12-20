@@ -5,16 +5,16 @@ main [README](../../README.md). The source cards live in `screenshots/out/`
 (gitignored) and are built by the pipeline in
 [`screenshots/`](../../screenshots/README.md).
 
-| File                             | Screen                                             |
-| -------------------------------- | -------------------------------------------------- |
-| `app-store/01-live-traffic.jpg`  | Live traffic, crowd-sourced (1320×2868 → 720×1564) |
-| `app-store/02-transit.jpg`       | Every mode, one trip (transit)                     |
-| `app-store/03-satellite.jpg`     | Satellite imagery                                  |
-| `app-store/04-street-level.jpg`  | Walk the street before you go (street-level)       |
-| `app-store/05-best-route.jpg`    | The best route, right now (navigation)             |
-| `app-store/06-place-details.jpg` | Rich details, without the clutter (place details)  |
-| `app-store/07-offline-maps.jpg`  | Download offline maps                              |
-| `app-store/08-carplay.jpg`       | CarPlay guidance (1920×720 → 960×360)              |
+| File                             | Screen                                            |
+| -------------------------------- | ------------------------------------------------- |
+| `app-store/01-live-traffic.jpg`  | Crowd-sourced live traffic (1320×2868 → 720×1564) |
+| `app-store/02-transit.jpg`       | Transit directions and live schedules             |
+| `app-store/03-satellite.jpg`     | Satellite imagery                                 |
+| `app-store/04-street-level.jpg`  | Walk the street before you go (street-level)      |
+| `app-store/05-best-route.jpg`    | The best route, right now (navigation)            |
+| `app-store/06-place-details.jpg` | Rich details, without the clutter (place details) |
+| `app-store/07-offline-maps.jpg`  | Download offline maps                             |
+| `app-store/08-carplay.jpg`       | CarPlay guidance (1920×720 → 960×360)             |
 
 Regenerate from the composed cards:
 

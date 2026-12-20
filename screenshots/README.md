@@ -49,7 +49,7 @@ folder that matches the slot ASC is showing you.
 
 ## Current set (iPhone 6.9", dark mode)
 
-Live traffic (crowd-sourced) · Every mode, one trip (transit) · Satellite imagery
+Crowd-sourced live traffic · Transit directions and live schedules · Satellite imagery
 · Walk the street before you go (street-level, Panoramax + Mapillary) · The best
 route, right now (navigation) · Rich details, without the clutter (place details)
 · Download offline maps (North America → United States expanded).
@@ -60,8 +60,9 @@ crop/resize) — a live guidance screen with the maneuver banner, arrival bar an
 app carousel. `scripts/check-listing-assets.mjs` fails the listing when this
 slot is empty.
 
-Raw sources live in `screenshots/raw/` (gitignored): `live-traffic.png`,
-`transit.png`, `satellite.png`, `street-level.png`, `navigation.png`,
+Raw sources live in `screenshots/raw/` (gitignored): `live-traffic-2026-10-29.png`
+(the current traffic capture; the older undated `live-traffic.png` is broken
+and unused), `transit.png`, `satellite.png`, `street-level.png`, `navigation.png`,
 `place-details.png`, `regions.png`, `carplay.png`.
 
 Edit the `CARDS` list in `compose.py` to change titles, icons, callouts, or the

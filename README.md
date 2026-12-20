@@ -21,8 +21,8 @@ shared directly between devices instead of a corporate cloud.
 
 <table align="center">
   <tr>
-    <td align="center"><img src="docs/screenshots/app-store/01-live-traffic.jpg" width="200" alt="Live traffic, crowd-sourced" /></td>
-    <td align="center"><img src="docs/screenshots/app-store/02-transit.jpg" width="200" alt="Every mode, one trip" /></td>
+    <td align="center"><img src="docs/screenshots/app-store/01-live-traffic.jpg" width="200" alt="Crowd-sourced live traffic" /></td>
+    <td align="center"><img src="docs/screenshots/app-store/02-transit.jpg" width="200" alt="Transit directions and live schedules" /></td>
     <td align="center"><img src="docs/screenshots/app-store/03-satellite.jpg" width="200" alt="Satellite imagery" /></td>
     <td align="center"><img src="docs/screenshots/app-store/04-street-level.jpg" width="200" alt="Walk the street before you go" /></td>
   </tr>
