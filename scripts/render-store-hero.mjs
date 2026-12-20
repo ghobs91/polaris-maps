@@ -48,8 +48,10 @@ const BRAND = {
 
 const ASSETS = {
   icon: join(root, 'assets', 'icon.png'),
-  backdrop: join(RAW, 'live-traffic.png'),
-  phoneA: join(RAW, 'live-traffic.png'),
+  // Dated capture: the un-dated live-traffic.png was an earlier broken-traffic
+  // capture with no road colour overlay and must not be used.
+  backdrop: join(RAW, 'live-traffic-2026-10-29.png'),
+  phoneA: join(RAW, 'live-traffic-2026-10-29.png'),
   phoneB: join(RAW, 'satellite.png'),
   phoneC: join(RAW, 'navigation.png'),
 };
@@ -178,41 +180,56 @@ const css = (w, h) => `
 function headerHtml(backdropPath, screens) {
   const W = 5244;
   const H = 2950;
+  // iOS App Store product pages crop this canvas to a top-anchored 3:2 window
+  // (verified against the live listing: the 1179×780 card displays the source
+  // region x∈[1205,4046], y∈[0,1863]). Everything essential therefore lives in
+  // `.safe` inside x∈[1516,3728] (the also-safe centred 3:4 window) and
+  // y∈[0,1863]; the rest of the 16:9 canvas stays as full-bleed backdrop for
+  // presentations that show the whole image.
   return `<!doctype html><html><head><meta charset="utf-8"><style>${css(W, H)}
-    .lockup { position: absolute; left: 420px; top: 0; height: ${H}px; width: 2300px;
-              display: flex; flex-direction: column; justify-content: center; }
+    .safe { position: absolute; left: 1202px; top: 0; width: 2840px; height: 1863px;
+            display: flex; align-items: center; justify-content: center; gap: 60px; }
+    .lockup { flex: none; width: 790px; display: flex; flex-direction: column; }
+    .devices { position: relative; flex: none; width: 1360px; height: 1520px; }
   </style></head>
 <body>
   <div class="stage">
     <div class="map" style="background-image:url('${fileUrl(backdropPath)}')"></div>
-    <div class="scrim"></div>
+    <div class="scrim" style="background:
+      radial-gradient(70% 75% at 34% 32%, rgba(6,9,14,.90) 0%, rgba(6,9,14,.62) 45%, rgba(6,9,14,.26) 75%, rgba(6,9,14,.10) 100%),
+      linear-gradient(90deg, rgba(11,14,19,.55) 0%, rgba(11,14,19,0) 18%, rgba(11,14,19,0) 82%, rgba(11,14,19,.55) 100%),
+      linear-gradient(0deg, rgba(4,6,10,.92) 0%, rgba(4,6,10,.35) 26%, rgba(4,6,10,0) 52%);"></div>
 
-    <!-- soft brand glow behind the lockup: depth without inventing decoration -->
-    <div style="position:absolute;left:-380px;top:520px;width:2600px;height:1900px;
+    <!-- soft brand glow behind the composition centre (2622, 931) -->
+    <div style="position:absolute;left:500px;top:-50px;width:2600px;height:1900px;
                 background:radial-gradient(50% 50% at 50% 50%, rgba(0,122,255,.16) 0%, rgba(0,122,255,0) 70%)"></div>
-    <div style="position:absolute;left:900px;top:1900px;width:1800px;height:900px;
+    <div style="position:absolute;left:2250px;top:550px;width:1800px;height:900px;
                 background:radial-gradient(50% 50% at 50% 50%, rgba(127,227,245,.10) 0%, rgba(127,227,245,0) 70%)"></div>
 
-    <!-- back: map-only slice, dimmed for depth -->
-    <div class="device" style="width:1240px;height:2694px;left:3010px;top:150px;transform:rotate(-7deg);opacity:.9">
-      <img src="${fileUrl(screens.mapOnly)}" style="object-position:50% 42%">
-      <div style="position:absolute;inset:0;background:rgba(4,6,10,.34)"></div>
-    </div>
-    <!-- front: live traffic + search sheet, bleeding off the bottom edge -->
-    <div class="device" style="width:1290px;height:2803px;left:3830px;top:620px;transform:rotate(5deg)">
-      <img src="${fileUrl(screens.traffic)}">
-    </div>
+    <div class="safe">
+      <div class="lockup">
+        <img class="icon" src="${fileUrl(ASSETS.icon)}" style="width:170px;height:170px;margin-bottom:56px">
+        <h1 style="font-size:180px">Polaris<br>Maps</h1>
+        <p class="tag" style="margin-top:46px;font-size:66px;line-height:1.24;max-width:790px">
+          Maps owned by the people<br>who use them.
+        </p>
+        <div style="margin-top:56px;display:flex;gap:16px">
+          <span class="pill" style="font-size:30px;padding:15px 27px"><span class="dot" style="width:9px;height:9px"></span>No ads</span>
+          <span class="pill" style="font-size:30px;padding:15px 27px"><span class="dot" style="width:9px;height:9px;background:${BRAND.trailCyan}"></span>No tracking</span>
+          <span class="pill" style="font-size:30px;padding:15px 27px"><span class="dot" style="width:9px;height:9px;background:${BRAND.trailPink}"></span>No account</span>
+        </div>
+      </div>
 
-    <div class="lockup">
-      <img class="icon" src="${fileUrl(ASSETS.icon)}" style="width:300px;height:300px;margin-bottom:104px">
-      <h1 style="font-size:300px">Polaris<br>Maps</h1>
-      <p class="tag" style="margin-top:86px;font-size:116px;line-height:1.24;max-width:1700px">
-        Maps owned by the people<br>who use them.
-      </p>
-      <div style="margin-top:104px;display:flex;gap:28px">
-        <span class="pill" style="font-size:54px;padding:26px 48px"><span class="dot" style="width:16px;height:16px"></span>No ads</span>
-        <span class="pill" style="font-size:54px;padding:26px 48px"><span class="dot" style="width:16px;height:16px;background:${BRAND.trailCyan}"></span>No tracking</span>
-        <span class="pill" style="font-size:54px;padding:26px 48px"><span class="dot" style="width:16px;height:16px;background:${BRAND.trailPink}"></span>No account</span>
+      <div class="devices">
+        <!-- back: map-only slice, dimmed for depth -->
+        <div class="device" style="width:583px;height:1266px;left:470px;top:70px;transform:rotate(-7deg);opacity:.9">
+          <img src="${fileUrl(screens.mapOnly)}" style="object-position:50% 42%">
+          <div style="position:absolute;inset:0;background:rgba(4,6,10,.34)"></div>
+        </div>
+        <!-- front: live traffic + search sheet -->
+        <div class="device" style="width:606px;height:1317px;left:660px;top:150px;transform:rotate(5deg)">
+          <img src="${fileUrl(screens.traffic)}">
+        </div>
       </div>
     </div>
 

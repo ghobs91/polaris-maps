@@ -104,6 +104,19 @@ slot's real spec was not readable from the form. The layout is sized in `vmin`
 and vertically centred, so the same markup renders correctly at either canvas.
 Upload whichever the form accepts, then delete the other variant.
 
+**Header safe area.** iOS App Store product pages do not show the full 16:9
+Header: they crop it to a top-anchored 3:2 window — x∈[1205, 4046], y∈[0, 1863]
+of the 5244×2950 canvas (measured against the live listing). The header layout
+keeps the whole wordmark lockup and both devices inside x∈[1516, 3728],
+y∈[0, 1863], which also fits a centred 3:4 crop, and treats the rest of the
+canvas as full-bleed backdrop. Any new content must stay in that box or it
+will be cut off on iOS.
+
+**Link/share previews.** The thumbnail shown for an App Store link is chosen by
+Apple from the listing (a 3:4 card pulled from the iPad screenshot set, in
+practice `ipad-01`); no file in this repo or ASC Header slot controls it.
+Keep the `ipad-*` screenshots current if the preview must not look stale.
+
 Regenerate with headless Chrome (system SF Pro does the type, ImageMagick strips
 metadata and re-encodes losslessly as PNG):
 
@@ -113,7 +126,7 @@ node scripts/render-store-hero.mjs --only=search  # both Search Results sizes
 node scripts/render-store-hero.mjs --keep-html    # keeps the composed HTML for inspection
 ```
 
-Everything in them is the app's own pixels: `raw/live-traffic.png` for the dark
+Everything in them is the app's own pixels: `raw/live-traffic-2026-10-29.png` for the dark
 traffic map backdrop and the front device, `raw/satellite.png` for the back
 device, `assets/icon.png` for the lockup. The backdrop is cropped above the
 bottom sheet and blurred hard on purpose — a light blur leaves legible street
