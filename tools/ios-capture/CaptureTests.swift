@@ -957,4 +957,23 @@ final class CaptureTests: XCTestCase {
         dump("split-existing")
         hold(4)
     }
+
+    func testNavDump() {
+        walkOnboardingIfNeeded()
+        print("HAS_SEARCH \(element("Quick category search").exists)")
+        tap("Quick category search")
+        sleep(2)
+        let field = app.textFields.firstMatch
+        print("FIELD exists=\(field.exists) label=\(field.label) placeholder=\(field.placeholderValue ?? "nil")")
+        if !field.exists { dump("nav-after-search"); return }
+        field.tap()
+        field.typeText("Ferry Building San Francisco")
+        sleep(5)
+        let searchKey = app.keyboards.buttons["search"]
+        if searchKey.exists { searchKey.tap() } else { field.typeText("\n") }
+        sleep(8)
+        dump("nav-search-results")
+        save("nav-results")
+        hold(2)
+    }
 }
