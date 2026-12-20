@@ -1,5 +1,7 @@
 import assert from 'node:assert/strict';
+import crypto from 'node:crypto';
 import fs from 'node:fs';
+import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
@@ -179,6 +181,116 @@ test('a second daemon on the same root replaces the stale socket', async () => {
     assert.equal(status.serving, true);
   } finally {
     await second.stop();
+    fs.rmSync(home, { recursive: true, force: true });
+  }
+});
+
+test('catalog packs are seedable: pin-region publishes and pins on demand, once', async () => {
+  const payload = Buffer.from('polaris test pack bytes');
+  const md5 = crypto.createHash('md5').update(payload).digest('hex');
+  let packRequests = 0;
+  const server = http.createServer((req, res) => {
+    if (req.url === '/catalog.json') {
+      res.writeHead(200, { 'content-type': 'application/json' });
+      res.end(
+        JSON.stringify({
+          assetTag: 'map-data-test',
+          regions: [
+            {
+              id: 'test-pack',
+              name: 'Test Pack',
+              version: 'map-data-test',
+              bounds: null,
+              assets: [
+                {
+                  name: 'tiles.pmtiles',
+                  url: `http://127.0.0.1:${port}/tiles.pmtiles`,
+                  md5,
+                  sizeBytes: payload.length,
+                },
+              ],
+            },
+          ],
+        }),
+      );
+      return;
+    }
+    if (req.url === '/tiles.pmtiles') {
+      packRequests += 1;
+      res.writeHead(200, { 'content-length': String(payload.length) });
+      res.end(payload);
+      return;
+    }
+    res.writeHead(404).end();
+  });
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const port = /** @type {import('node:net').AddressInfo} */ (server.address()).port;
+
+  const home = relayHome();
+  const { relayPaths } = await import('../src/paths.mjs');
+  const paths = relayPaths({ POLARIS_RELAY_HOME: home });
+  fs.mkdirSync(paths.root, { recursive: true });
+  fs.writeFileSync(
+    paths.config,
+    JSON.stringify({ catalogUrl: `http://127.0.0.1:${port}/catalog.json` }),
+  );
+
+  const daemon = await startDaemon({
+    paths,
+    log: () => {},
+    overrides: {
+      createSwarm: stubSwarm,
+      createBus: stubBus,
+      readPowerState: async () => ({ power: 'ac', lowPowerMode: false }),
+    },
+  });
+
+  try {
+    const before = await controlRequest(paths.controlSocket, { cmd: 'catalog' });
+    assert.equal(before.regions.length, 1);
+    assert.equal(before.regions[0].seedable, true);
+    assert.equal(before.regions[0].pinnable, false);
+    assert.equal(before.regions[0].pinned, false);
+
+    // No verified manifest exists yet: pin-region downloads the pack, authors and
+    // signs the canonical drive, publishes the manifest and pins it.
+    const pinned = await controlRequest(
+      paths.controlSocket,
+      { cmd: 'pin-region', regionId: 'test-pack' },
+      { timeoutMs: 30_000 },
+    );
+    assert.equal(pinned.alreadyPublished, false);
+    assert.equal(pinned.pinned, true);
+    assert.equal(pinned.refused, false);
+    assert.equal(pinned.manifest.regionId, 'test-pack');
+    assert.equal(pinned.manifest.bytes, payload.length);
+    assert.equal(packRequests, 1);
+
+    const after = await controlRequest(paths.controlSocket, { cmd: 'catalog' });
+    assert.equal(after.regions[0].seedable, true);
+    assert.equal(after.regions[0].pinnable, true);
+    assert.equal(after.regions[0].pinned, true);
+
+    const status = await controlRequest(paths.controlSocket, { cmd: 'status' });
+    assert.deepEqual(
+      status.drives.map((drive) => drive.regionId),
+      ['test-pack'],
+    );
+    assert.equal(status.drives[0].key, pinned.manifest.driveKey);
+
+    // Publishing/pinning the same region again reuses the stored manifest: no
+    // second authoring, no second pack download.
+    const again = await controlRequest(
+      paths.controlSocket,
+      { cmd: 'publish-region', regionId: 'test-pack' },
+      { timeoutMs: 30_000 },
+    );
+    assert.equal(again.alreadyPublished, true);
+    assert.equal(again.manifest.driveKey, pinned.manifest.driveKey);
+    assert.equal(packRequests, 1);
+  } finally {
+    await daemon.stop();
+    await new Promise((resolve) => server.close(resolve));
     fs.rmSync(home, { recursive: true, force: true });
   }
 });

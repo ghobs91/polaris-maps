@@ -150,12 +150,12 @@ node relay/src/cli.mjs pause | resume
 node relay/src/cli.mjs budget --pack-store-gb 25 --egress-gb 500 --seed-on-battery true
 ```
 
-## Seeding a region that has no manifest yet (relay as publisher)
+## Seeding any catalog region (relay as publisher)
 
-The published catalog lists 355 packs and signs a manifest for none of them, so
-"Pin this region" is greyed out for almost everything. The relay can fix that for
-itself: **Publish & seed** in the map catalog (or
-`polaris-relay publish-region <regionId>`) will
+The published catalog lists 350+ packs and signs a manifest for only a few of
+them. Every catalog pack is nevertheless seedable: the relay publishes a signed
+manifest on demand. **Publish & seed** in the map catalog (or
+`polaris-relay publish-region <regionId>`, or `pin-region <regionId>`) will
 
 1. download the region's assets from the catalog and verify each against its
    published md5 — unverified bytes are never authored into a pack,

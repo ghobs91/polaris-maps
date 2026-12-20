@@ -22,6 +22,7 @@
 
 import { schnorr } from '@noble/curves/secp256k1';
 import { sha256 } from '@noble/hashes/sha256';
+import { packAssets } from './fetchPack.mjs';
 import { BUNDLED_REGION_MANIFESTS } from './bundledManifests.mjs';
 
 /**
@@ -252,9 +253,11 @@ export function mergeManifests({
  *
  * Every region in the catalog appears, so the map shows the whole world rather than
  * only what happens to be pinnable today. `pinnable` is true only when a verified
- * manifest gives a canonical key, and `reason` says what is missing otherwise —
- * "advertised but no manifest published yet" is a different problem from "signature
- * does not verify", and both are different from "not in the catalog at all".
+ * manifest gives a canonical key. `seedable` is true when there is a verified
+ * manifest **or** the catalog lists downloadable pack assets: in the latter case
+ * the relay can fetch, author, sign and pin the pack on demand, so every published
+ * catalog pack is seedable. `reason` still explains what is missing for regions
+ * that are not pinnable yet.
  *
  * @param {object | null} catalog
  * @param {Map<string, { manifest: object, source: string, verified: boolean }>} manifests
@@ -276,6 +279,11 @@ export function catalogRegions(
         ? checkManifest(manifest, trusted)
         : { ok: false, reason: 'no signed manifest published' };
       const pinnable = Boolean(found) && check.ok;
+      const downloadable = packAssets(entry).length > 0;
+      // A relay can seed a pack it can name (verified manifest) or one it can
+      // author from verified catalog assets (relay-as-publisher). Every region in
+      // the published catalog carries assets, so every pack is seedable.
+      const seedable = pinnable || downloadable;
 
       const assetBytes = (Array.isArray(entry.assets) ? entry.assets : []).reduce(
         (sum, asset) => sum + (Number(asset?.sizeBytes ?? asset?.size) || 0),
@@ -303,10 +311,17 @@ export function catalogRegions(
         bounds,
         pinned: pinnedIds.has(entry.id),
         pinnable,
+        seedable,
         // Proof of where the key came from, shown in the UI: "bundled", "gossip",
         // "catalog", or null when there is no key at all.
         manifestSource: pinnable ? (found?.source ?? null) : null,
-        reason: pinnable ? null : (check.reason ?? 'no signed manifest published'),
+        reason: pinnable
+          ? null
+          : manifest
+            ? (check.reason ?? 'manifest does not verify')
+            : downloadable
+              ? 'no signed manifest published'
+              : 'no downloadable assets in the catalog',
       };
     })
     .sort((a, b) => a.name.localeCompare(b.name));

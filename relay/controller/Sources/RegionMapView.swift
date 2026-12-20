@@ -5,8 +5,9 @@ import SwiftUI
 ///
 /// An `MKMapView` rather than SwiftUI's `Map` because this has to work on macOS 13
 /// and needs click-to-select on overlays, which the representable gives directly.
-/// Grey means "the catalog knows this region but nobody has published a signed
-/// manifest for it" — that distinction is the whole point of showing it at all.
+/// Strong teal means a verified manifest already exists, lighter teal means the
+/// relay can fetch and sign the catalog pack on demand, and grey means neither
+/// (a degraded catalog entry with no assets and no manifest).
 struct RegionMapView: NSViewRepresentable {
     let regions: [CatalogRegion]
     let selectedId: String?
@@ -54,7 +55,9 @@ struct RegionMapView: NSViewRepresentable {
         func apply(regions: [CatalogRegion], selectedId: String?, to map: MKMapView) {
             let withBounds = regions.filter { $0.bounds != nil }
             let signature = withBounds
-                .map { "\($0.regionId):\($0.pinnable ? 1 : 0):\($0.pinned ? 1 : 0)" }
+                .map {
+                    "\($0.regionId):\($0.pinnable ? 1 : 0):\($0.seedable ? 1 : 0):\($0.pinned ? 1 : 0)"
+                }
                 .joined(separator: ",") + "|\(selectedId ?? "")"
 
             guard signature != drawnSignature else { return }
@@ -78,6 +81,7 @@ struct RegionMapView: NSViewRepresentable {
                 )
                 overlay.regionId = region.regionId
                 overlay.pinnable = region.pinnable
+                overlay.seedable = region.seedable
                 overlay.isSelected = region.regionId == selectedId
                 overlaysById[region.regionId] = overlay
                 map.addOverlay(overlay)
@@ -109,6 +113,9 @@ struct RegionMapView: NSViewRepresentable {
             if region.pinnable {
                 renderer.fillColor = NSColor.systemTeal.withAlphaComponent(pinned ? 0.32 : 0.14)
                 renderer.strokeColor = NSColor.systemTeal.withAlphaComponent(pinned ? 1 : 0.7)
+            } else if region.seedable {
+                renderer.fillColor = NSColor.systemTeal.withAlphaComponent(pinned ? 0.2 : 0.06)
+                renderer.strokeColor = NSColor.systemTeal.withAlphaComponent(pinned ? 0.8 : 0.35)
             } else {
                 renderer.fillColor = NSColor.secondaryLabelColor.withAlphaComponent(0.08)
                 renderer.strokeColor = NSColor.secondaryLabelColor.withAlphaComponent(0.35)
@@ -142,5 +149,6 @@ struct RegionMapView: NSViewRepresentable {
 final class RegionOverlay: MKPolygon {
     var regionId = ""
     var pinnable = false
+    var seedable = false
     var isSelected = false
 }

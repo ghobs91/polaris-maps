@@ -3,10 +3,9 @@ import SwiftUI
 /// The catalog browser: search, list, map, and one action.
 ///
 /// This replaces the text field that asked for 64 hex characters. Every region the
-/// published catalog advertises is here — on the map, searchable, grouped — and the
-/// only thing that differs between them is whether a **verified manimant** gives a
-/// canonical key. That is shown honestly rather than hidden: "no signed manifest
-/// published yet" is a fact about the network, not a bug in the app.
+/// published catalog advertises is here — on the map, searchable, grouped — and all
+/// of them are seedable: a verified manifest gives a canonical key directly, and a
+/// pack without one is fetched, authored, signed and pinned by this relay on demand.
 struct RegionCatalogView: View {
     /// Pin a region that has a verified manifest (the relay resolves the key).
     let onPin: (String) -> Void
@@ -15,9 +14,9 @@ struct RegionCatalogView: View {
     let onCancel: () -> Void
 
     @State private var snapshot: CatalogSnapshot?
-    /// Show only regions the relay can actually seed. On by default: a catalog where
-    /// 354 of 355 rows are dead weight is not a catalog, it is a list of things you
-    /// cannot do.
+    /// Show only regions the relay can actually seed. Every published catalog pack
+    /// is seedable now, so this keeps the list focused on actionable rows while
+    /// still letting a degraded catalog show what is missing.
     @State private var readyOnly = true
     @State private var selectedId: String?
     @State private var search = ""
@@ -31,7 +30,7 @@ struct RegionCatalogView: View {
         guard let regions = snapshot?.regions else { return [] }
         let needle = search.lowercased()
         return regions.filter { region in
-            if readyOnly && !region.pinnable { return false }
+            if readyOnly && !region.seedable { return false }
             guard !needle.isEmpty else { return true }
             return region.name.lowercased().contains(needle)
                 || region.regionId.lowercased().contains(needle)
@@ -94,7 +93,7 @@ struct RegionCatalogView: View {
             Spacer()
             Toggle("Ready only", isOn: $readyOnly)
                 .toggleStyle(.checkbox)
-                .help("Show only regions with a verified manifest, which are the ones a relay can seed")
+                .help("Show only regions the relay can seed (verified manifest or downloadable catalog pack)")
             TextField("Search regions", text: $search)
                 .textFieldStyle(.roundedBorder)
                 .frame(width: 200)
@@ -112,7 +111,7 @@ struct RegionCatalogView: View {
     private var subtitle: String {
         guard let snapshot else { return "loading…" }
         let source = snapshot.source == "network" ? "fetched just now" : snapshot.source
-        let ready = snapshot.pinnableCount
+        let ready = snapshot.seedableCount
         return "\(snapshot.regions.count) regions · \(ready) ready to seed"
             + " · \(source)"
             + (snapshot.error.map { " · \($0)" } ?? "")
@@ -138,7 +137,7 @@ struct RegionCatalogView: View {
                 onSelect: { selectedId = $0 }
             )
             if filtered.isEmpty && !loading {
-                Text(readyOnly ? "No region here has a signed manifest yet — turn off Ready only to see all \(snapshot?.regions.count ?? 0)." : "Nothing matches that search.")
+                Text(readyOnly ? "No region here is seedable yet — turn off Ready only to see all \(snapshot?.regions.count ?? 0)." : "Nothing matches that search.")
                     .font(.caption)
                     .multilineTextAlignment(.center)
                     .padding(10)
@@ -171,12 +170,12 @@ struct RegionCatalogView: View {
                 .foregroundStyle(.secondary)
             Text(statusLine(for: region))
                 .font(.caption)
-                .foregroundStyle(region.pinnable ? Color.secondary : Color.orange)
+                .foregroundStyle(region.seedable ? Color.secondary : Color.orange)
             HStack {
                 if region.pinnable {
                     Button("Pin this region") { onPin(region.regionId) }
                         .disabled(region.pinned)
-                } else {
+                } else if region.seedable {
                     // No manifest yet: this relay can become the publisher. It fetches
                     // the pack from the catalog (md5-verified), authors the canonical
                     // drive and signs a manifest for it.
@@ -207,14 +206,17 @@ struct RegionCatalogView: View {
             let source = region.manifestSource ?? "verified"
             return "Canonical key from \(source) manifest — the relay can seed this."
         }
-        return "Not pinnable: \(region.reason ?? "no signed manifest published")."
+        if region.seedable {
+            return "Ready to seed: the relay will fetch the pack, sign a manifest, and pin it."
+        }
+        return "Not seedable: \(region.reason ?? "no downloadable assets or signed manifest")."
     }
 
     private var footer: some View {
         HStack(spacing: 10) {
             Text(
-                "A relay can only seed a pack whose canonical key a trusted publisher signed. "
-                    + "Regions without one are shown so you can see what is coming."
+                "Every catalog pack is seedable: verified manifests pin directly, and packs "
+                    + "without one are fetched, signed by this relay, and pinned on demand."
             )
             .font(.caption)
             .foregroundStyle(.secondary)
@@ -273,6 +275,7 @@ struct RegionCatalogView: View {
         }
         if selectedId == nil {
             selectedId = loaded?.regions.first(where: { $0.pinnable })?.regionId
+                ?? loaded?.regions.first(where: { $0.seedable })?.regionId
                 ?? loaded?.regions.first?.regionId
         }
         loading = false
@@ -284,9 +287,13 @@ private struct RegionRow: View {
 
     var body: some View {
         HStack(spacing: 8) {
-            Image(systemName: region.pinnable ? "checkmark.seal.fill" : "circle.dashed")
+            Image(systemName: region.pinnable ? "checkmark.seal.fill" : region.seedable ? "arrow.down.circle" : "circle.dashed")
                 .foregroundStyle(region.pinnable ? Color.teal : Color.secondary)
-                .help(region.pinnable ? "has a verified manifest" : "no verified manifest yet")
+                .help(
+                    region.pinnable ? "has a verified manifest"
+                        : region.seedable ? "relay can publish and seed on demand"
+                        : "no downloadable assets or verified manifest"
+                )
             VStack(alignment: .leading, spacing: 1) {
                 Text(region.name).font(.callout)
                 Text("\(region.regionId) · \(region.sizeLabel)")
@@ -299,6 +306,6 @@ private struct RegionRow: View {
             }
         }
         .padding(.vertical, 1)
-        .opacity(region.pinnable ? 1 : 0.6)
+        .opacity(region.seedable ? 1 : 0.6)
     }
 }

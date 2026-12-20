@@ -76,10 +76,11 @@ Root `package.json` scripts: `relay:dev`, `relay:status`, `relay:test`,
 - **Production seeding requires a pin.** A pin carries a canonical `driveKey`
   from a signed region manifest; pinned regions are opened as read-only
   replicas and never authored from a pin. A pin without a valid key is dropped
-  at load. The explicit `publish-region` command is the relay-as-publisher
-  path: it fetches a pack, authors the canonical drive, signs/publishes its
-  manifest, then pins it (`daemon.mjs:605-700`). `seed --from` remains the
-  development-only writable-drive path.
+  at load. The relay-as-publisher path makes every catalog pack seedable:
+  `publish-region` fetches a pack, authors the canonical drive, signs/publishes
+  its manifest, then pins it; `pin-region` does the same on demand when the
+  region has no verified manifest yet, and simply pins when it already does.
+  `seed --from` remains the development-only writable-drive path.
 - **Pausing unseeds.** Keeping the swarm open while "paused" would still hold the
   discovery topics, so a phone would still count the relay as coverage.
 - **The control socket is the only local surface**, and its access control is the

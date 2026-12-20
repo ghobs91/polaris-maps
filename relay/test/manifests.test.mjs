@@ -98,23 +98,50 @@ const catalog = {
       bounds: { minLat: 40.5, maxLat: 45, minLng: -79.8, maxLng: -71.8 },
       assets: [{ name: 'tiles.pmtiles', sizeBytes: 1000 }],
     },
-    { id: 'fr-paris', name: 'Paris', version: 'map-data-2026-11', bounds: null, assets: [] },
+    {
+      id: 'fr-paris',
+      name: 'Paris',
+      version: 'map-data-2026-11',
+      bounds: null,
+      assets: [
+        {
+          name: 'tiles.pmtiles',
+          url: 'https://example.test/fr-paris/tiles.pmtiles',
+          sizeBytes: 2000,
+        },
+      ],
+    },
+    {
+      id: 'antarctica',
+      name: 'Antarctica',
+      version: 'map-data-2026-11',
+      bounds: null,
+      assets: [],
+    },
   ],
 };
 
-test('every catalog region is listed, pinnable only where a manifest verifies', () => {
+test('every catalog region is listed; verified manifests pin and downloadable packs seed', () => {
   const { manifests } = mergeManifests({ catalog });
   const regions = catalogRegions(catalog, manifests);
 
-  assert.equal(regions.length, 2);
+  assert.equal(regions.length, 3);
   const ny = regions.find((r) => r.regionId === 'north-america-us-new-york');
   assert.equal(ny.pinnable, true);
+  assert.equal(ny.seedable, true);
   assert.equal(ny.manifestSource, 'bundled');
   assert.deepEqual(ny.bounds, { minLat: 40.5, maxLat: 45, minLng: -79.8, maxLng: -71.8 });
 
   const paris = regions.find((r) => r.regionId === 'fr-paris');
   assert.equal(paris.pinnable, false);
+  assert.equal(paris.seedable, true);
   assert.match(paris.reason, /no signed manifest/);
+
+  const antarctica = regions.find((r) => r.regionId === 'antarctica');
+  assert.equal(antarctica.pinnable, false);
+  assert.equal(antarctica.seedable, false);
+  assert.match(antarctica.reason, /no downloadable assets/);
+
   // Size still comes from the assets, so the row is useful even when unpinnable.
   assert.equal(
     regions.every((r) => typeof r.bytes === 'number'),

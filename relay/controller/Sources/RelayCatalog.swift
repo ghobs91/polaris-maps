@@ -3,7 +3,9 @@ import Foundation
 /// One region in the desktop catalog.
 ///
 /// Mirrors what `catalogRegions` in `relay/src/manifests.mjs` returns: every region
-/// the published catalog advertises, whether or not a canonical key is known for it.
+/// the published catalog advertises. `seedable` is true when the relay can seed it
+/// now — either a verified manifest gives a canonical key, or the catalog lists the
+/// pack assets the relay can fetch, author and sign on demand.
 struct CatalogRegion: Identifiable, Equatable {
     var id: String { regionId }
     let regionId: String
@@ -13,6 +15,7 @@ struct CatalogRegion: Identifiable, Equatable {
     let bounds: RegionBounds?
     let pinned: Bool
     let pinnable: Bool
+    let seedable: Bool
     /// "bundled", "gossip" or "catalog" when pinnable — where the key came from.
     let manifestSource: String?
     /// Why it cannot be pinned, when it cannot.
@@ -46,6 +49,7 @@ struct CatalogSnapshot: Equatable {
     var problems: [String] = []
 
     var pinnableCount: Int { regions.filter { $0.pinnable }.count }
+    var seedableCount: Int { regions.filter { $0.seedable }.count }
     var pinnedCount: Int { regions.filter { $0.pinned }.count }
 
     static func parse(_ raw: [String: Any]) -> CatalogSnapshot {
@@ -87,6 +91,8 @@ struct CatalogSnapshot: Equatable {
                 bounds: bounds,
                 pinned: entry["pinned"] as? Bool ?? false,
                 pinnable: entry["pinnable"] as? Bool ?? false,
+                seedable: entry["seedable"] as? Bool
+                    ?? (entry["pinnable"] as? Bool ?? false),
                 manifestSource: entry["manifestSource"] as? String,
                 reason: entry["reason"] as? String
             )

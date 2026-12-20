@@ -496,6 +496,137 @@ export async function startDaemon({
     return { pin: applied.pin, refused: false, reason: null };
   }
 
+  async function loadCatalogForRequest() {
+    const loaded =
+      catalogState ??
+      (catalogState = await loadCatalog({
+        cachePath: dirs.catalog,
+        url: catalogUrl,
+        now: now(),
+        log,
+      }));
+    if (!loaded.catalog) {
+      throw new Error(
+        `the region catalog is unavailable${loaded.error ? ` (${loaded.error})` : ''}`,
+      );
+    }
+    return loaded;
+  }
+
+  function mergedManifestsFor(loaded) {
+    return mergeManifests({
+      catalog: loaded.catalog,
+      gossiped: [...gossipedManifests.values()],
+      trusted: trustedPublishers(),
+    });
+  }
+
+  function catalogEntryFor(loaded, regionId) {
+    const entry = (loaded.catalog.regions ?? []).find((region) => region?.id === regionId);
+    if (!entry) throw new Error(`${regionId} is not in the catalog`);
+    return entry;
+  }
+
+  async function pinVerifiedManifest(regionId, found) {
+    const pinned = await pinRegion({
+      regionId,
+      driveKey: found.manifest.driveKey,
+      version: found.manifest.version,
+      bytes: found.manifest.bytes,
+    });
+    return {
+      manifest: found.manifest,
+      source: found.source,
+      pinned: !pinned.refused,
+      refused: pinned.refused,
+      reason: pinned.reason,
+    };
+  }
+
+  /**
+   * Make one catalog region seedable: pin its verified manifest if one exists,
+   * otherwise fetch the catalog assets, author the canonical drive, sign and
+   * publish a manifest, then pin it.
+   */
+  async function publishRegion(regionId) {
+    const loaded = await loadCatalogForRequest();
+    const entry = catalogEntryFor(loaded, regionId);
+
+    // Refuse to re-author a pack that already has a verified manifest: two
+    // publishers would advertise two discovery keys for the same content, which
+    // is precisely the failure canonical keys exist to prevent. If it simply was
+    // not pinned yet, pin it so "Publish & seed" is never a no-op.
+    const merged = mergedManifestsFor(loaded);
+    const existing = merged.manifests.get(regionId);
+    if (existing?.verified) {
+      const result = await pinVerifiedManifest(regionId, existing);
+      return { ...result, alreadyPublished: true };
+    }
+
+    const packDir = path.join(dirs.packs, regionId);
+    const fetched = await fetchPack({
+      region: entry,
+      destDir: packDir,
+      log,
+    });
+    if (fetched.error) {
+      noteError(`could not fetch ${regionId}: ${fetched.error}`);
+      throw new Error(fetched.error);
+    }
+
+    // Publisher path: no `key`, so the seed core authors the canonical drive.
+    const authored = await core.seed({
+      regionId,
+      filesDir: packDir,
+      corestoreRoot: dirs.corestore,
+    });
+    seeded.add(regionId);
+
+    const core_ = buildManifestCore({
+      regionId,
+      version: entry.version ?? 'unknown',
+      driveKey: authored.key,
+      discoveryKey: authored.discoveryKey,
+      contentHash: authored.contentHash,
+      bytes: authored.bytes,
+      publisherPubkey: identity.publicKey,
+    });
+    const manifest = await signManifest(core_, identity.privateKey);
+
+    const own = verifyOwnManifest(manifest, trustedPublishers());
+    if (!own.ok) {
+      throw new Error(`the manifest this relay just signed does not verify: ${own.reason}`);
+    }
+
+    gossipedManifests.set(regionId, manifest);
+    publishedManifests = mergePublishedManifest(publishedManifests, manifest);
+    saveManifests(dirs.manifests, publishedManifests);
+    catalogState = null;
+    try {
+      bus?.publishManifest?.(manifest);
+    } catch (err) {
+      noteError(`manifest publish failed: ${err instanceof Error ? err.message : String(err)}`);
+    }
+
+    const pinned = await pinRegion({
+      regionId,
+      driveKey: manifest.driveKey,
+      version: manifest.version,
+      bytes: manifest.bytes,
+    });
+
+    await publishStatus({ force: true });
+    log(`[relay] published manifest for ${regionId} (${manifest.driveKey.slice(0, 12)}…)`);
+    return {
+      manifest,
+      bytes: fetched.bytes,
+      pinned: !pinned.refused,
+      refused: pinned.refused,
+      reason: pinned.reason,
+      alreadyPublished: false,
+    };
+  }
+
   /**
    * One switch for both entry points: the local socket and signed Gun commands.
    *
@@ -605,320 +736,30 @@ export async function startDaemon({
       case 'publish-region': {
         // Relay-as-publisher: fetch the region's pack from the catalog (md5-verified
         // as it lands), author the canonical drive from those bytes, sign a manifest
-        // for it, publish the manifest, and pin the result.
+        // for it, publish the manifest, and pin the result. If a verified manifest
+        // already exists, pin it instead of authoring a second canonical drive.
         //
         // Slow by nature (the pack has to arrive), so the caller is expected to
         // treat this as a background action with a visible outcome rather than a
         // button that answers immediately.
         const regionId = String(request.regionId ?? '');
         if (!regionId) throw new Error('publish-region requires regionId');
-
-        const loaded =
-          catalogState ??
-          (catalogState = await loadCatalog({
-            cachePath: dirs.catalog,
-            url: catalogUrl,
-            now: now(),
-            log,
-          }));
-        if (!loaded.catalog) {
-          throw new Error(
-            `the region catalog is unavailable${loaded.error ? ` (${loaded.error})` : ''}`,
-          );
-        }
-
-        const entry = (loaded.catalog.regions ?? []).find((region) => region?.id === regionId);
-        if (!entry) throw new Error(`${regionId} is not in the catalog`);
-
-        // Refuse to re-author a pack that already has a verified manifest: two
-        // publishers would advertise two discovery keys for the same content, which
-        // is precisely the failure canonical keys exist to prevent.
-        const merged = mergeManifests({
-          catalog: loaded.catalog,
-          gossiped: [...gossipedManifests.values()],
-          trusted: trustedPublishers(),
-        });
-        const existing = merged.manifests.get(regionId);
-        if (existing) {
-          return {
-            alreadyPublished: true,
-            manifest: existing.manifest,
-            source: existing.source,
-            pinned: pins.some((pin) => pin.regionId === regionId),
-          };
-        }
-
-        const packDir = path.join(dirs.packs, regionId);
-        const fetched = await fetchPack({
-          region: entry,
-          destDir: packDir,
-          log,
-        });
-        if (fetched.error) {
-          noteError(`could not fetch ${regionId}: ${fetched.error}`);
-          throw new Error(fetched.error);
-        }
-
-        // Publisher path: no `key`, so the seed core authors the canonical drive.
-        const authored = await core.seed({
-          regionId,
-          filesDir: packDir,
-          corestoreRoot: dirs.corestore,
-        });
-        seeded.add(regionId);
-
-        const core_ = buildManifestCore({
-          regionId,
-          version: entry.version ?? 'unknown',
-          driveKey: authored.key,
-          discoveryKey: authored.discoveryKey,
-          contentHash: authored.contentHash,
-          bytes: authored.bytes,
-          publisherPubkey: identity.publicKey,
-        });
-        const manifest = await signManifest(core_, identity.privateKey);
-
-        const own = verifyOwnManifest(manifest, trustedPublishers());
-        if (!own.ok) {
-          throw new Error(`the manifest this relay just signed does not verify: ${own.reason}`);
-        }
-
-        gossipedManifests.set(regionId, manifest);
-        publishedManifests = mergePublishedManifest(publishedManifests, manifest);
-        saveManifests(dirs.manifests, publishedManifests);
-        catalogState = null;
-        try {
-          bus?.publishManifest?.(manifest);
-        } catch (err) {
-          noteError(`manifest publish failed: ${err instanceof Error ? err.message : String(err)}`);
-        }
-
-        const pinned = await pinRegion({
-          regionId,
-          driveKey: manifest.driveKey,
-          version: manifest.version,
-          bytes: manifest.bytes,
-        });
-
-        await publishStatus({ force: true });
-        log(`[relay] published manifest for ${regionId} (${manifest.driveKey.slice(0, 12)}…)`);
-        return { manifest, bytes: fetched.bytes, pinned: pinned.pin, alreadyPublished: false };
+        return publishRegion(regionId);
       }
 
       case 'pin-region': {
-        // Pin by region id using a verified manifest, so a key never has to be
-        // copied by hand — and cannot be pasted wrong.
+        // Pin by region id without copying a key by hand: use a verified manifest
+        // when one exists, otherwise publish the catalog pack (fetch, author, sign)
+        // and pin it. Every pack in the published catalog has assets, so every
+        // region is seedable through this command.
         const regionId = String(request.regionId ?? '');
         if (!regionId) throw new Error('pin-region requires regionId');
 
-        const loaded =
-          catalogState ??
-          (catalogState = await loadCatalog({
-            cachePath: dirs.catalog,
-            url: catalogUrl,
-            now: now(),
-            log,
-          }));
-        const { manifests } = mergeManifests({
-          catalog: loaded.catalog,
-          gossiped: [...gossipedManifests.values()],
-          trusted: trustedPublishers(),
-        });
+        const loaded = await loadCatalogForRequest();
+        const { manifests } = mergedManifestsFor(loaded);
         const found = manifests.get(regionId);
-        if (!found) {
-          throw new Error(
-            `no verified manifest for ${regionId}: publish one from Polaris Maps, or pin it with an explicit key`,
-          );
-        }
-        return pinRegion({
-          regionId,
-          driveKey: found.manifest.driveKey,
-          version: found.manifest.version,
-          bytes: found.manifest.bytes,
-        });
-      }
-
-      case 'evict-idle': {
-        const idle = planIdleEviction(
-          currentDrives().map((d) => ({
-            regionId: d.regionId,
-            bytes: Number(d.bytes) || 0,
-            lastRequestedAt: demand[d.regionId]?.lastRequestedAt ?? 0,
-            pinned: pins.some((p) => p.regionId === d.regionId),
-          })),
-          { now: now(), idleEvictionDays: config.idleEvictionDays },
-        );
-        return { evicted: idle };
-      }
-
-      case 'refresh':
-        await publishStatus({ force: true });
-        return { publishedAt: now() };
-
-      case 'catalog':
-      case 'refresh-catalog': {
-        // One loader for both: `refresh-catalog` just refuses the cache. The result
-        // carries verified entries *and* the rejected ones with reasons, so the
-        // picker can show "advertised but not trusted" rather than hide it.
-        const loaded = await loadCatalog({
-          cachePath: dirs.catalog,
-          url: catalogUrl,
-          now: now(),
-          force: request.cmd === 'refresh-catalog',
-          log,
-        });
-        catalogState = loaded;
-        const { pinnable, rejected } = loaded.catalog
-          ? pinnableRegions(loaded.catalog)
-          : { pinnable: [], rejected: [] };
-
-        const pinned = new Set(pins.map((p) => p.regionId));
-        return {
-          fetchedAt: loaded.fetchedAt,
-          source: loaded.source,
-          error: loaded.error,
-          regions: pinnable.map((region) => ({ ...region, pinned: pinned.has(region.regionId) })),
-          rejected,
-        };
-      }
-
-      case 'publish-region': {
-        // Relay-as-publisher: fetch the region's pack from the catalog (md5-verified
-        // as it lands), author the canonical drive from those bytes, sign a manifest
-        // for it, publish the manifest, and pin the result.
-        //
-        // Slow by nature (the pack has to arrive), so the caller is expected to
-        // treat this as a background action with a visible outcome rather than a
-        // button that answers immediately.
-        const regionId = String(request.regionId ?? '');
-        if (!regionId) throw new Error('publish-region requires regionId');
-
-        const loaded =
-          catalogState ??
-          (catalogState = await loadCatalog({
-            cachePath: dirs.catalog,
-            url: catalogUrl,
-            now: now(),
-            log,
-          }));
-        if (!loaded.catalog) {
-          throw new Error(
-            `the region catalog is unavailable${loaded.error ? ` (${loaded.error})` : ''}`,
-          );
-        }
-
-        const entry = (loaded.catalog.regions ?? []).find((region) => region?.id === regionId);
-        if (!entry) throw new Error(`${regionId} is not in the catalog`);
-
-        // Refuse to re-author a pack that already has a verified manifest: two
-        // publishers would advertise two discovery keys for the same content, which
-        // is precisely the failure canonical keys exist to prevent.
-        const merged = mergeManifests({
-          catalog: loaded.catalog,
-          gossiped: [...gossipedManifests.values()],
-          trusted: trustedPublishers(),
-        });
-        const existing = merged.manifests.get(regionId);
-        if (existing) {
-          return {
-            alreadyPublished: true,
-            manifest: existing.manifest,
-            source: existing.source,
-            pinned: pins.some((pin) => pin.regionId === regionId),
-          };
-        }
-
-        const packDir = path.join(dirs.packs, regionId);
-        const fetched = await fetchPack({
-          region: entry,
-          destDir: packDir,
-          log,
-        });
-        if (fetched.error) {
-          noteError(`could not fetch ${regionId}: ${fetched.error}`);
-          throw new Error(fetched.error);
-        }
-
-        // Publisher path: no `key`, so the seed core authors the canonical drive.
-        const authored = await core.seed({
-          regionId,
-          filesDir: packDir,
-          corestoreRoot: dirs.corestore,
-        });
-        seeded.add(regionId);
-
-        const core_ = buildManifestCore({
-          regionId,
-          version: entry.version ?? 'unknown',
-          driveKey: authored.key,
-          discoveryKey: authored.discoveryKey,
-          contentHash: authored.contentHash,
-          bytes: authored.bytes,
-          publisherPubkey: identity.publicKey,
-        });
-        const manifest = await signManifest(core_, identity.privateKey);
-
-        const own = verifyOwnManifest(manifest, trustedPublishers());
-        if (!own.ok) {
-          throw new Error(`the manifest this relay just signed does not verify: ${own.reason}`);
-        }
-
-        gossipedManifests.set(regionId, manifest);
-        publishedManifests = mergePublishedManifest(publishedManifests, manifest);
-        saveManifests(dirs.manifests, publishedManifests);
-        catalogState = null;
-        try {
-          bus?.publishManifest?.(manifest);
-        } catch (err) {
-          noteError(`manifest publish failed: ${err instanceof Error ? err.message : String(err)}`);
-        }
-
-        const pinned = await pinRegion({
-          regionId,
-          driveKey: manifest.driveKey,
-          version: manifest.version,
-          bytes: manifest.bytes,
-        });
-
-        await publishStatus({ force: true });
-        log(`[relay] published manifest for ${regionId} (${manifest.driveKey.slice(0, 12)}…)`);
-        return { manifest, bytes: fetched.bytes, pinned: pinned.pin, alreadyPublished: false };
-      }
-
-      case 'pin-region': {
-        // Pin by region id using the verified manifest, so a key never has to be
-        // copied by hand (and cannot be pasted wrong).
-        const regionId = String(request.regionId ?? '');
-        if (!regionId) throw new Error('pin-region requires regionId');
-        const loaded =
-          catalogState ??
-          (catalogState = await loadCatalog({
-            cachePath: dirs.catalog,
-            url: catalogUrl,
-            now: now(),
-            log,
-          }));
-        if (!loaded.catalog) {
-          throw new Error(
-            `the region catalog is unavailable${loaded.error ? ` (${loaded.error})` : ''}`,
-          );
-        }
-        const { pinnable, rejected } = pinnableRegions(loaded.catalog);
-        const region = pinnable.find((entry) => entry.regionId === regionId);
-        if (!region) {
-          const why = rejected.find((entry) => entry.regionId === regionId)?.reason;
-          throw new Error(
-            why
-              ? `cannot pin ${regionId}: ${why}`
-              : `${regionId} is not in the catalog with a signed manifest`,
-          );
-        }
-        return pinRegion({
-          regionId: region.regionId,
-          driveKey: region.driveKey,
-          version: region.version,
-          bytes: region.bytes,
-        });
+        if (found?.verified) return pinVerifiedManifest(regionId, found);
+        return publishRegion(regionId);
       }
 
       case 'pairing-start': {
