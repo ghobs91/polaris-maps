@@ -40,6 +40,7 @@ import {
   loadPlaceReviewSummaries,
   type PlaceReviewSummary,
 } from '../../src/services/places/placeReviewSummaryService';
+import { prefetchPlacePhotos } from '../../src/services/places/placePhotoService';
 import { Button, ErrorBoundary, GlassView } from '../../src/components/common';
 import { spacing, typography, borderRadius } from '../../src/constants/theme';
 import { useTheme } from '../../src/contexts/ThemeContext';
@@ -137,6 +138,20 @@ export default function PlaceListDetailScreen() {
       cancelled = true;
     };
   }, [places]);
+
+  // Warm the photo cache for every saved place in the background so rows render
+  // their photos immediately when scrolled into view. Entries already cached
+  // are skipped, work is concurrency-bounded and cancelled when the screen
+  // closes, and only photos are prefetched — reviews stay on-demand when a
+  // place is selected.
+  useEffect(() => {
+    if (!places || places.length === 0) return undefined;
+    return prefetchPlacePhotos(
+      places.map((place) => ({
+        websiteUrl: enrichment[place.id]?.website ?? place.website,
+      })),
+    );
+  }, [places, enrichment]);
 
   // Best-effort user location for distance labels.
   useEffect(() => {

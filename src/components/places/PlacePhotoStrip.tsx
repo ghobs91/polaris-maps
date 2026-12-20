@@ -3,15 +3,9 @@ import { FlatList, StyleSheet } from 'react-native';
 import { Image } from 'expo-image';
 import { useTheme } from '../../contexts/ThemeContext';
 import { getConnectivity } from '../../services/regions/connectivityService';
-import {
-  fetchWebsitePhotosResult,
-  normalizeWebsiteUrl,
-} from '../../services/poi/websitePhotosService';
-import {
-  getCachedPlacePhotos,
-  setCachedPlacePhotos,
-  MAX_PLACE_PHOTOS,
-} from '../../services/places/placePhotoCache';
+import { normalizeWebsiteUrl } from '../../services/poi/websitePhotosService';
+import { getCachedPlacePhotos } from '../../services/places/placePhotoCache';
+import { resolvePlacePhotos } from '../../services/places/placePhotoService';
 import { spacing } from '../../constants/theme';
 
 interface PlacePhotoStripProps {
@@ -22,33 +16,6 @@ interface PlacePhotoStripProps {
 
 const PHOTO_WIDTH = 148;
 const PHOTO_HEIGHT = 110;
-
-/**
- * Cap concurrent website scrapes. A long list mounts many rows at once; without
- * this every visible row would hit the network simultaneously.
- */
-const MAX_CONCURRENT_FETCHES = 3;
-let activeFetches = 0;
-const fetchWaiters: Array<() => void> = [];
-
-function acquireFetchSlot(): Promise<void> {
-  if (activeFetches < MAX_CONCURRENT_FETCHES) {
-    activeFetches++;
-    return Promise.resolve();
-  }
-  return new Promise((resolve) => {
-    fetchWaiters.push(() => {
-      activeFetches++;
-      resolve();
-    });
-  });
-}
-
-function releaseFetchSlot(): void {
-  activeFetches = Math.max(0, activeFetches - 1);
-  const next = fetchWaiters.shift();
-  if (next) next();
-}
 
 /**
  * Horizontally scrolling strip of a place's website photos, Google Maps style.
@@ -80,24 +47,12 @@ export function PlacePhotoStrip({ websiteUrl, resetKey }: PlacePhotoStripProps) 
 
     if (!getConnectivity().isConnected) return undefined;
 
-    (async () => {
-      await acquireFetchSlot();
-      try {
-        const { urls: found, ok } = await fetchWebsitePhotosResult(pageUrl);
-        if (cancelled) return;
-        const capped = found.slice(0, MAX_PLACE_PHOTOS);
-        setUrls(capped);
-        // Cache a real result even when empty (negative cache) so a site with no
-        // discoverable photos isn't re-scraped on every list open — but never
-        // cache a total fetch failure, which would hide the photos for the
-        // whole TTL.
-        if (ok) setCachedPlacePhotos(pageUrl, capped);
-      } catch {
-        // Scraping is best-effort — leave the strip hidden.
-      } finally {
-        releaseFetchSlot();
-      }
-    })();
+    // Shares the in-flight resolution and concurrency limit with the list's
+    // background prefetcher, so a row scrolling into view never re-scrapes a
+    // site that is already being fetched.
+    void resolvePlacePhotos(pageUrl).then((found) => {
+      if (!cancelled) setUrls(found);
+    });
 
     return () => {
       cancelled = true;
