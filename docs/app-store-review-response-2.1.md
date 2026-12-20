@@ -14,113 +14,32 @@ Two things to paste:
 
 ## Draft reply
 
-Hello, and thank you for the review.
+Thank you for the review.
 
-Polaris Maps is a peer-to-peer navigation app. It requires **no account, no login, and no
-purchase** to use any feature, so no demo credentials are needed — launch the app, accept
-or decline the permissions, and every main feature is reachable.
+Polaris Maps is a peer-to-peer navigation and maps app. It requires no account, no login and no purchase — every feature is reachable from launch, so no demo credentials are needed. A screen recording captured on a physical iPhone on the latest iOS is attached. It starts at cold launch and shows onboarding and permissions, map, search, place details, turn-by-turn navigation with voice guidance, incident reporting, a place review with Report and Block, offline region download, and Settings → Privacy → Delete my data.
 
-We have attached a screen recording captured on a physical iPhone running the latest iOS,
-starting from a cold launch. It shows: first-run permission and privacy-consent flow,
-map and search, place details, turn-by-turn navigation with voice guidance, incident
-reporting, a community place review with the Report and Block actions, offline region
-download, and Settings → Privacy → Delete my data. The recording also shows the flows
-required for user-generated content and data deletion.
+1. Screen recording — attached (physical iPhone, latest iOS, from cold launch).
 
-**1. Screen recording** — attached to this message (physical iPhone, latest iOS, cold launch).
+2. Purpose and audience — Turn-by-turn navigation, live traffic, place search, transit, offline maps and street-level imagery for everyday drivers, riders and pedestrians. There are no advertising or analytics SDKs and no accounts: routing, search and saved places stay on the device, and traffic is shared peer-to-peer between nearby devices instead of a corporate server. It serves privacy-conscious users, travellers without signal, and areas where commercial map data is thin.
 
-**2. Purpose and target audience**
-Polaris Maps is a general-purpose navigation and maps app for everyday drivers,
-riders and pedestrians: turn-by-turn directions, live traffic, place search, public
-transit, offline maps, and street-level imagery. The app receives no advertising or
-analytics SDKs and has no account system. The problem it solves is that mainstream
-navigation apps require a central account-bound cloud that profiles where users go;
-Polaris keeps routing, search and saved places on the device and shares traffic data
-peer-to-peer between nearby devices instead of through a company server. Target audience:
-privacy-conscious everyday users, travellers who lose signal, and people in areas where
-commercial map data is thin.
+3. Setup and access — No setup, login or sample files. Launch → onboarding asks for location and shows three privacy choices (traffic telemetry, street-level imagery, place contributions), all declinable and changeable in Settings → Privacy. Search works without location (e.g. "coffee"); select a place → Directions → Start; download a region under Regions/Offline Maps. Optional sign-ins, not required for any core feature: OpenStreetMap, only to submit map edits; Bluesky/AT Protocol, only for optional account linking.
 
-**3. Setup and access**
-No setup, login, or sample files are required.
+4. External services —
+   Map/navigation: OpenStreetMap data (Overpass, Nominatim, Photon, OSM API v0.6), Valhalla public routing servers, Overture Maps places, OpenFreeMap/EOX/NASA GIBS/USGS/ArcGIS imagery, Apple MapKit, Google Street View.
+   Transit: OpenTripPlanner and Transitous endpoints, plus MBTA, WMATA, BART, SEPTA, CTA, MARTA, Miami-Dade, TfL, IDFM, VBB and other national agency APIs.
+   Traffic: optional TomTom Traffic Flow seed (off unless a key is configured), open 511/DATEX II/NDW feeds, peer-to-peer probes over Hyperswarm/Hypercore with a Nostr relay fallback.
+   Community: Mangrove Reviews; Mapillary and Panoramax imagery (Mapillary blurs faces and plates on its servers).
+   No payment processor or AI service; the only authentication is OpenStreetMap's and Bluesky's own OAuth.
 
-- Launch → onboarding asks for location permission and shows three privacy choices
-  (traffic telemetry, street-level imagery, place contributions). All three can be
-  declined and changed later in Settings → Privacy.
-- Location permission is required for the map to centre and for guidance; everything
-  else (search, place details, offline regions, settings) works without it.
-- Search: tap the search tab and enter any place or category, e.g. "coffee".
-- Navigation: select a place → Directions → Start.
-- Offline: Settings → Offline Maps (or the Regions screen) → download a region.
-- Optional sign-ins, both not required for any core feature: OpenStreetMap (only to
-  submit map edits) and Bluesky/AT Protocol (only for optional account linking).
+5. Regional differences — Behaviour is the same everywhere; data coverage varies. Transit trip planning works where a supported OpenTripPlanner or agency endpoint covers the area (most of North America and Europe); elsewhere the transit layer shows OSM route geometry and estimated headways. Imagery depends on source coverage. Live traffic needs nearby Polaris devices or a configured open feed; otherwise the overlay is empty and ETAs are free-flow. No geo-blocking.
 
-**4. External services and platforms**
-Navigation, search and map data:
+6. Regulated industry / third-party material — Not a regulated industry; no in-app payments. Map data © OpenStreetMap contributors (ODbL) and places from Overture Maps are used under their public licences and credited on the map (© control) and in Settings → About. Street-level panoramas come from Mapillary and Panoramax under their licences; where Google Street View imagery is available it is shown with the copyright notice returned by Google's service, retrieved on demand, never cached to disk and never redistributed. CarPlay uses the approved com.apple.developer.carplay-maps entitlement.
 
-- OpenStreetMap data (© OpenStreetMap contributors, ODbL) via the Overpass API,
-  Nominatim, Photon and the OSM API v0.6 for map edits.
-- Valhalla public routing servers (valhalla1/valhalla2.openstreetmap.de) for routing.
-- Overture Maps places data (CDLA-Permissive) and an on-device SQLite index.
-- Basemaps and imagery from open/public providers: OpenFreeMap, EOX, NASA GIBS, USGS
-  National Map, state and national geoportals, ArcGIS Online, HOT/OSM imagery.
-- Apple MapKit (on iOS) for place enrichment such as phone, hours and photos.
-- Google Street View, read-only, for street-level panorama lookup.
+7. In-App Purchase — None. No purchases, subscriptions or paid content of any kind; every feature is included.
 
-Transit:
+Happy to supply anything else — another recording, or a TestFlight build on a device of your choosing.
 
-- OpenTripPlanner and Transitous endpoints, plus individual transit-agency APIs
-  (MBTA, WMATA, BART, SEPTA, CTA, MARTA, Miami-Dade, BART, TfL, IDFM, VBB and other
-  European national endpoints) for departures and trip planning.
-
-Traffic:
-
-- Optional TomTom Traffic Flow (a bounded cold-start seed only; it is off unless a key
-  is configured) and free open traffic feeds (511 / DATEX II / NDW style).
-- Peer-to-peer speed probes between nearby devices over Hyperswarm and Hypercore, with
-  a Nostr relay as fallback transport.
-
-Community content:
-
-- Mangrove Reviews (community-run, public) for place reviews.
-- Mapillary and Panoramax for street-level imagery contributed by users; Mapillary
-  performs face and licence-plate blurring on its servers.
-
-Payments, authentication providers and AI services: **none**. There is no payment
-processor, no third-party auth provider (OSM and Bluesky use their own standard OAuth),
-and no AI service.
-
-**5. Regional differences**
-The map, routing, search, traffic, incident reporting and offline regions behave the
-same in every region. Coverage of _data_ varies by provider, not by app behaviour:
-
-- Public transit trip planning is available where a supported OpenTripPlanner or agency
-  endpoint covers the area (most of North America and Europe); elsewhere the transit
-  layer shows OpenStreetMap route geometry and estimated headways, without live
-  departures.
-- Street-level and satellite imagery availability depends on the source's coverage.
-- Live traffic needs either other Polaris devices nearby or a configured open feed; with
-  neither, the traffic overlay is empty and navigation continues with free-flow ETAs.
-
-No feature is intentionally restricted to a country, and there is no geo-blocking.
-
-**6. Regulated industry / protected third-party material**
-Polaris is not in a regulated industry (no financial, medical, legal or ride-hailing
-service; no in-app payments).
-Map and place data are used under their public licences and attributed in the app:
-map data © OpenStreetMap contributors (ODbL), places from Overture Maps (CDLA-Permissive).
-Attribution is displayed on the map itself via the © control, and also in Settings → About.
-Street-level panoramas are displayed from Mapillary and Panoramax under those providers'
-public licences. Where Google Street View imagery is available, the panorama is shown with
-the copyright notice returned by Google's service; panoramas are retrieved on demand, are
-never cached to disk, and are never redistributed or resold.
-CarPlay map access is covered by the `com.apple.developer.carplay-maps` entitlement.
-
-**7. In-App Purchase**
-Not applicable. The app contains **no In-App Purchase, no subscription and no paid
-content of any kind**. Every feature is included.
-
-We are happy to provide anything else that would help — for example a second recording of
-a specific flow, or a TestFlight build on a device of your choosing.
+_Character count: 3710 / 4000 (Resolution Center limit)._
 
 ---
 
