@@ -587,88 +587,7 @@
         margin-top: 14px;
       }
 
-      /* ── features ───────────────────────────────────────────────────── */
-      .features {
-        display: grid;
-        grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
-        gap: 16px;
-      }
-
-      .card {
-        position: relative;
-        padding: 26px 24px 28px;
-        border: 1px solid var(--line);
-        border-radius: var(--radius);
-        background:
-          linear-gradient(180deg, rgba(255, 255, 255, 0.045), rgba(255, 255, 255, 0.012));
-        overflow: hidden;
-        transition:
-          border-color 0.2s ease,
-          transform 0.2s ease,
-          background 0.2s ease;
-      }
-
-      .card::before {
-        content: '';
-        position: absolute;
-        inset: 0 0 auto;
-        height: 1px;
-        background: linear-gradient(
-          90deg,
-          transparent,
-          rgba(79, 216, 234, 0.5),
-          rgba(139, 123, 255, 0.4),
-          transparent
-        );
-        opacity: 0;
-        transition: opacity 0.25s ease;
-      }
-
-      .card:hover {
-        border-color: var(--line-hi);
-        background: linear-gradient(180deg, rgba(255, 255, 255, 0.07), rgba(255, 255, 255, 0.02));
-        transform: translateY(-2px);
-      }
-
-      .card:hover::before {
-        opacity: 1;
-      }
-
-      .ico {
-        width: 40px;
-        height: 40px;
-        display: grid;
-        place-items: center;
-        border-radius: 12px;
-        border: 1px solid var(--line);
-        background: rgba(79, 216, 234, 0.09);
-        color: var(--cyan);
-        margin-bottom: 16px;
-      }
-
-      .ico svg {
-        width: 20px;
-        height: 20px;
-      }
-
-      .card:nth-child(3n + 2) .ico {
-        background: rgba(139, 123, 255, 0.12);
-        color: #a99cff;
-        border-color: rgba(139, 123, 255, 0.2);
-      }
-
-      .card:nth-child(3n + 3) .ico {
-        background: rgba(241, 122, 208, 0.1);
-        color: var(--pink);
-        border-color: rgba(241, 122, 208, 0.18);
-      }
-
-      .card p {
-        margin-top: 9px;
-        color: var(--muted);
-        font-size: 0.9375rem;
-      }
-
+      /* ── features / screenshot rail ─────────────────────────────────── */
       .extras {
         margin-top: 22px;
         padding: 22px 24px;
@@ -1139,7 +1058,6 @@
         </a>
         <nav class="nav-links" aria-label="Primary">
           <a href="#features">Features</a>
-          <a href="#screens">Screens</a>
           <a href="#how">How it works</a>
           <a href="#privacy">Privacy</a>
         </nav>
@@ -1282,7 +1200,7 @@
       </div>
 
       <!-- ── features ─────────────────────────────────────────────── -->
-      <section id="features">
+      <section class="screens" id="features">
         <div class="wrap">
           <div class="sec-head">
             <div>
@@ -1292,130 +1210,9 @@
                 data comes from open projects and the people around you.
               </p>
             </div>
-          </div>
-
-          <div class="features">
-            <article class="card" data-reveal>
-              <div class="ico">
-                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true">
-                  <path d="M12 3.2 4.4 20.3l7.6-3.4 7.6 3.4L12 3.2Z" stroke-linejoin="round" />
-                </svg>
-              </div>
-              <h3>Directions that keep up</h3>
-              <p>
-                Voice-guided turns, off-route detection, and automatic rerouting. ETAs adjust as
-                traffic changes — and a faster route is suggested before you commit to the jam.
-              </p>
-            </article>
-
-            <article class="card" data-reveal>
-              <div class="ico">
-                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true">
-                  <path d="M3.5 12a8.5 8.5 0 0 1 17 0" stroke-linecap="round" />
-                  <path d="M7 12a5 5 0 0 1 10 0" stroke-linecap="round" />
-                  <circle cx="12" cy="16.5" r="1.6" />
-                  <path d="M12 16.5v4.2" stroke-linecap="round" />
-                </svg>
-              </div>
-              <h3>Live traffic from the road</h3>
-              <p>
-                Colour-coded congestion fused from open feeds and anonymous speed probes shared by
-                nearby devices — plus accidents, closures and hazards you can report yourself.
-              </p>
-            </article>
-
-            <article class="card" data-reveal>
-              <div class="ico">
-                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true">
-                  <path d="M12 3.5v10.5" stroke-linecap="round" />
-                  <path d="m8 10 4 4 4-4" stroke-linecap="round" stroke-linejoin="round" />
-                  <path d="M4 16.5v2A2.5 2.5 0 0 0 6.5 21h11a2.5 2.5 0 0 0 2.5-2.5v-2" stroke-linecap="round" />
-                </svg>
-              </div>
-              <h3>Maps that outlive the signal</h3>
-              <p>
-                Download a region once — tiles, places, routing graphs and search indexes — and
-                keep navigating on a plane, a trail, or a dead-zone highway.
-              </p>
-            </article>
-
-            <article class="card" data-reveal>
-              <div class="ico">
-                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true">
-                  <circle cx="10.8" cy="10.8" r="6.3" />
-                  <path d="m15.5 15.5 4.3 4.3" stroke-linecap="round" />
-                </svg>
-              </div>
-              <h3>Search that answers instantly</h3>
-              <p>
-                Local indexes answer first, then open data fills in the rest. Find coffee shops open
-                now, or a place you half-remember by name, category, or what's nearby.
-              </p>
-            </article>
-
-            <article class="card" data-reveal>
-              <div class="ico">
-                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true">
-                  <rect x="5" y="3.5" width="14" height="13" rx="3.2" />
-                  <path d="M5 10.5h14" stroke-linecap="round" />
-                  <circle cx="8.6" cy="13.6" r="1" fill="currentColor" stroke="none" />
-                  <circle cx="15.4" cy="13.6" r="1" fill="currentColor" stroke="none" />
-                  <path d="m7.5 16.5-1.4 4M16.5 16.5l1.4 4" stroke-linecap="round" />
-                </svg>
-              </div>
-              <h3>Every mode, one trip</h3>
-              <p>
-                Bus, train, subway and ferry in a single itinerary, with live departures, route
-                lines on the map, and park-and-ride plans that mix driving with transit.
-              </p>
-            </article>
-
-            <article class="card" data-reveal>
-              <div class="ico">
-                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true">
-                  <rect x="2.8" y="6.5" width="18.4" height="12" rx="3" />
-                  <circle cx="12" cy="12.5" r="3.1" />
-                  <path d="M7.6 6.5 9 4h6l1.4 2.5" stroke-linejoin="round" />
-                </svg>
-              </div>
-              <h3>Look before you go</h3>
-              <p>
-                Street-level photos from Panoramax, Mapillary and Street View, or capture your own
-                as you travel — geotagged, signed on your device, and blurred for faces and plates
-                by Mapillary before publication.
-              </p>
-            </article>
-          </div>
-
-          <div class="extras" data-reveal>
-            <h3>Also in the app</h3>
-            <span class="chip">Place lists &amp; favourites</span>
-            <span class="chip">Google Maps import</span>
-            <span class="chip">iCloud sync</span>
-            <span class="chip">OpenStreetMap editing</span>
-            <span class="chip">CarPlay</span>
-            <span class="chip">Satellite, terrain &amp; 3D</span>
-            <span class="chip">Incident reporting</span>
-          </div>
-        </div>
-      </section>
-
-      <!-- ── screens ──────────────────────────────────────────────── -->
-      <section class="screens" id="screens">
-        <div class="wrap">
-          <div class="sec-head">
-            <div>
-              <h2>A real app, not a prototype</h2>
-              <p class="lede">
-                Polaris is built in the open as a native iOS app — every screen below is from the
-                shipping build.
-              </p>
-            </div>
             <p class="rail-hint" aria-hidden="true">Scroll to browse →</p>
           </div>
-        </div>
 
-        <div class="wrap">
           <div class="rail" role="region" aria-label="App screenshots" tabindex="0">
             <figure class="shot">
               <div class="phone">
@@ -1512,6 +1309,17 @@
                 <span>Street-level imagery, right on the map</span>
               </figcaption>
             </figure>
+          </div>
+
+          <div class="extras" data-reveal>
+            <h3>Also in the app</h3>
+            <span class="chip">Place lists &amp; favourites</span>
+            <span class="chip">Google Maps import</span>
+            <span class="chip">iCloud sync</span>
+            <span class="chip">OpenStreetMap editing</span>
+            <span class="chip">CarPlay</span>
+            <span class="chip">Satellite, terrain &amp; 3D</span>
+            <span class="chip">Incident reporting</span>
           </div>
         </div>
       </section>
@@ -1719,7 +1527,6 @@
             <h3>App</h3>
             <ul>
               <li><a href="#features">Features</a></li>
-              <li><a href="#screens">Screenshots</a></li>
               <li><a href="#how">How it works</a></li>
               <li><a href="https://apps.apple.com/app/id6760763483" rel="noopener">App Store</a></li>
             </ul>
