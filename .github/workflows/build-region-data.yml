@@ -292,6 +292,61 @@ jobs:
             "${{ matrix.id }}"
           echo "Geocoding DB size: $(du -h work/${{ matrix.id }}/geocoding.db | cut -f1)"
 
+      - name: Merge Overture addresses into geocoding database
+        env:
+          OVERTURE_RELEASE: '2026-12-16.0'
+        run: |
+          # Overture addresses (OpenAddresses/AddressForAll/agency data, 41
+          # countries) fill the gaps in OSM's partial US/DE/TW coverage. Merged
+          # at pack-build time into the existing `geocoding_data` table, so the
+          # app importer, schema and search path need no changes. Existing OSM
+          # rows (same number + street within ~75 m) win and are not duplicated.
+          IFS=, read -ra B <<< "${{ matrix.bbox }}"
+          WEST=${B[0]} SOUTH=${B[1]} EAST=${B[2]} NORTH=${B[3]}
+          BBOX_JOIN="a.bbox.xmin BETWEEN ${WEST} AND ${EAST} AND a.bbox.ymin BETWEEN ${SOUTH} AND ${NORTH}"
+          duckdb -c "
+            INSTALL spatial; LOAD spatial;
+            INSTALL sqlite; LOAD sqlite;
+            SET s3_region='us-west-2';
+            ATTACH 'work/${{ matrix.id }}/geocoding.db' AS geo (TYPE SQLITE);
+            CREATE TEMP TABLE existing AS
+              SELECT lower(coalesce(housenumber,'')) AS hn,
+                     lower(coalesce(street,'')) AS st, lat, lng
+              FROM geo.geocoding_data;
+            INSERT INTO geo.geocoding_data
+              (text,type,housenumber,street,city,state,postcode,country,lat,lng,region_id)
+            SELECT
+              CASE WHEN coalesce(a.postal_city,
+                     CASE WHEN len(a.address_levels) >= 2 THEN a.address_levels[-1].value END) IS NOT NULL
+                   THEN concat_ws(' ', a.number, a.street) || ', ' ||
+                        coalesce(a.postal_city,
+                          CASE WHEN len(a.address_levels) >= 2 THEN a.address_levels[-1].value END)
+                   ELSE concat_ws(' ', a.number, a.street) END,
+              'address_overture',
+              a.number, a.street,
+              coalesce(a.postal_city,
+                CASE WHEN len(a.address_levels) >= 2 THEN a.address_levels[-1].value END),
+              CASE WHEN len(a.address_levels) >= 1 THEN a.address_levels[1].value ELSE NULL END,
+              a.postcode, a.country,
+              ST_Y(a.geometry), ST_X(a.geometry),
+              '${{ matrix.id }}'
+            FROM read_parquet(
+              's3://overturemaps-us-west-2/release/${OVERTURE_RELEASE}/theme=addresses/type=address/*',
+              hive_partitioning=1
+            ) a
+            WHERE ${BBOX_JOIN}
+              AND a.number IS NOT NULL AND a.street IS NOT NULL
+              AND NOT EXISTS (
+                SELECT 1 FROM existing e
+                WHERE e.hn = lower(coalesce(a.number,''))
+                  AND e.st = lower(coalesce(a.street,''))
+                  AND abs(e.lat - ST_Y(a.geometry)) < 0.0007
+                  AND abs(e.lng - ST_X(a.geometry)) < 0.0007
+              );
+            DETACH geo;
+          "
+          echo "Geocoding DB with Overture addresses: $(du -h work/${{ matrix.id }}/geocoding.db | cut -f1)"
+
       # Scheduled connections for offline journey planning (Tier 0). Optional:
       # a region without a mapped feed ships without a timetable and the planner
       # falls through to a live source.

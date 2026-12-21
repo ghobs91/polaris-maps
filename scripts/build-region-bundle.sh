@@ -79,6 +79,55 @@ NORTH=$(echo "$BBOX_JSON" | node -pe "JSON.parse(require('fs').readFileSync('/de
 
 echo "==> Bounding box: W=$WEST S=$SOUTH E=$EAST N=$NORTH"
 
+# ── 4b. Merge Overture addresses into the geocoding SQLite ──────────────────
+# Overture addresses fill gaps in OSM's partial address coverage. Merged into
+# the existing geocoding_data schema at build time, so the app importer and
+# on-device search path work unchanged. OSM rows win on number+street within
+# ~75 m, preventing duplicates.
+echo "==> Merging Overture addresses into geocoding-data.sqlite …"
+duckdb -c "
+  INSTALL spatial; LOAD spatial;
+  INSTALL sqlite; LOAD sqlite;
+  SET s3_region='us-west-2';
+  ATTACH '${WORK_DIR}/geocoding-data.sqlite' AS geo (TYPE SQLITE);
+  CREATE TEMP TABLE existing AS
+    SELECT lower(coalesce(housenumber,'')) AS hn,
+           lower(coalesce(street,'')) AS st, lat, lng
+    FROM geo.geocoding_data;
+  INSERT INTO geo.geocoding_data
+    (text,type,housenumber,street,city,state,postcode,country,lat,lng,region_id)
+  SELECT
+    CASE WHEN coalesce(a.postal_city,
+           CASE WHEN len(a.address_levels) >= 2 THEN a.address_levels[-1].value END) IS NOT NULL
+         THEN concat_ws(' ', a.number, a.street) || ', ' ||
+              coalesce(a.postal_city,
+                CASE WHEN len(a.address_levels) >= 2 THEN a.address_levels[-1].value END)
+         ELSE concat_ws(' ', a.number, a.street) END,
+    'address_overture',
+    a.number, a.street,
+    coalesce(a.postal_city,
+      CASE WHEN len(a.address_levels) >= 2 THEN a.address_levels[-1].value END),
+    CASE WHEN len(a.address_levels) >= 1 THEN a.address_levels[1].value ELSE NULL END,
+    a.postcode, a.country,
+    ST_Y(a.geometry), ST_X(a.geometry),
+    '${REGION_ID}'
+  FROM read_parquet(
+    's3://overturemaps-us-west-2/release/${OVERTURE_RELEASE}/theme=addresses/type=address/*',
+    hive_partitioning=1
+  ) a
+  WHERE a.bbox.xmin BETWEEN ${WEST} AND ${EAST}
+    AND a.bbox.ymin BETWEEN ${SOUTH} AND ${NORTH}
+    AND a.number IS NOT NULL AND a.street IS NOT NULL
+    AND NOT EXISTS (
+      SELECT 1 FROM existing e
+      WHERE e.hn = lower(coalesce(a.number,''))
+        AND e.st = lower(coalesce(a.street,''))
+        AND abs(e.lat - ST_Y(a.geometry)) < 0.0007
+        AND abs(e.lng - ST_X(a.geometry)) < 0.0007
+    );
+  DETACH geo;
+"
+
 # ── 5. Build Overture places SQLite via DuckDB ───────────────────────────────
 echo "==> Building overture-places.sqlite with DuckDB …"
 duckdb -c "
