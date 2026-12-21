@@ -9,8 +9,9 @@
 Turn-by-turn navigation, live traffic, place search, transit, and offline maps —
 shared directly between devices instead of a corporate cloud.
 
+[<img src="netlify-deploy/assets/badges/download-on-the-app-store-white.svg" width="180" alt="Download on the App Store" />](https://apps.apple.com/app/id6760763483)
+
 [![iOS](https://img.shields.io/badge/iOS-16.4%2B-black?logo=apple&logoColor=white)](#-getting-started)
-[![Android](https://img.shields.io/badge/Android-7%2B-3DDC84?logo=android&logoColor=white)](#-getting-started)
 [![Expo SDK 57](https://img.shields.io/badge/Expo_SDK-57-4630EB?logo=expo&logoColor=white)](#tech-stack)
 [![TypeScript](https://img.shields.io/badge/TypeScript-strict-3178C6?logo=typescript&logoColor=white)](#tech-stack)
 [![License: MIT](https://img.shields.io/badge/license-MIT-6C5CE7.svg)](LICENSE)
