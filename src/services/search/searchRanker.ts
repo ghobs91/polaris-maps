@@ -9,7 +9,7 @@
  */
 
 import type { OsmPoi } from '../poi/osmFetcher';
-import { categoryToOverpassTags } from '../poi/categoryResolver';
+import { categoryToOverpassTags, extractCuisinesFromText } from '../poi/categoryResolver';
 import type { ParsedSearchQuery } from './queryParser';
 import { levenshtein, normalizeSearchText, expandTokenSynonyms } from './queryParser';
 import { parseOpenNow } from './openingHours';
@@ -224,16 +224,23 @@ export function hasKnownCategory(poi: OsmPoi): boolean {
  * Membership is a yes/no answer — the name of the venue never enters into it.
  * A funeral home is not a hotel because it has "home" in its name.
  */
+function hasCuisineHint(poi: OsmPoi, cuisine: string): boolean {
+  const clues = [poi.tags['cuisine'] ?? '', poi.subtype ?? '', poi.name ?? ''];
+  return clues.some((clue) => {
+    const normalized = clue.toLowerCase();
+    if (normalized.includes(cuisine)) return true;
+    if (normalized.includes(cuisine.replace(/_/g, ' '))) return true;
+    return extractCuisinesFromText(normalized).includes(cuisine);
+  });
+}
+
 export function poiMatchesQueryCategory(poi: OsmPoi, parsed: ParsedSearchQuery): boolean {
   const subtypeRaw = (poi.subtype ?? '').toLowerCase();
   const subtype = subtypeRaw.replace(/_/g, '');
   const type = (poi.type ?? '').toLowerCase();
 
   if (parsed.cuisineHint) {
-    const cuisine = parsed.cuisineHint.toLowerCase();
-    if ((poi.tags['cuisine'] ?? '').toLowerCase().includes(cuisine)) return true;
-    if (subtype.includes(cuisine)) return true;
-    if (poi.name.toLowerCase().includes(cuisine)) return true;
+    return hasCuisineHint(poi, parsed.cuisineHint.toLowerCase());
   }
 
   if (!parsed.categories?.length) return false;

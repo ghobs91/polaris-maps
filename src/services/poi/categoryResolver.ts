@@ -293,8 +293,12 @@ const CUISINE_KEYWORDS: Record<string, string> = {
   barbecue: 'bbq',
   sushi: 'sushi',
   pizza: 'pizza',
+  pizzeria: 'pizza',
+  pizzerias: 'pizza',
   burger: 'burger',
   burgers: 'burger',
+  hamburger: 'burger',
+  hamburgers: 'burger',
   noodles: 'noodles',
   dumplings: 'chinese',
   'dim sum': 'chinese',
@@ -303,16 +307,30 @@ const CUISINE_KEYWORDS: Record<string, string> = {
   steak: 'steak',
 };
 
+const normalizeCuisineText = (text: string): string =>
+  text.toLowerCase().replace(/[_-]+/g, ' ').replace(/\s+/g, ' ').trim();
+
+/**
+ * Extract every known cuisine mentioned in a piece of text (name, taxonomy
+ * label, or OSM tag). Taxonomy labels are snake_case (`pizza_restaurant`),
+ * so underscores are normalized before matching.
+ */
+export function extractCuisinesFromText(text: string): string[] {
+  const normalized = normalizeCuisineText(text);
+  if (!normalized) return [];
+
+  const cuisines = new Set<string>();
+  for (const [keyword, cuisine] of Object.entries(CUISINE_KEYWORDS)) {
+    if (normalized.includes(normalizeCuisineText(keyword))) cuisines.add(cuisine);
+  }
+  return Array.from(cuisines);
+}
+
 /**
  * Extract a cuisine hint from a search query, or null if not cuisine-specific.
  */
 export function extractCuisineHint(query: string): string | null {
-  const normalized = query.trim().toLowerCase();
-  // Check multi-word keys first (e.g. "middle eastern")
-  for (const [keyword, cuisine] of Object.entries(CUISINE_KEYWORDS)) {
-    if (normalized.includes(keyword)) return cuisine;
-  }
-  return null;
+  return extractCuisinesFromText(query)[0] ?? null;
 }
 
 // Words that indicate search intent/modifiers rather than place name content.

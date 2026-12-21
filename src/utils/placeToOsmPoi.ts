@@ -1,6 +1,31 @@
 import type { OsmPoi } from '../services/poi/osmFetcher';
 import type { Place } from '../models/poi';
 import type { SavedPlace } from '../models/placeList';
+import { extractCuisinesFromText } from '../services/poi/categoryResolver';
+
+/**
+ * Derive OSM-style cuisine tags from Overture's taxonomy labels so cuisine
+ * searches (e.g. "pizza") can recognize places like "Calda Pizzeria" whose
+ * display-category mapping is just `restaurant`.
+ */
+function addTaxonomyCuisines(place: Place, tags: Record<string, string>): void {
+  const taxonomy = place.taxonomy;
+  if (!taxonomy) return;
+
+  const cuisines = new Set<string>();
+  const labels = [
+    taxonomy.primary,
+    taxonomy.basicCategory,
+    ...(taxonomy.alternates ?? []),
+    ...(taxonomy.hierarchy ?? []),
+  ];
+  for (const label of labels) {
+    if (!label) continue;
+    for (const cuisine of extractCuisinesFromText(label)) cuisines.add(cuisine);
+  }
+
+  if (cuisines.size > 0) tags['cuisine'] = Array.from(cuisines).join(';');
+}
 
 /**
  * Category → OSM tag type/subtype mapping for rendering in POILayer.
@@ -105,6 +130,7 @@ export function placeToOsmPoi(place: Place): OsmPoi {
   if (place.addressCity) tags['addr:city'] = place.addressCity;
   if (place.addressState) tags['addr:state'] = place.addressState;
   if (place.addressPostcode) tags['addr:postcode'] = place.addressPostcode;
+  addTaxonomyCuisines(place, tags);
 
   // Use a hash of the UUID as a numeric ID (negative to avoid OSM collision)
   let hash = 0;
@@ -163,6 +189,7 @@ export function placeToOsmTags(place: Place): Record<string, string> {
   if (place.addressState) tags['addr:state'] = place.addressState;
   if (place.addressPostcode) tags['addr:postcode'] = place.addressPostcode;
   if (place.addressCountry) tags['addr:country'] = place.addressCountry;
+  addTaxonomyCuisines(place, tags);
 
   return tags;
 }

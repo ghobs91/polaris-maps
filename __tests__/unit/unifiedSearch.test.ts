@@ -156,6 +156,54 @@ describe('unifiedSearch', () => {
     expect(results.some((r) => r.name === 'Starbucks')).toBe(true);
   });
 
+  it('keeps only pizza matches for a cuisine search despite FTS restaurant fanout', async () => {
+    (poiService.searchPlacesFts as jest.Mock).mockResolvedValue([
+      makePlace({
+        name: 'Calda Pizzeria',
+        uuid: 'p-calda',
+        category: 'restaurant',
+        taxonomy: { primary: 'pizza_restaurant', hierarchy: ['pizza_restaurant', 'restaurant'] },
+      }),
+      makePlace({
+        name: 'Center Lane Pizza',
+        uuid: 'p-center-lane',
+        category: 'restaurant',
+        taxonomy: { primary: 'pizza_restaurant' },
+      }),
+      makePlace({
+        name: 'Joes Grill',
+        uuid: 'p-joes-grill',
+        category: 'restaurant',
+        taxonomy: { primary: 'american_restaurant', hierarchy: ['restaurant'] },
+      }),
+    ]);
+
+    (categorySearchService.searchByCategory as jest.Mock).mockResolvedValue({
+      pois: [
+        makeOsmPoi('Planet Tubes'),
+        {
+          id: 902,
+          lat: 40.749,
+          lng: -73.984,
+          name: 'Spice Village',
+          type: 'amenity',
+          subtype: 'restaurant',
+          tags: { name: 'Spice Village', amenity: 'restaurant' },
+        },
+      ],
+      source: 'overpass',
+    });
+
+    const results = await unifiedSearch('pizza', defaultOpts);
+    const names = results.map((r) => r.name);
+
+    expect(names).toContain('Calda Pizzeria');
+    expect(names).toContain('Center Lane Pizza');
+    expect(names).not.toContain('Joes Grill');
+    expect(names).not.toContain('Planet Tubes');
+    expect(names).not.toContain('Spice Village');
+  });
+
   it('returns category search results for known categories', async () => {
     const poi = makeOsmPoi('Java House');
     (categorySearchService.searchByCategory as jest.Mock).mockResolvedValue({

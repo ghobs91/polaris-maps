@@ -115,4 +115,17 @@ describe('placeToOsmPoi', () => {
     );
     expect(poi.tags['polaris:yelp']).toBe('https://www.yelp.com/biz/foo-bar');
   });
+
+  it('derives cuisine tags from Overture taxonomy labels', () => {
+    const place = makePlace({
+      category: 'restaurant',
+      taxonomy: {
+        primary: 'pizza_restaurant',
+        hierarchy: ['pizza_restaurant', 'italian_restaurant', 'restaurant'],
+      },
+    });
+
+    expect(placeToOsmPoi(place).tags['cuisine']).toBe('pizza;italian');
+    expect(placeToOsmTags(place)['cuisine']).toBe('pizza;italian');
+  });
 });

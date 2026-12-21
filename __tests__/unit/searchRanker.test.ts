@@ -96,6 +96,23 @@ describe('scoreAndRank', () => {
     expect(results[0].poi.name).toBe('Joes Pizza');
   });
 
+  it('does not treat every restaurant as a pizza result', () => {
+    const parsed = parseSearchQuery('pizza');
+    const genericRestaurant = makePoi({
+      name: 'Joes Grill',
+      tags: { name: 'Joes Grill', amenity: 'restaurant' },
+      subtype: 'restaurant',
+    });
+    const pizzeriaName = makePoi({
+      name: 'Calda Pizzeria',
+      tags: { name: 'Calda Pizzeria', amenity: 'restaurant', 'polaris:fts': '1' },
+      subtype: 'restaurant',
+    });
+
+    expect(poiMatchesQueryCategory(genericRestaurant, parsed)).toBe(false);
+    expect(poiMatchesQueryCategory(pizzeriaName, parsed)).toBe(true);
+  });
+
   it('gives brand-tagged POIs a popularity boost', () => {
     const branded = makePoi({
       name: 'Starbucks',

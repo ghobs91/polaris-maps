@@ -1066,10 +1066,13 @@ function assembleSearchResults(input: AssembleInput): AssembledSearch {
   // below the airports). Name/brand/address queries are untouched — there the
   // candidate *is* the answer, and proximity is a legitimate tie-break.
   if ((parsed.categories?.length || parsed.cuisineHint) && !addressQuery) {
-    scored = scored.filter(
-      (result) =>
-        poiMatchesQueryCategory(result.poi, parsed) || textMatchScore(result.poi, parsed) > 0,
-    );
+    scored = scored.filter((result) => {
+      // A cuisine hint must be satisfied by actual cuisine evidence. Letting
+      // the generic category fallback or an FTS "restaurant" hit through
+      // makes every restaurant match "pizza" (and inflates map clusters).
+      if (parsed.cuisineHint) return poiMatchesQueryCategory(result.poi, parsed);
+      return poiMatchesQueryCategory(result.poi, parsed) || textMatchScore(result.poi, parsed) > 0;
+    });
   }
 
   if (userLocation && !addressQuery && proximityAnchor !== 'viewport') {
