@@ -80,7 +80,13 @@ export async function syncOsmWebsiteFromRedirect(
     if (isOsmNodePoi(poi)) {
       nodeId = poi.id;
     } else {
-      const match = await findOsmPlaceMatch(poi.lat, poi.lng, poi.name, poi.tags);
+      const match = await findOsmPlaceMatch(
+        poi.lat,
+        poi.lng,
+        poi.name,
+        poi.tags,
+        poi.tags['polaris:uuid'] || undefined,
+      );
       if (match?.type === 'node') nodeId = match.id;
     }
   } catch {

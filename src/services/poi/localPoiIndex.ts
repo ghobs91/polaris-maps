@@ -314,6 +314,50 @@ export function buildLocalPoiQuery(query: LocalPoiQuery): BuiltPoiQuery {
   return { sql, params };
 }
 
+/** Hard cap for candidate fan-out queries (match checks scan a whole radius). */
+export const LOCAL_POI_CANDIDATE_LIMIT_MAX = 1000;
+
+/** Build SQL for every indexed feature inside a box, nearest first. Pure. */
+export function buildLocalPoiCandidatesQuery(
+  bounds: GeoBounds,
+  limit = LOCAL_POI_CANDIDATE_LIMIT_MAX,
+): BuiltPoiQuery {
+  const center = centerOf(bounds);
+  const clamped = Math.max(1, Math.min(Math.trunc(limit), LOCAL_POI_CANDIDATE_LIMIT_MAX));
+  return {
+    sql: [
+      'SELECT p.osm_type, p.osm_id, p.lat, p.lng, p.primary_key, p.subtype, p.name, p.tags_json',
+      'FROM osm_pois p',
+      'WHERE p.lat BETWEEN ? AND ? AND p.lng BETWEEN ? AND ?',
+      'ORDER BY (p.lat - ?) * (p.lat - ?) + (p.lng - ?) * (p.lng - ?)',
+      'LIMIT ?',
+    ].join('\n'),
+    params: [
+      bounds.south,
+      bounds.north,
+      bounds.west,
+      bounds.east,
+      center.lat,
+      center.lat,
+      center.lng,
+      center.lng,
+      clamped,
+    ],
+  };
+}
+
+/** A local-index feature with its OSM element type preserved. */
+export interface LocalPoiCandidate {
+  osmType: 'node' | 'way' | 'relation';
+  id: number;
+  lat: number;
+  lng: number;
+  primaryKey: string;
+  subtype: string;
+  name: string;
+  tags: Record<string, string>;
+}
+
 /** Single-row upsert shared by the edit path and the row-wise pack import. */
 const POI_UPSERT_SQL = `
   INSERT INTO osm_pois
@@ -348,14 +392,18 @@ interface PoiRow {
   tags_json: string;
 }
 
-function rowToPoi(row: PoiRow): OsmPoi {
+function parseTags(tagsJson: string): Record<string, string> {
   let tags: Record<string, string> = {};
   try {
-    const parsed: unknown = JSON.parse(row.tags_json);
+    const parsed: unknown = JSON.parse(tagsJson);
     if (parsed && typeof parsed === 'object') tags = parsed as Record<string, string>;
   } catch {
     // Corrupt row: keep the geometry, drop the tags.
   }
+  return tags;
+}
+
+function rowToPoi(row: PoiRow): OsmPoi {
   return {
     id: row.osm_id,
     lat: row.lat,
@@ -363,7 +411,22 @@ function rowToPoi(row: PoiRow): OsmPoi {
     name: row.name,
     type: row.primary_key,
     subtype: row.subtype,
-    tags,
+    tags: parseTags(row.tags_json),
+  };
+}
+
+function rowToCandidate(row: PoiRow): LocalPoiCandidate {
+  const osmType =
+    row.osm_type === 'way' ? 'way' : row.osm_type === 'relation' ? 'relation' : 'node';
+  return {
+    osmType,
+    id: row.osm_id,
+    lat: row.lat,
+    lng: row.lng,
+    primaryKey: row.primary_key,
+    subtype: row.subtype,
+    name: row.name,
+    tags: parseTags(row.tags_json),
   };
 }
 
@@ -399,6 +462,22 @@ export async function queryLocalPois(query: LocalPoiQuery): Promise<OsmPoi[]> {
   const built = buildLocalPoiQuery(query);
   const rows = await db.getAllAsync<PoiRow>(built.sql, built.params);
   return rows.map(rowToPoi);
+}
+
+/**
+ * Every indexed feature inside a box, nearest first, with its OSM element type.
+ * Used by the OSM existence/edit match check to answer offline; callers must
+ * first verify coverage with {@link hasLocalPoiCoverage}.
+ */
+export async function queryLocalPoiCandidates(
+  bounds: GeoBounds,
+  limit = LOCAL_POI_CANDIDATE_LIMIT_MAX,
+): Promise<LocalPoiCandidate[]> {
+  await ensureLocalPoiSchema();
+  const db = await getDatabase();
+  const built = buildLocalPoiCandidatesQuery(bounds, limit);
+  const rows = await db.getAllAsync<PoiRow>(built.sql, built.params);
+  return rows.map(rowToCandidate);
 }
 
 /** True when an imported region covers the whole box. */

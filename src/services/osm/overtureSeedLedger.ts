@@ -7,8 +7,6 @@
  * GERS id), we never submit it again — across selections, screens, sessions and
  * restarts, and even while offline.
  */
-import { storage } from '../storage/mmkv';
-
 const LEDGER_KEY = 'osm_overture_seed_ledger';
 const LEDGER_MAX_ENTRIES = 2000;
 
@@ -21,9 +19,23 @@ interface LedgerEntry {
 
 type Ledger = Record<string, LedgerEntry>;
 
+/**
+ * Load MMKV lazily so importing the ledger does not construct native storage in
+ * environments without it (unit tests, web, Node verification).
+ */
+function mmkv(): {
+  getString(key: string): string | undefined;
+  set(key: string, value: string): void;
+  delete(key: string): void;
+} {
+  // eslint-disable-next-line @typescript-eslint/no-require-imports
+  const { storage } = require('../storage/mmkv') as typeof import('../storage/mmkv');
+  return storage;
+}
+
 function load(): Ledger {
   try {
-    const raw = storage.getString(LEDGER_KEY);
+    const raw = mmkv().getString(LEDGER_KEY);
     if (!raw) return {};
     const parsed = JSON.parse(raw) as Ledger;
     return parsed && typeof parsed === 'object' ? parsed : {};
@@ -34,7 +46,7 @@ function load(): Ledger {
 
 function save(ledger: Ledger): void {
   try {
-    storage.set(LEDGER_KEY, JSON.stringify(ledger));
+    mmkv().set(LEDGER_KEY, JSON.stringify(ledger));
   } catch {
     /* persistence is best-effort */
   }
@@ -44,6 +56,14 @@ function save(ledger: Ledger): void {
 export function hasSeededOverturePlace(overtureId: string): boolean {
   if (!overtureId) return false;
   return Object.prototype.hasOwnProperty.call(load(), overtureId);
+}
+
+/** The OSM node id we created for an Overture place, when known. */
+export function getSeededOsmNodeForOverturePlace(overtureId: string): number | null {
+  if (!overtureId) return null;
+  const entry = load()[overtureId];
+  if (!entry || typeof entry.nodeId !== 'number' || entry.nodeId <= 0) return null;
+  return entry.nodeId;
 }
 
 /** Record that an Overture place was submitted, so we never resubmit it. */
@@ -65,7 +85,7 @@ export function recordSeededOverturePlace(overtureId: string, nodeId?: number): 
 /** Clear the ledger (exposed for tests). */
 export function clearSeedLedger(): void {
   try {
-    storage.delete(LEDGER_KEY);
+    mmkv().delete(LEDGER_KEY);
   } catch {
     /* ignore */
   }

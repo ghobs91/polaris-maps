@@ -12,6 +12,34 @@ import {
   __resetOverpassPolicyForTests,
   __setOverpassMinIntervalMsForTests,
 } from '../../src/services/overpassClient';
+import * as localPoiIndex from '../../src/services/poi/localPoiIndex';
+import {
+  clearSeedLedger,
+  recordSeededOverturePlace,
+} from '../../src/services/osm/overtureSeedLedger';
+
+jest.mock('../../src/services/poi/localPoiIndex', () => ({
+  hasLocalPoiCoverage: jest.fn().mockResolvedValue(false),
+  hasLocalPoiShapeCoverage: jest.fn().mockResolvedValue(false),
+  queryLocalPoiCandidates: jest.fn().mockResolvedValue([]),
+  queryLocalPois: jest.fn().mockResolvedValue([]),
+}));
+
+jest.mock('react-native-mmkv', () => {
+  const store = new Map<string, string>();
+  return {
+    MMKV: jest.fn().mockImplementation(() => ({
+      getString: (key: string) => store.get(key),
+      set: (key: string, value: string) => {
+        store.set(key, value);
+      },
+      getNumber: () => undefined,
+      delete: (key: string) => {
+        store.delete(key);
+      },
+    })),
+  };
+});
 
 // ---------------------------------------------------------------------------
 // Helpers
@@ -549,6 +577,133 @@ describe('findOsmPlaceMatch', () => {
     expect(await findOsmPlaceMatch(LAT, LNG, 'Starbucks', { amenity: 'cafe' })).toEqual({
       type: 'node',
       id: 42,
+    });
+    expect(mockFetch).not.toHaveBeenCalled();
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Local-first match resolution (Tier 0 POI index + seed ledger)
+// ---------------------------------------------------------------------------
+
+describe('local-first match resolution', () => {
+  const LAT = 40.748;
+  const LNG = -73.985;
+
+  let coverageSpy: jest.SpyInstance;
+  let candidatesSpy: jest.SpyInstance;
+  let shapeSpy: jest.SpyInstance;
+
+  function localCandidate(
+    osmType: 'node' | 'way',
+    id: number,
+    name: string,
+    tags: Record<string, string>,
+  ) {
+    return {
+      osmType,
+      id,
+      lat: LAT,
+      lng: LNG,
+      primaryKey: 'amenity',
+      subtype: 'cafe',
+      name,
+      tags: { name, ...tags },
+    };
+  }
+
+  beforeEach(() => {
+    clearExistenceCache();
+    clearPlaceMatchCache();
+    clearSeedLedger();
+    mockFetch.mockReset();
+    coverageSpy = jest.spyOn(localPoiIndex, 'hasLocalPoiCoverage').mockResolvedValue(false);
+    candidatesSpy = jest.spyOn(localPoiIndex, 'queryLocalPoiCandidates').mockResolvedValue([]);
+    shapeSpy = jest.spyOn(localPoiIndex, 'hasLocalPoiShapeCoverage').mockResolvedValue(false);
+  });
+
+  afterEach(() => {
+    jest.restoreAllMocks();
+    clearSeedLedger();
+  });
+
+  it('answers a covered match from the local index without Overpass', async () => {
+    coverageSpy.mockResolvedValue(true);
+    candidatesSpy.mockResolvedValue([localCandidate('way', 77, 'Starbucks', { amenity: 'cafe' })]);
+
+    expect(await checkPoiExistsInOsm(LAT, LNG, 'Starbucks', { amenity: 'cafe' })).toBe(true);
+    expect(mockFetch).not.toHaveBeenCalled();
+  });
+
+  it('treats a shape-covered empty result as a definitive no-match offline', async () => {
+    coverageSpy.mockResolvedValue(true);
+    shapeSpy.mockResolvedValue(true);
+
+    expect(await checkPoiExistsInOsm(LAT, LNG, 'Starbucks', { amenity: 'cafe' })).toBe(false);
+    expect(mockFetch).not.toHaveBeenCalled();
+    expect(shapeSpy).toHaveBeenCalledWith(
+      expect.any(Object),
+      [{ key: 'amenity', value: 'cafe' }],
+      true,
+    );
+  });
+
+  it('falls back to Overpass when the region does not cover the radius', async () => {
+    mockFetch.mockResolvedValue({
+      ok: true,
+      json: async () =>
+        makeOverpassResponse([
+          {
+            type: 'node',
+            id: 5,
+            lat: LAT,
+            lon: LNG,
+            tags: { name: 'Starbucks', amenity: 'cafe' },
+          },
+        ]),
+    });
+
+    expect(await checkPoiExistsInOsm(LAT, LNG, 'Starbucks', { amenity: 'cafe' })).toBe(true);
+    expect(mockFetch).toHaveBeenCalledTimes(1);
+  });
+
+  it('falls back to Overpass when local index access fails', async () => {
+    coverageSpy.mockRejectedValue(new Error('no database'));
+    mockFetch.mockResolvedValue({
+      ok: true,
+      json: async () =>
+        makeOverpassResponse([
+          {
+            type: 'node',
+            id: 5,
+            lat: LAT,
+            lon: LNG,
+            tags: { name: 'Starbucks', amenity: 'cafe' },
+          },
+        ]),
+    });
+
+    expect(await checkPoiExistsInOsm(LAT, LNG, 'Starbucks', { amenity: 'cafe' })).toBe(true);
+    expect(mockFetch).toHaveBeenCalledTimes(1);
+  });
+
+  it('resolves local way matches with their element type', async () => {
+    coverageSpy.mockResolvedValue(true);
+    candidatesSpy.mockResolvedValue([localCandidate('way', 99, 'Starbucks', { amenity: 'cafe' })]);
+
+    expect(await findOsmPlaceMatch(LAT, LNG, 'Starbucks', { amenity: 'cafe' })).toEqual({
+      type: 'way',
+      id: 99,
+    });
+    expect(mockFetch).not.toHaveBeenCalled();
+  });
+
+  it('answers from the seed ledger for an Overture place this device created', async () => {
+    recordSeededOverturePlace('ov-42', 321);
+
+    expect(await findOsmPlaceMatch(LAT, LNG, 'Starbucks', { amenity: 'cafe' }, 'ov-42')).toEqual({
+      type: 'node',
+      id: 321,
     });
     expect(mockFetch).not.toHaveBeenCalled();
   });

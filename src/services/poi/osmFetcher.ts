@@ -1,10 +1,17 @@
 import { overpassFetch } from '../overpassClient';
 import { logDiagnostic } from '../diagnostics/diagnosticsLog';
-import { hasLocalPoiCoverage, queryLocalPois, type PoiKeyFilter } from './localPoiIndex';
+import {
+  hasLocalPoiCoverage,
+  hasLocalPoiShapeCoverage,
+  queryLocalPoiCandidates,
+  queryLocalPois,
+  type PoiKeyFilter,
+} from './localPoiIndex';
 import { ensureShardCoverage, hasShardCoverage } from './shardedPoiSource';
 import { queryPeersForPois } from './peerPoiQuery';
 import { throwIfAborted, withTimeout } from '../search/abortUtils';
 import { buildOverpassNameRegex, normalizeOsmName } from '../../utils/osmNameMatch';
+import { getSeededOsmNodeForOverturePlace } from '../osm/overtureSeedLedger';
 import {
   classifyOsmMatch,
   derivePrimaryTag,
@@ -549,10 +556,65 @@ function parseOverpassCandidates(elements: unknown[]): OsmCandidate[] {
   return candidates;
 }
 
+const METERS_PER_DEGREE_LAT = 111_320;
+
+/** Bounds covering `radiusMeters` around a point (clamped near the poles). */
+function boundsAroundPoint(lat: number, lng: number, radiusMeters: number): Bounds {
+  const dLat = radiusMeters / METERS_PER_DEGREE_LAT;
+  const dLng = dLat / Math.max(0.05, Math.cos((lat * Math.PI) / 180));
+  return {
+    south: lat - dLat,
+    west: lng - dLng,
+    north: lat + dLat,
+    east: lng + dLng,
+  };
+}
+
+/**
+ * Answer a match query from the on-device POI index when the imported region
+ * covers the search radius. `definitive` is true when the pack indexes every
+ * shape needed to conclude "no match" without a network request.
+ */
+async function queryLocalOsmMatches(
+  lat: number,
+  lng: number,
+  name: string,
+  tags: Record<string, string>,
+): Promise<{ matches: OsmCandidate[]; definitive: boolean }> {
+  const bounds = boundsAroundPoint(lat, lng, matchRadiusMeters(tags));
+  if (!(await hasLocalPoiCoverage(bounds))) return { matches: [], definitive: false };
+
+  const target = { name, lat, lng, tags };
+  const matches = (await queryLocalPoiCandidates(bounds))
+    .map((candidate) => ({
+      type: candidate.osmType,
+      id: candidate.id,
+      lat: candidate.lat,
+      lng: candidate.lng,
+      tags: candidate.tags,
+    }))
+    .filter((candidate) => classifyOsmMatch(target, candidate).match);
+
+  if (matches.length > 0) return { matches, definitive: true };
+
+  const primary = derivePrimaryTag(tags);
+  if (!primary) return { matches: [], definitive: false };
+  const covered = await hasLocalPoiShapeCoverage(
+    bounds,
+    [{ key: primary.type, value: primary.value }],
+    true,
+  );
+  return { matches: [], definitive: covered };
+}
+
 /**
  * Overpass name/brand/operator search near a point, scored locally against the
  * place. Shared by the pre-submission existence check and the edit resolver so
  * both apply exactly the same matching rules.
+ *
+ * Local-first: when an imported region covers the search radius, the on-device
+ * POI index answers the query. A proven "no match" shape also suppresses the
+ * Overpass call; any local failure falls back to Overpass unchanged.
  */
 async function queryOsmMatches(
   lat: number,
@@ -562,6 +624,14 @@ async function queryOsmMatches(
 ): Promise<OsmCandidate[]> {
   const regex = buildOverpassNameRegex(name);
   if (!regex) return [];
+
+  try {
+    const local = await queryLocalOsmMatches(lat, lng, name, tags);
+    if (local.matches.length > 0) return local.matches;
+    if (local.definitive) return [];
+  } catch {
+    // No local index/database (test env, first launch): use Overpass.
+  }
 
   const radius = matchRadiusMeters(tags);
   const clauses = EXISTS_NAME_QUERY_KEYS.map(
@@ -651,6 +721,9 @@ const placeMatchCache = new Map<string, { value: OsmPlaceMatch | null; expiresAt
  * reported so callers can distinguish "already mapped, but not editable here"
  * from "not mapped at all".
  *
+ * @param overtureId Optional Overture GERS id. When this device already seeded
+ *   an OSM node for that place, the ledger answers directly — no network query
+ *   is made and the result is the node we created.
  * @returns the matched element, or null when nothing matches confidently.
  * @throws on Overpass API errors.
  */
@@ -659,9 +732,15 @@ export async function findOsmPlaceMatch(
   lng: number,
   name: string,
   tags: Record<string, string> = {},
+  overtureId?: string,
 ): Promise<OsmPlaceMatch | null> {
   const trimmed = name.trim();
   if (!trimmed) return null;
+
+  if (overtureId) {
+    const seededNode = getSeededOsmNodeForOverturePlace(overtureId);
+    if (seededNode !== null) return { type: 'node', id: seededNode };
+  }
 
   const cacheKey = existsCacheKey(lat, lng, trimmed, tags);
   const cached = placeMatchCache.get(cacheKey);

@@ -18,6 +18,7 @@ jest.mock('../../src/services/database/init', () => ({ getDatabase: jest.fn() })
 import {
   LOCAL_POI_SCHEMA_SQL,
   PACK_POI_SCHEMA_SQL,
+  buildLocalPoiCandidatesQuery,
   buildLocalPoiQuery,
   buildPoiCoverageQuery,
   buildPoiShapeCoverageQuery,
@@ -177,6 +178,30 @@ describe('local POI index queries', () => {
   it('matches any POI when no key filter is given', () => {
     const all = names(db, { south: -90, west: -180, north: 90, east: 180 });
     expect(all).toHaveLength(FIXTURES.length);
+  });
+
+  it('returns every indexed feature in the box with its OSM element type', () => {
+    const { sql, params } = buildLocalPoiCandidatesQuery(NYC);
+    const rows = db.prepare(sql).all(...params) as Array<{
+      osm_type: string;
+      osm_id: number;
+      name: string;
+    }>;
+    expect(rows).toHaveLength(3);
+    expect(rows.map((r) => [r.osm_type, r.osm_id, r.name])).toContainEqual([
+      'way',
+      3,
+      'Dominique Ansel Bakery',
+    ]);
+    expect(rows.some((r) => r.name === 'Shell')).toBe(false);
+  });
+
+  it('honours and clamps the candidate limit', () => {
+    const limited = buildLocalPoiCandidatesQuery(NYC, 1);
+    expect(db.prepare(limited.sql).all(...limited.params)).toHaveLength(1);
+
+    const clamped = buildLocalPoiCandidatesQuery(NYC, 99_999);
+    expect(clamped.params[clamped.params.length - 1]).toBe(1000);
   });
 });
 

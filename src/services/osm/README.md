@@ -13,13 +13,13 @@ The OSM editing service enables users to directly contribute edits to OpenStreet
 
 ## Files
 
-| File                        | Description                                                                                                                                                                                            |
-| --------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `osmAuthService.ts`         | OSM OAuth 2.0 authentication using Authorization Code + PKCE flow via expo-web-browser. Requests `read_prefs write_api`; tokens stored in `expo-secure-store`, validated for `allow_write_api`.        |
-| `osmEditService.ts`         | OSM API v0.6 editing client — fetches current node state, creates changesets, updates elements, creates nodes (`createOsmNode`, `submitOsmNodeCreate`), and closes changesets using Bearer token auth. |
-| `overtureSeedLedger.ts`     | Persistent (2000-entry MMKV, key `osm_overture_seed_ledger`) ledger of seeded Overture place ids to prevent duplicates.                                                                                |
-| `placeSeedService.ts`       | Opt-in Overture→OSM node seeding with duplicate protection, changeset comments, and fail-closed handling for unverified changes; uses `submitOsmNodeCreate`.                                           |
-| `websiteRedirectService.ts` | Syncs stale OSM `website`/`contact:website` tags after cross-host redirects.                                                                                                                           |
+| File                        | Description                                                                                                                                                                                                                                                     |
+| --------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `osmAuthService.ts`         | OSM OAuth 2.0 authentication using Authorization Code + PKCE flow via expo-web-browser. Requests `read_prefs write_api`; tokens stored in `expo-secure-store`, validated for `allow_write_api`.                                                                 |
+| `osmEditService.ts`         | OSM API v0.6 editing client — fetches current node state, creates changesets, updates elements, creates nodes (`createOsmNode`, `submitOsmNodeCreate`), and closes changesets using Bearer token auth.                                                          |
+| `overtureSeedLedger.ts`     | Persistent (2000-entry MMKV, key `osm_overture_seed_ledger`) ledger of seeded Overture place ids to prevent duplicates; `getSeededOsmNodeForOverturePlace` returns the OSM node id so `findOsmPlaceMatch` can resolve a seeded place without querying Overpass. |
+| `placeSeedService.ts`       | Opt-in Overture→OSM node seeding with duplicate protection, changeset comments, and fail-closed handling for unverified changes; uses `submitOsmNodeCreate`.                                                                                                    |
+| `websiteRedirectService.ts` | Syncs stale OSM `website`/`contact:website` tags after cross-host redirects.                                                                                                                                                                                    |
 
 ## Edit Flow
 

@@ -206,6 +206,12 @@ fails otherwise, because the alternative failure is a silently empty field.
 - `buildLocalPoiQuery` is pure and covered by
   `__tests__/unit/localPoiIndex.test.ts` against real SQLite, including the
   `json_extract` path quoting for keys like `addr:street` and `fuel:diesel`.
+- The OSM existence/edit match path (`queryOsmMatches` in `osmFetcher.ts`) is
+  local-first too: it scans `queryLocalPoiCandidates` for the match radius, and
+  when `hasLocalPoiShapeCoverage` proves the primary tag shape is indexed, an
+  empty scan is final with no Overpass request. The seed ledger
+  (`overtureSeedLedger.getSeededOsmNodeForOverturePlace`) short-circuits matches
+  for Overture places this device already submitted.
 - Any index failure (missing table, schema race, test environment) returns
   `null`/`false` and the caller falls back to the network, so a broken index can
   never make search worse than Overpass.

@@ -1141,7 +1141,13 @@ export function POIInfoCard() {
       const uuid = target.tags['polaris:uuid'];
       const place = uuid ? await getPlaceById(uuid).catch(() => null) : null;
       const tags = place ? placeToOsmTags(place) : osmTagsFromPoi(target);
-      const match = await findOsmPlaceMatch(target.lat, target.lng, target.name, tags);
+      const match = await findOsmPlaceMatch(
+        target.lat,
+        target.lng,
+        target.name,
+        tags,
+        uuid || undefined,
+      );
       const action = resolveOsmEditAction(match, target.tags['polaris:source'] === 'overture');
 
       if (action.kind === 'edit') {
