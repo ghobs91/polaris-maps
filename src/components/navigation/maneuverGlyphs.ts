@@ -11,6 +11,7 @@
  * dated next to the card's other type.
  */
 import type { LaneDirection, ManeuverType } from '../../models/route';
+import type { DrivingSide } from '../../models/drivingSide';
 
 export interface Glyph {
   /** MaterialCommunityIcons glyph name. */
@@ -51,8 +52,19 @@ const MANEUVER_GLYPHS: Record<ManeuverType, Glyph> = {
  * router sends that this build does not know (the union is compile-time only,
  * and Valhalla's leg could still carry something new).
  */
-export function maneuverGlyph(type: ManeuverType | undefined | null): Glyph {
-  return (type && MANEUVER_GLYPHS[type]) || MANEUVER_GLYPHS.continue;
+export function maneuverGlyph(
+  type: ManeuverType | undefined | null,
+  options?: { drivingSide?: DrivingSide | null },
+): Glyph {
+  const glyph = (type && MANEUVER_GLYPHS[type]) || MANEUVER_GLYPHS.continue;
+  if (options?.drivingSide !== 'left') return glyph;
+  // Left-hand traffic: U-turns hook the other way and roundabouts run
+  // anticlockwise (Overture divisions norms.driving_side).
+  if (type === 'u_turn') return { name: 'arrow-u-right-top', rotate: 0 };
+  if (type === 'enter_roundabout' || type === 'exit_roundabout') {
+    return { name: 'rotate-left', rotate: 0 };
+  }
+  return glyph;
 }
 
 /** Degrees clockwise for each lane arrow; every one is drawn pointing up. */

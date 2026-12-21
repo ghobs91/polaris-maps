@@ -88,6 +88,29 @@ describe('maneuverGlyphs', () => {
       }
     });
 
+    it('reverses U-turns and roundabouts for left-hand traffic', () => {
+      // Overture divisions norms.driving_side = left: U-turns hook right,
+      // roundabouts run anticlockwise.
+      expect(maneuverGlyph('u_turn', { drivingSide: 'left' }).name).toBe('arrow-u-right-top');
+      expect(maneuverGlyph('u_turn', { drivingSide: 'right' }).name).toBe('arrow-u-left-top');
+      expect(maneuverGlyph('enter_roundabout', { drivingSide: 'left' }).name).toBe('rotate-left');
+      expect(maneuverGlyph('exit_roundabout', { drivingSide: 'left' }).name).toBe('rotate-left');
+      expect(maneuverGlyph('enter_roundabout', { drivingSide: 'right' }).name).toBe('rotate-right');
+      expect(KNOWN_GLYPHS.has(maneuverGlyph('u_turn', { drivingSide: 'left' }).name)).toBe(true);
+      expect(
+        KNOWN_GLYPHS.has(maneuverGlyph('enter_roundabout', { drivingSide: 'left' }).name),
+      ).toBe(true);
+    });
+
+    it('leaves left/right turn glyphs unchanged for left-hand traffic', () => {
+      expect(maneuverGlyph('turn_left', { drivingSide: 'left' })).toEqual(
+        maneuverGlyph('turn_left'),
+      );
+      expect(maneuverGlyph('turn_right', { drivingSide: 'left' })).toEqual(
+        maneuverGlyph('turn_right'),
+      );
+    });
+
     it('falls back to straight ahead for an unknown or missing type', () => {
       expect(maneuverGlyph(undefined)).toEqual(maneuverGlyph('continue'));
       expect(maneuverGlyph(null)).toEqual(maneuverGlyph('continue'));

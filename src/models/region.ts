@@ -28,6 +28,10 @@ export interface Region {
   transportationUrl?: string | null;
   /** Compressed size of the Overture transportation bundle, for progress. */
   transportationSizeBytes?: number | null;
+  /** URL of the region's gzipped Overture divisions (country + norms) bundle. */
+  divisionsUrl?: string | null;
+  /** Compressed size of the Overture divisions bundle, for progress. */
+  divisionsSizeBytes?: number | null;
   /**
    * URL of the region's gzipped on-device POI index (`search.sqlite`).
    *

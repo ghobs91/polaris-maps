@@ -40,6 +40,7 @@ import {
 import { useCarPlayStore } from '@/stores/carPlayStore';
 import { OverSpeedMonitor, resolveSpeedLimitMph } from '@/services/navigation/speedAlerts';
 import { useSpeedLimitSignFallback } from '@/hooks/useSpeedLimitSignFallback';
+import { useDrivingSide } from '@/hooks/useDrivingSide';
 import { MAPILLARY_SPEED_LIMIT_ATTRIBUTION } from '@/services/speedLimits/mapillarySpeedSigns';
 import { formatDuration } from '@/utils/units';
 import {
@@ -202,6 +203,8 @@ export default function NavigationScreen() {
   // Mapillary sign detections, for roads the routing engine has no `maxspeed`
   // for. Silent unless a token and a downloaded region can supply a unit.
   const signLimitMph = useSpeedLimitSignFallback(isNavigating && modeCapabilities.speedLimit);
+  // Left/right-hand traffic for roundabout + U-turn glyphs (Overture divisions).
+  const drivingSide = useDrivingSide(isNavigating);
   // The over-speed sampler runs on a timer outside render, so it reads the
   // fallback through a ref rather than recomputing the whole route each second.
   const signLimitRef = useRef<number | null>(null);
@@ -996,6 +999,7 @@ export default function NavigationScreen() {
               nextManeuver={following}
               distanceToTurnMeters={distanceToTurn ?? undefined}
               laneGuidance={modeCapabilities.laneGuidance ? guidance?.laneGuidance : undefined}
+              drivingSide={drivingSide}
             />
           </View>
         </View>

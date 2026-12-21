@@ -352,3 +352,81 @@ export async function importRegionOvertureTransportationFromPack(
     await src.closeAsync();
   }
 }
+
+// ---------------------------------------------------------------------------
+// Overture divisions country polygons + norms (prebuilt SQLite bundle)
+// ---------------------------------------------------------------------------
+
+/** One row of the bundle `country_areas` table written by the builders. */
+interface OvertureCountryAreaBundleRow {
+  id: string;
+  country: string;
+  name: string | null;
+  driving_side: string | null;
+  bbox_min_lat: number;
+  bbox_min_lon: number;
+  bbox_max_lat: number;
+  bbox_max_lon: number;
+  geometry: string;
+}
+
+/**
+ * Import Overture divisions country polygons (with `norms.driving_side`) from a
+ * prebuilt SQLite bundle (`overture-divisions.sqlite`) into the main database's
+ * `overture_country_areas` table, replacing previous rows for the region.
+ */
+export async function importRegionOvertureDivisionsFromPack(
+  dbPath: string,
+  regionId: string,
+): Promise<number> {
+  const src = await SQLite.openDatabaseAsync(dbPath, { enableChangeListener: false });
+  try {
+    const table = await src.getFirstAsync<{ name: string }>(
+      "SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'country_areas'",
+    );
+    if (!table) return 0;
+
+    const countRow = await src.getFirstAsync<{ cnt: number }>(
+      'SELECT COUNT(*) AS cnt FROM country_areas',
+    );
+    const total = countRow?.cnt ?? 0;
+    if (total === 0) return 0;
+
+    const db = await getDatabase();
+    await db.runAsync('DELETE FROM overture_country_areas WHERE region_id = ?', [regionId]);
+
+    const rows = await src.getAllAsync<OvertureCountryAreaBundleRow>(
+      `SELECT id, country, name, driving_side, bbox_min_lat, bbox_min_lon,
+              bbox_max_lat, bbox_max_lon, geometry
+       FROM country_areas`,
+    );
+
+    let imported = 0;
+    await db.withExclusiveTransactionAsync(async (txn) => {
+      for (const row of rows) {
+        await txn.runAsync(
+          `INSERT OR REPLACE INTO overture_country_areas (
+             region_id, id, country, name, driving_side, bbox_min_lat,
+             bbox_min_lon, bbox_max_lat, bbox_max_lon, geometry
+           ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+          [
+            regionId,
+            row.id,
+            row.country,
+            row.name,
+            row.driving_side,
+            row.bbox_min_lat,
+            row.bbox_min_lon,
+            row.bbox_max_lat,
+            row.bbox_max_lon,
+            row.geometry,
+          ],
+        );
+        imported++;
+      }
+    });
+    return imported;
+  } finally {
+    await src.closeAsync();
+  }
+}

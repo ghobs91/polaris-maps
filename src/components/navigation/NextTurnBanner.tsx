@@ -6,6 +6,7 @@ import { GlassView } from '../common/GlassView';
 import { formatDistanceParts } from '../../utils/units';
 import { maneuverGlyph } from './maneuverGlyphs';
 import type { ValhallaManeuver, LaneGuidance as LaneGuidanceType } from '../../models/route';
+import type { DrivingSide } from '../../models/drivingSide';
 import { LaneGuidance } from './LaneGuidance';
 
 interface NextTurnBannerProps {
@@ -15,6 +16,8 @@ interface NextTurnBannerProps {
   distanceToTurnMeters?: number;
   /** Lane arrows for the current maneuver; shown as the card's bottom strip. */
   laneGuidance?: LaneGuidanceType | null;
+  /** Left/right-hand traffic, from Overture divisions norms. */
+  drivingSide?: DrivingSide | null;
 }
 
 export function NextTurnBanner({
@@ -22,12 +25,13 @@ export function NextTurnBanner({
   nextManeuver,
   distanceToTurnMeters,
   laneGuidance,
+  drivingSide,
 }: NextTurnBannerProps) {
   if (!maneuver) return null;
 
-  const { name: iconName, rotate } = maneuverGlyph(maneuver.type);
+  const { name: iconName, rotate } = maneuverGlyph(maneuver.type, { drivingSide });
   const instruction = maneuver.verbalPreTransition || maneuver.instruction;
-  const nextIcon = nextManeuver ? maneuverGlyph(nextManeuver.type) : null;
+  const nextIcon = nextManeuver ? maneuverGlyph(nextManeuver.type, { drivingSide }) : null;
 
   // Use live countdown distance when available; fall back to the static route value.
   const displayDistance = distanceToTurnMeters ?? maneuver.distanceMeters;

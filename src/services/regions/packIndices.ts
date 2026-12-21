@@ -21,7 +21,10 @@ import * as FileSystem from 'expo-file-system/legacy';
 
 import { importLocalPoiIndexFromPack } from '../poi/localPoiIndex';
 import { importLocalTransitIndexFromPack } from '../transit/localTransitIndex';
-import { importRegionOvertureTransportationFromPack } from './overtureImporter';
+import {
+  importRegionOvertureDivisionsFromPack,
+  importRegionOvertureTransportationFromPack,
+} from './overtureImporter';
 import { logDiagnostic } from '../diagnostics/diagnosticsLog';
 
 export interface PackBoundaries {
@@ -36,6 +39,7 @@ export interface PackIndexImportResult {
   transitStops: number;
   transitRoutes: number;
   roadSegments: number;
+  countryAreas: number;
 }
 
 const EMPTY_RESULT: PackIndexImportResult = {
@@ -43,6 +47,7 @@ const EMPTY_RESULT: PackIndexImportResult = {
   transitStops: 0,
   transitRoutes: 0,
   roadSegments: 0,
+  countryAreas: 0,
 };
 
 async function fileExists(path: string): Promise<boolean> {
@@ -192,5 +197,32 @@ export async function registerPackTimetable(
       error: err instanceof Error ? err.message : String(err),
     });
     return false;
+  }
+}
+
+/**
+ * Import Overture divisions country polygons + norms (driving side) from the
+ * pack (`overture-divisions.sqlite`), if present. Never throws: a missing or
+ * malformed bundle just leaves the region-id country fallback in place.
+ */
+export async function importPackOvertureDivisions(
+  regionId: string,
+  dirPath: string,
+): Promise<number> {
+  const path = `${dirPath}/overture-divisions.sqlite`;
+  if (!(await fileExists(path))) return 0;
+  try {
+    const rows = await importRegionOvertureDivisionsFromPack(path, regionId);
+    logDiagnostic('regions', 'info', 'imported pack Overture divisions', {
+      regionId,
+      rows,
+    });
+    return rows;
+  } catch (err) {
+    logDiagnostic('regions', 'warn', 'pack Overture divisions import failed', {
+      regionId,
+      error: err instanceof Error ? err.message : String(err),
+    });
+    return 0;
   }
 }

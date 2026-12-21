@@ -250,6 +250,25 @@ async function initializeSchema(database: SQLite.SQLiteDatabase): Promise<void> 
     CREATE INDEX IF NOT EXISTS idx_overture_roads_bounds
       ON overture_roads (region_id, bbox_min_lat, bbox_max_lat);
 
+    -- Overture divisions country polygons + local norms (driving side) shipped
+    -- in the region pack. Used for the country fallback in speed-sign units and
+    -- for left/right-hand traffic maneuver glyphs.
+    CREATE TABLE IF NOT EXISTS overture_country_areas (
+      region_id TEXT NOT NULL,
+      id TEXT NOT NULL,
+      country TEXT NOT NULL,
+      name TEXT,
+      driving_side TEXT,
+      bbox_min_lat REAL NOT NULL,
+      bbox_min_lon REAL NOT NULL,
+      bbox_max_lat REAL NOT NULL,
+      bbox_max_lon REAL NOT NULL,
+      geometry TEXT NOT NULL,
+      PRIMARY KEY (region_id, id)
+    );
+    CREATE INDEX IF NOT EXISTS idx_overture_country_areas_bounds
+      ON overture_country_areas (region_id, bbox_min_lat, bbox_max_lat);
+
     CREATE VIRTUAL TABLE IF NOT EXISTS places_fts USING fts5(
       name,
       brand_name,

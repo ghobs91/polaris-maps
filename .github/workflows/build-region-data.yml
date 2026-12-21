@@ -417,6 +417,50 @@ jobs:
           "
           echo "Overture transportation size: $(du -h work/${{ matrix.id }}/overture-transportation.sqlite | cut -f1)"
 
+      - name: Build Overture divisions country/norms bundle
+        env:
+          OVERTURE_RELEASE: '2026-12-16.0'
+        run: |
+          # Country polygons clipped to the region with norms.driving_side joined
+          # from the division feature (src/services/divisions/overtureDivisions.ts).
+          # Powers left/right-hand maneuver glyphs and the offline country fallback.
+          IFS=, read -ra B <<< "${{ matrix.bbox }}"
+          WEST=${B[0]} SOUTH=${B[1]} EAST=${B[2]} NORTH=${B[3]}
+          duckdb -c "
+            INSTALL spatial; LOAD spatial;
+            INSTALL sqlite; LOAD sqlite;
+            SET s3_region='us-west-2';
+            ATTACH 'work/${{ matrix.id }}/overture-divisions.sqlite' AS div_db (TYPE SQLITE);
+            CREATE TABLE div_db.country_areas (
+              id TEXT PRIMARY KEY, country TEXT, name TEXT, driving_side TEXT,
+              bbox_min_lat DOUBLE, bbox_min_lon DOUBLE, bbox_max_lat DOUBLE, bbox_max_lon DOUBLE,
+              geometry TEXT
+            );
+            INSERT INTO div_db.country_areas
+            WITH clipped AS (
+              SELECT a.id, a.country, a.names.primary AS name, d.norms.driving_side,
+                     ST_Intersection(a.geometry, ST_MakeEnvelope(${WEST}, ${SOUTH}, ${EAST}, ${NORTH})) AS geom
+              FROM read_parquet(
+                's3://overturemaps-us-west-2/release/${OVERTURE_RELEASE}/theme=divisions/type=division_area/*',
+                hive_partitioning=1
+              ) a
+              JOIN read_parquet(
+                's3://overturemaps-us-west-2/release/${OVERTURE_RELEASE}/theme=divisions/type=division/*',
+                hive_partitioning=1
+              ) d ON d.id = a.division_id
+              WHERE a.subtype='country' AND a.is_land=true
+                AND a.bbox.xmax >= ${WEST} AND a.bbox.xmin <= ${EAST}
+                AND a.bbox.ymax >= ${SOUTH} AND a.bbox.ymin <= ${NORTH}
+                AND d.norms.driving_side IS NOT NULL
+            )
+            SELECT id, country, name, driving_side,
+                   ST_YMin(geom), ST_XMin(geom), ST_YMax(geom), ST_XMax(geom),
+                   ST_AsGeoJSON(ST_SimplifyPreserveTopology(geom, 0.002))
+            FROM clipped WHERE NOT ST_IsEmpty(geom);
+            DETACH div_db;
+          "
+          echo "Overture divisions size: $(du -h work/${{ matrix.id }}/overture-divisions.sqlite | cut -f1)"
+
       - name: Record asset sizes for the catalog
         run: |
           # scripts/update-region-asset-urls.mjs reads these per-region sizes so
@@ -434,10 +478,12 @@ jobs:
             const tiles = size("tiles.pmtiles");
             const timetable = size("transit-timetable.sqlite");
             const transportation = size("overture-transportation.sqlite");
+            const divisions = size("overture-divisions.sqlite");
             if (search !== undefined) out.searchIndexSizeBytes = search;
             if (transit !== undefined) out.transitIndexSizeBytes = transit;
             if (timetable !== undefined) out.timetableSizeBytes = timetable;
             if (transportation !== undefined) out.transportationSizeBytes = transportation;
+            if (divisions !== undefined) out.divisionsSizeBytes = divisions;
             // Drives the auto-download size gate and tile download progress.
             if (tiles !== undefined) out.tilesSizeBytes = tiles;
             fs.writeFileSync(`${dir}/sizes.json`, JSON.stringify(out));
@@ -460,7 +506,7 @@ jobs:
             // the client noticing — `verifierFor` returns undefined when `md5`
             // is absent. It is read in a stream so a metro pack does not need
             // 457 MB of runner memory to checksum it.
-            for (const name of ["search.sqlite", "transit.sqlite", "tiles.pmtiles", "transit-timetable.sqlite", "overture-transportation.sqlite"]) {
+            for (const name of ["search.sqlite", "transit.sqlite", "tiles.pmtiles", "transit-timetable.sqlite", "overture-transportation.sqlite", "overture-divisions.sqlite"]) {
               try {
                 const hash = crypto.createHash("md5");
                 const fd = fs.openSync(`${dir}/${name}`, "r");
@@ -502,7 +548,7 @@ jobs:
           # the previous one. Rename to `<region>-<file>` before uploading; the
           # catalog's asset URLs (scripts/update-region-asset-urls.mjs) depend on
           # exactly this naming.
-          for file in tiles.pmtiles routing.tar geocoding.db search.sqlite transit.sqlite transit-timetable.sqlite overture-transportation.sqlite search-shards.tar checksums.json; do
+          for file in tiles.pmtiles routing.tar geocoding.db search.sqlite transit.sqlite transit-timetable.sqlite overture-transportation.sqlite overture-divisions.sqlite search-shards.tar checksums.json; do
             if [ -f "work/${{ matrix.id }}/$file" ]; then
               cp "work/${{ matrix.id }}/$file" "work/${{ matrix.id }}/${ASSET_PREFIX}-${file}"
               gh release upload "$TAG" \

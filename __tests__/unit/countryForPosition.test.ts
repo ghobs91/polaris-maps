@@ -51,6 +51,45 @@ describe('countryCodeForPosition', () => {
     await expect(countryCodeForPosition(52.52, 13.405)).resolves.toBe('DE');
   });
 
+  it('falls back to Overture divisions country polygons when region id has no ISO prefix', async () => {
+    const polygon = {
+      type: 'Polygon',
+      coordinates: [
+        [
+          [-1, 51],
+          [1, 51],
+          [1, 52],
+          [-1, 52],
+          [-1, 51],
+        ],
+      ],
+    };
+    mockDb.getAllAsync.mockResolvedValueOnce([{ id: 'custom-pack' }]).mockResolvedValueOnce([
+      {
+        country: 'gb',
+        name: 'United Kingdom',
+        driving_side: 'left',
+        geometry: JSON.stringify(polygon),
+      },
+    ]);
+    await expect(countryCodeForPosition(51.5, 0)).resolves.toBe('GB');
+    const [sql, params] = mockDb.getAllAsync.mock.calls[1];
+    expect(sql).toContain('overture_country_areas');
+    expect(params).toEqual([51.5, 51.5, 0, 0]);
+  });
+
+  it('returns null when the Overture polygon does not contain the point', async () => {
+    mockDb.getAllAsync.mockResolvedValueOnce([]).mockResolvedValueOnce([
+      {
+        country: 'GB',
+        name: 'United Kingdom',
+        driving_side: 'left',
+        geometry: '{"type":"Polygon","coordinates":[[[0,0],[1,0],[1,1],[0,1],[0,0]]]}',
+      },
+    ]);
+    await expect(countryCodeForPosition(51.5, 0)).resolves.toBeNull();
+  });
+
   it('stays silent when the database is unavailable', async () => {
     mockDb.getAllAsync.mockRejectedValue(new Error('no db'));
     await expect(countryCodeForPosition(40.75, -73.99)).resolves.toBeNull();

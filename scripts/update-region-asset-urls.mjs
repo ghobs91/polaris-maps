@@ -141,11 +141,13 @@ export function stampCatalog(
     const transitName = assetName(region.id, 'transit.sqlite');
     const timetableName = assetName(region.id, 'transit-timetable.sqlite');
     const transportationName = assetName(region.id, 'overture-transportation.sqlite');
+    const divisionsName = assetName(region.id, 'overture-divisions.sqlite');
     const stamped = {
       ...region,
       searchIndexUrl: `${prefix}/${searchName}`,
       transitIndexUrl: `${prefix}/${transitName}`,
       transportationUrl: `${prefix}/${transportationName}`,
+      divisionsUrl: `${prefix}/${divisionsName}`,
     };
     if (typeof size.searchIndexSizeBytes === 'number') {
       stamped.searchIndexSizeBytes = size.searchIndexSizeBytes;
@@ -155,6 +157,9 @@ export function stampCatalog(
     }
     if (typeof size.transportationSizeBytes === 'number') {
       stamped.transportationSizeBytes = size.transportationSizeBytes;
+    }
+    if (typeof size.divisionsSizeBytes === 'number') {
+      stamped.divisionsSizeBytes = size.divisionsSizeBytes;
     }
     // Per-asset manifest: enables resumable + mirror-aware + delta downloads
     // on the client (checksum/size let an unchanged asset be skipped).
@@ -193,6 +198,15 @@ export function stampCatalog(
         transportationName,
         `${prefix}/${transportationName}`,
         size.transportationSizeBytes,
+        checksums,
+        mirrorPrefixes,
+      ),
+      // Overture divisions country polygons + norms (driving side).
+      assetEntry(
+        'overture-divisions.sqlite',
+        divisionsName,
+        `${prefix}/${divisionsName}`,
+        size.divisionsSizeBytes,
         checksums,
         mirrorPrefixes,
       ),

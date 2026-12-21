@@ -205,6 +205,7 @@ const ASSET_FIELDS = [
   'geocodingUrl',
   'placesUrl',
   'transportationUrl',
+  'divisionsUrl',
   'searchIndexUrl',
   'transitIndexUrl',
 ];

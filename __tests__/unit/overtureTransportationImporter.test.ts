@@ -1,6 +1,9 @@
 import * as SQLite from 'expo-sqlite';
 import { getDatabase } from '../../src/services/database/init';
-import { importRegionOvertureTransportationFromPack } from '../../src/services/regions/overtureImporter';
+import {
+  importRegionOvertureDivisionsFromPack,
+  importRegionOvertureTransportationFromPack,
+} from '../../src/services/regions/overtureImporter';
 
 jest.mock('expo-sqlite', () => ({ openDatabaseAsync: jest.fn() }));
 jest.mock('../../src/services/poi/overtureFetcher', () => ({
@@ -80,6 +83,67 @@ describe('importRegionOvertureTransportationFromPack', () => {
     await expect(
       importRegionOvertureTransportationFromPack('/tmp/missing.sqlite', 'us-nyc'),
     ).resolves.toBe(0);
+    expect(mockGetDatabase).not.toHaveBeenCalled();
+    expect(src.closeAsync).toHaveBeenCalled();
+  });
+});
+
+describe('importRegionOvertureDivisionsFromPack', () => {
+  beforeEach(() => jest.clearAllMocks());
+
+  it('replaces the region rows and inserts country units', async () => {
+    const src = sourceDb([
+      {
+        id: 'ctry-gb',
+        country: 'GB',
+        name: 'United Kingdom',
+        driving_side: 'left',
+        bbox_min_lat: 49.8,
+        bbox_min_lon: -8.7,
+        bbox_max_lat: 61,
+        bbox_max_lon: 2,
+        geometry: '{"type":"Polygon","coordinates":[[[0,0],[1,0],[1,1],[0,1],[0,0]]]}',
+      },
+    ]);
+    src.getFirstAsync = jest
+      .fn()
+      .mockResolvedValueOnce({ name: 'country_areas' })
+      .mockResolvedValueOnce({ cnt: 1 });
+    mockOpen.mockResolvedValue(src);
+    const tx = { runAsync: jest.fn().mockResolvedValue(undefined) };
+    const dest = {
+      runAsync: jest.fn().mockResolvedValue(undefined),
+      withExclusiveTransactionAsync: jest.fn((fn) => fn(tx)),
+    };
+    mockGetDatabase.mockResolvedValue(dest);
+
+    await expect(
+      importRegionOvertureDivisionsFromPack('/tmp/overture-divisions.sqlite', 'gb'),
+    ).resolves.toBe(1);
+
+    expect(dest.runAsync).toHaveBeenCalledWith(
+      'DELETE FROM overture_country_areas WHERE region_id = ?',
+      ['gb'],
+    );
+    const [sql, params] = tx.runAsync.mock.calls[0];
+    expect(sql).toContain('INSERT OR REPLACE INTO overture_country_areas');
+    expect(params[0]).toBe('gb');
+    expect(params[2]).toBe('GB');
+    expect(params[4]).toBe('left');
+    expect(src.closeAsync).toHaveBeenCalled();
+  });
+
+  it('returns 0 when the bundle has no country_areas table', async () => {
+    const src = {
+      getFirstAsync: jest.fn().mockResolvedValue(null),
+      getAllAsync: jest.fn(),
+      closeAsync: jest.fn().mockResolvedValue(undefined),
+    };
+    mockOpen.mockResolvedValue(src);
+
+    await expect(importRegionOvertureDivisionsFromPack('/tmp/missing.sqlite', 'gb')).resolves.toBe(
+      0,
+    );
     expect(mockGetDatabase).not.toHaveBeenCalled();
     expect(src.closeAsync).toHaveBeenCalled();
   });

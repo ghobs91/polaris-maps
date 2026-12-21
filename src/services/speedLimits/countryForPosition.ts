@@ -12,6 +12,7 @@
 
 import { getDatabase } from '../database/init';
 import { countryCodeFromRegionId } from './mapillarySpeedSigns';
+import { findCountryAreaAt } from '../divisions/overtureDivisions';
 
 export async function countryCodeForPosition(lat: number, lng: number): Promise<string | null> {
   if (!Number.isFinite(lat) || !Number.isFinite(lng)) return null;
@@ -31,7 +32,15 @@ export async function countryCodeForPosition(lat: number, lng: number): Promise<
       const code = countryCodeFromRegionId(row.id);
       if (code) return code;
     }
-    return null;
+  } catch {
+    // Fall through to the offline Overture country polygons below.
+  }
+
+  // Custom region ids need not carry an ISO prefix; fall back to the Overture
+  // divisions country polygons shipped in the region pack.
+  try {
+    const area = await findCountryAreaAt(lat, lng);
+    return area?.country ?? null;
   } catch {
     // No database yet, or a region row with an unexpected id shape. Either way
     // the sign stays blank, which is the safe outcome.
