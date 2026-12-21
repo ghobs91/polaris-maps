@@ -47,6 +47,7 @@ import {
   planLocalTransitRoute,
   localRouteToItinerary,
 } from '../../services/transit/transitLineFetcher';
+import { searchOvertureTransitStops } from '../../services/poi/overtureBaseInfrastructure';
 import { planTransitTrip } from '../../services/transit/transitRoutingService';
 import {
   searchOtpStops,
@@ -587,6 +588,23 @@ export function TransitStopCard() {
               if (!seen.has(key)) {
                 combined.push(s);
                 seen.add(key);
+              }
+            }
+            // Overpass only queries railway stations/halts/stops, so bus stops
+            // and platforms never appear when OTP and cached lines are empty.
+            // Overture's base infrastructure adds them from one z13 tile.
+            if (remote.length === 0 && combined.length < 5) {
+              const overture = await searchOvertureTransitStops(
+                text,
+                selectedStop.lat,
+                selectedStop.lon,
+              );
+              for (const s of overture) {
+                const key = `${s.name}:${s.lat.toFixed(3)}`;
+                if (!seen.has(key)) {
+                  combined.push({ name: s.name, lat: s.lat, lon: s.lon });
+                  seen.add(key);
+                }
               }
             }
           }

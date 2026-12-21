@@ -74,6 +74,10 @@ import {
   fetchChargingStations,
   type ChargingStation,
 } from '../../services/poi/openChargeMapService';
+import {
+  lookupOvertureChargingStationsNear,
+  overtureChargingStationToOsmPoi,
+} from '../../services/poi/overtureBaseInfrastructure';
 import { resolveSearchCategories } from '../../services/poi/categoryResolver';
 import { searchOtpStops, fetchOtpRoutesAtStop } from '../../services/transit/otpEndpointRegistry';
 import { formatDistance } from '../../utils/units';
@@ -1435,6 +1439,29 @@ export function FloatingSearchPanel({
               );
             }
             pois = mergeChargingPois(pois, stations.map(chargingStationToOsmPoi));
+          } else {
+            // Open Charge Map needs an API key and returns nothing when keyless
+            // or offline. Fall back to Overture's base infrastructure layer — one
+            // z13 tile around the anchor carries charging stations with
+            // operator/capacity/socket tags, so the EV search still has pins.
+            try {
+              const features = await lookupOvertureChargingStationsNear(anchor.lat, anchor.lng, {
+                signal: controller.signal,
+              });
+              if (gen !== categorySearchGenRef.current || controller.signal.aborted) return;
+              if (features.length > 0) {
+                if (__DEV__) {
+                  console.log(
+                    `[search] overture base ${features.length} charging stations merged keyless`,
+                  );
+                }
+                pois = mergeChargingPois(pois, features.map(overtureChargingStationToOsmPoi));
+              }
+            } catch (error) {
+              if (__DEV__) {
+                console.warn(`[search] overture base charging failed: ${String(error)}`);
+              }
+            }
           }
         }
 

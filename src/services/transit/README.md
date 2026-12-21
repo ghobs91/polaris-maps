@@ -7,7 +7,7 @@ Multi-modal transit layer with route line rendering, stop departures, trip plann
 The transit service provides a comprehensive public transportation layer:
 
 1. **Route line rendering** — transit route geometries fetched from OTP endpoints, dedicated city REST/GTFS static fetchers, and Overpass API fallback, with a 7-day-expiring 0.05° spatial tile cache
-2. **Stop display** — transit stops from OTP or Overpass with mode-aware icons (subway, rail, bus, tram, ferry)
+2. **Stop display** — transit stops from OTP or Overpass with mode-aware icons (subway, rail, bus, tram, ferry); destination stop search falls back to Overture base infrastructure (bus stops/platforms) when local/OTP/Overpass yields nothing
 3. **Departure times** — MBTA real-time predictions where available, then OTP and Transitous real-time departures, falling back to estimated headway-based departures
 4. **Trip planning** — multi-modal itineraries via on-device timetable/pack planners, OTP2 GTFS GraphQL (auto-selected by region), and Transitous MOTIS 2 tiers
 5. **Amtrak routes** — national rail route geometries from BTS ArcGIS FeatureServer with viewport-based spatial queries
