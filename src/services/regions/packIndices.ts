@@ -21,6 +21,7 @@ import * as FileSystem from 'expo-file-system/legacy';
 
 import { importLocalPoiIndexFromPack } from '../poi/localPoiIndex';
 import { importLocalTransitIndexFromPack } from '../transit/localTransitIndex';
+import { importRegionOvertureTransportationFromPack } from './overtureImporter';
 import { logDiagnostic } from '../diagnostics/diagnosticsLog';
 
 export interface PackBoundaries {
@@ -34,9 +35,15 @@ export interface PackIndexImportResult {
   poiRows: number;
   transitStops: number;
   transitRoutes: number;
+  roadSegments: number;
 }
 
-const EMPTY_RESULT: PackIndexImportResult = { poiRows: 0, transitStops: 0, transitRoutes: 0 };
+const EMPTY_RESULT: PackIndexImportResult = {
+  poiRows: 0,
+  transitStops: 0,
+  transitRoutes: 0,
+  roadSegments: 0,
+};
 
 async function fileExists(path: string): Promise<boolean> {
   try {
@@ -107,6 +114,33 @@ export async function importPackSearchIndices(
   }
 
   return result;
+}
+
+/**
+ * Import Overture transportation speed limits from the pack
+ * (`overture-transportation.sqlite`), if present. Never throws: a missing or
+ * malformed bundle just leaves the network/Mapillary fallbacks in place.
+ */
+export async function importPackOvertureTransportation(
+  regionId: string,
+  dirPath: string,
+): Promise<number> {
+  const path = `${dirPath}/overture-transportation.sqlite`;
+  if (!(await fileExists(path))) return 0;
+  try {
+    const rows = await importRegionOvertureTransportationFromPack(path, regionId);
+    logDiagnostic('regions', 'info', 'imported pack Overture transportation', {
+      regionId,
+      rows,
+    });
+    return rows;
+  } catch (err) {
+    logDiagnostic('regions', 'warn', 'pack Overture transportation import failed', {
+      regionId,
+      error: err instanceof Error ? err.message : String(err),
+    });
+    return 0;
+  }
 }
 
 /**

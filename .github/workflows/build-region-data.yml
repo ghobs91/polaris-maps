@@ -330,6 +330,38 @@ jobs:
           rm -f "work/${{ matrix.id }}/gtfs.zip"
           echo "Timetable size: $(du -h work/${{ matrix.id }}/transit-timetable.sqlite | cut -f1)"
 
+      - name: Build Overture transportation speed limits
+        env:
+          OVERTURE_RELEASE: '2026-12-16.0'
+        run: |
+          # Offline fallback limit for roads the router has no maxspeed for
+          # (src/services/speedLimits/overtureRoads.ts). Only segments carrying
+          # a speed limit are shipped (~500 KB gzipped for a metro bbox).
+          IFS=, read -ra B <<< "${{ matrix.bbox }}"
+          WEST=${B[0]} SOUTH=${B[1]} EAST=${B[2]} NORTH=${B[3]}
+          duckdb -c "
+            INSTALL spatial; LOAD spatial;
+            INSTALL sqlite; LOAD sqlite;
+            SET s3_region='us-west-2';
+            ATTACH 'work/${{ matrix.id }}/overture-transportation.sqlite' AS roads_db (TYPE SQLITE);
+            CREATE TABLE roads_db.segments AS
+              SELECT id, names.primary AS name, class AS road_class, subtype,
+                     to_json(speed_limits) AS speed_limits,
+                     version AS overture_version,
+                     bbox.ymin AS bbox_min_lat, bbox.xmin AS bbox_min_lon,
+                     bbox.ymax AS bbox_max_lat, bbox.xmax AS bbox_max_lon,
+                     ST_AsGeoJSON(geometry) AS geometry
+              FROM read_parquet(
+                's3://overturemaps-us-west-2/release/${OVERTURE_RELEASE}/theme=transportation/type=segment/*',
+                hive_partitioning=1
+              )
+              WHERE bbox.xmin BETWEEN ${WEST} AND ${EAST}
+                AND bbox.ymin BETWEEN ${SOUTH} AND ${NORTH}
+                AND speed_limits IS NOT NULL AND len(speed_limits) > 0;
+            DETACH roads_db;
+          "
+          echo "Overture transportation size: $(du -h work/${{ matrix.id }}/overture-transportation.sqlite | cut -f1)"
+
       - name: Record asset sizes for the catalog
         run: |
           # scripts/update-region-asset-urls.mjs reads these per-region sizes so
@@ -346,9 +378,11 @@ jobs:
             const transit = size("transit.sqlite");
             const tiles = size("tiles.pmtiles");
             const timetable = size("transit-timetable.sqlite");
+            const transportation = size("overture-transportation.sqlite");
             if (search !== undefined) out.searchIndexSizeBytes = search;
             if (transit !== undefined) out.transitIndexSizeBytes = transit;
             if (timetable !== undefined) out.timetableSizeBytes = timetable;
+            if (transportation !== undefined) out.transportationSizeBytes = transportation;
             // Drives the auto-download size gate and tile download progress.
             if (tiles !== undefined) out.tilesSizeBytes = tiles;
             fs.writeFileSync(`${dir}/sizes.json`, JSON.stringify(out));
@@ -371,7 +405,7 @@ jobs:
             // the client noticing — `verifierFor` returns undefined when `md5`
             // is absent. It is read in a stream so a metro pack does not need
             // 457 MB of runner memory to checksum it.
-            for (const name of ["search.sqlite", "transit.sqlite", "tiles.pmtiles", "transit-timetable.sqlite"]) {
+            for (const name of ["search.sqlite", "transit.sqlite", "tiles.pmtiles", "transit-timetable.sqlite", "overture-transportation.sqlite"]) {
               try {
                 const hash = crypto.createHash("md5");
                 const fd = fs.openSync(`${dir}/${name}`, "r");
@@ -413,7 +447,7 @@ jobs:
           # the previous one. Rename to `<region>-<file>` before uploading; the
           # catalog's asset URLs (scripts/update-region-asset-urls.mjs) depend on
           # exactly this naming.
-          for file in tiles.pmtiles routing.tar geocoding.db search.sqlite transit.sqlite transit-timetable.sqlite search-shards.tar checksums.json; do
+          for file in tiles.pmtiles routing.tar geocoding.db search.sqlite transit.sqlite transit-timetable.sqlite overture-transportation.sqlite search-shards.tar checksums.json; do
             if [ -f "work/${{ matrix.id }}/$file" ]; then
               cp "work/${{ matrix.id }}/$file" "work/${{ matrix.id }}/${ASSET_PREFIX}-${file}"
               gh release upload "$TAG" \

@@ -47,6 +47,7 @@ INCLUDES=(
   --include "*-geocoding.db"
   --include "*-search.sqlite"
   --include "*-transit.sqlite"
+  --include "*-overture-transportation.sqlite"
   # The timetable is the largest asset a metro pack carries (Paris: 457 MB).
   # Leaving it out mirrored a pack's three small assets and not the one that
   # dominates the download, while the catalog still advertised a mirror URL for

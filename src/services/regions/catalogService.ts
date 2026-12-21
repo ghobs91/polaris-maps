@@ -42,6 +42,9 @@ interface CatalogEntry {
   geocodingSizeBytes?: number;
   placesUrl?: string;
   placesSizeBytes?: number;
+  /** Optional Overture transportation speed-limit bundle (see Region.transportationUrl). */
+  transportationUrl?: string;
+  transportationSizeBytes?: number;
   /** Optional on-device POI index asset (see Region.searchIndexUrl). */
   searchIndexUrl?: string;
   searchIndexSizeBytes?: number;
@@ -260,6 +263,8 @@ async function seedFromManifest(manifest: CatalogManifest): Promise<void> {
       geocodingUrl: entry.geocodingUrl ?? null,
       placesUrl: entry.placesUrl ?? null,
       placesSizeBytes: entry.placesSizeBytes ?? null,
+      transportationUrl: entry.transportationUrl ?? null,
+      transportationSizeBytes: entry.transportationSizeBytes ?? null,
       searchIndexUrl: entry.searchIndexUrl ?? null,
       searchIndexSizeBytes: entry.searchIndexSizeBytes ?? null,
       transitIndexUrl: entry.transitIndexUrl ?? null,

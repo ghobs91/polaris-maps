@@ -24,6 +24,10 @@ export interface Region {
   placesUrl: string | null;
   /** Compressed size of the Overture places extract, for download progress. */
   placesSizeBytes: number | null;
+  /** URL of the region's gzipped Overture transportation speed-limit bundle. */
+  transportationUrl?: string | null;
+  /** Compressed size of the Overture transportation bundle, for progress. */
+  transportationSizeBytes?: number | null;
   /**
    * URL of the region's gzipped on-device POI index (`search.sqlite`).
    *

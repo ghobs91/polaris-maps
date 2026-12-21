@@ -7,6 +7,7 @@ import {
 } from '../poi/overtureFetcher';
 import type { Place } from '../../models/poi';
 import type { OverturePlace, OverturePlaceCollection } from '../../types/overture';
+import { getDatabase } from '../database/init';
 
 /**
  * Refuse to import extracts above this size. The GeoJSON importer reads the
@@ -255,6 +256,98 @@ export async function importRegionOverturePlacesFromSqlite(dbPath: string): Prom
     }
 
     return await upsertPlacesInBatches(batches());
+  } finally {
+    await src.closeAsync();
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Overture transportation speed limits (prebuilt SQLite bundle)
+// ---------------------------------------------------------------------------
+
+/** One row of the bundle `segments` table written by `build-region-bundle.sh`. */
+interface OvertureRoadBundleRow {
+  id: string;
+  name: string | null;
+  road_class: string | null;
+  subtype: string | null;
+  speed_limits: string | null;
+  overture_version: number | null;
+  geometry: string;
+  bbox_min_lat: number;
+  bbox_min_lon: number;
+  bbox_max_lat: number;
+  bbox_max_lon: number;
+}
+
+/**
+ * Import Overture transportation speed limits from a prebuilt SQLite bundle
+ * (`overture-transportation.sqlite`) into the main database's `overture_roads`
+ * table, replacing any previous rows for the region.
+ *
+ * Returns the number of road segments written (0 when the bundle is absent or
+ * empty).
+ */
+export async function importRegionOvertureTransportationFromPack(
+  dbPath: string,
+  regionId: string,
+): Promise<number> {
+  const src = await SQLite.openDatabaseAsync(dbPath, { enableChangeListener: false });
+  try {
+    const table = await src.getFirstAsync<{ name: string }>(
+      "SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'segments'",
+    );
+    if (!table) return 0;
+
+    const countRow = await src.getFirstAsync<{ cnt: number }>(
+      'SELECT COUNT(*) AS cnt FROM segments',
+    );
+    const total = countRow?.cnt ?? 0;
+    if (total === 0) return 0;
+
+    const db = await getDatabase();
+    await db.runAsync('DELETE FROM overture_roads WHERE region_id = ?', [regionId]);
+
+    let offset = 0;
+    let imported = 0;
+    while (offset < total) {
+      const rows = await src.getAllAsync<OvertureRoadBundleRow>(
+        `SELECT id, name, road_class, subtype, speed_limits, overture_version,
+                geometry, bbox_min_lat, bbox_min_lon, bbox_max_lat, bbox_max_lon
+         FROM segments LIMIT ? OFFSET ?`,
+        [BUNDLE_BATCH_ROWS, offset],
+      );
+      if (rows.length === 0) break;
+      offset += rows.length;
+
+      await db.withExclusiveTransactionAsync(async (txn) => {
+        for (const row of rows) {
+          await txn.runAsync(
+            `INSERT OR REPLACE INTO overture_roads (
+               region_id, id, name, road_class, subtype, speed_limits,
+               overture_version, geometry, bbox_min_lat, bbox_min_lon,
+               bbox_max_lat, bbox_max_lon
+             ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+            [
+              regionId,
+              row.id,
+              row.name,
+              row.road_class,
+              row.subtype,
+              row.speed_limits,
+              row.overture_version,
+              row.geometry,
+              row.bbox_min_lat,
+              row.bbox_min_lon,
+              row.bbox_max_lat,
+              row.bbox_max_lon,
+            ],
+          );
+        }
+      });
+      imported += rows.length;
+    }
+    return imported;
   } finally {
     await src.closeAsync();
   }

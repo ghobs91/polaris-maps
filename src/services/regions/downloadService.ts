@@ -24,7 +24,11 @@ import {
   importRegionOverturePlacesFromSqlite,
 } from './overtureImporter';
 import { importRegionPlaceDetails } from './placeDetailImporter';
-import { importPackSearchIndices, registerPackTimetable } from './packIndices';
+import {
+  importPackOvertureTransportation,
+  importPackSearchIndices,
+  registerPackTimetable,
+} from './packIndices';
 import { registerPackShards } from './shardCatalog';
 import { extractTar } from '../../utils/archiveExtract';
 import { downloadRoutingGraphsForRegion, pruneUnusedRoutingGraphs } from '../routing/routingGraphs';
@@ -403,6 +407,11 @@ export async function downloadRegion(
       importPackSearchIndices(region.id, destDir, region.bounds),
       POST_TRANSFER_STEP_TIMEOUT_MS,
       'search index import',
+    ).catch(() => {});
+    await withTimeout(
+      importPackOvertureTransportation(region.id, destDir),
+      POST_TRANSFER_STEP_TIMEOUT_MS,
+      'Overture transportation import',
     ).catch(() => {});
     // The timetable is registered where it lies rather than imported — see
     // `registerPackTimetable`. Absent in most packs today, so this is a no-op
@@ -1063,6 +1072,7 @@ async function downloadPackSearchIndices(
   const assets = packAssetsFor(region, [
     'search.sqlite',
     'transit.sqlite',
+    'overture-transportation.sqlite',
     TRANSIT_TIMETABLE_ASSET,
   ]);
   if (assets.length === 0) return;
@@ -1133,6 +1143,9 @@ function packAssetsFor(region: Region, names: readonly string[]): RegionAsset[] 
   };
   if (names.includes('search.sqlite')) add('search.sqlite', region.searchIndexUrl);
   if (names.includes('transit.sqlite')) add('transit.sqlite', region.transitIndexUrl);
+  if (names.includes('overture-transportation.sqlite')) {
+    add('overture-transportation.sqlite', region.transportationUrl);
+  }
   if (names.includes('geocoding-data.sqlite')) add('geocoding-data.sqlite', region.geocodingUrl);
   return legacy;
 }

@@ -229,6 +229,27 @@ async function initializeSchema(database: SQLite.SQLiteDatabase): Promise<void> 
     -- the whole table; lng is applied as a residual filter.
     CREATE INDEX IF NOT EXISTS idx_places_bounds ON places (status, lat, lng);
 
+    -- Overture transportation speed limits (and future road attributes) from
+    -- the region pack. Region-scoped so a pack refresh can replace one region's
+    -- rows without touching the others.
+    CREATE TABLE IF NOT EXISTS overture_roads (
+      region_id TEXT NOT NULL,
+      id TEXT NOT NULL,
+      name TEXT,
+      road_class TEXT,
+      subtype TEXT,
+      speed_limits TEXT,
+      overture_version INTEGER,
+      geometry TEXT NOT NULL,
+      bbox_min_lat REAL NOT NULL,
+      bbox_min_lon REAL NOT NULL,
+      bbox_max_lat REAL NOT NULL,
+      bbox_max_lon REAL NOT NULL,
+      PRIMARY KEY (region_id, id)
+    );
+    CREATE INDEX IF NOT EXISTS idx_overture_roads_bounds
+      ON overture_roads (region_id, bbox_min_lat, bbox_max_lat);
+
     CREATE VIRTUAL TABLE IF NOT EXISTS places_fts USING fts5(
       name,
       brand_name,

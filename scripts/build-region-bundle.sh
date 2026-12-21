@@ -7,8 +7,8 @@
 #
 # Prerequisites: osmium + python3 osmium bindings, duckdb, node (>=22), gzip
 # Output: geocoding-data.sqlite.gz, overture-places.sqlite.gz,
-#         search.sqlite.gz, transit.sqlite.gz, shards.json, shards/,
-#         manifest-entry.json
+#         overture-transportation.sqlite.gz, search.sqlite.gz,
+#         transit.sqlite.gz, shards.json, shards/, manifest-entry.json
 
 set -euo pipefail
 
@@ -129,6 +129,41 @@ duckdb -c "
   DETACH places_db;
 "
 
+# ── 5b. Build Overture transportation speed limits SQLite via DuckDB ─────────
+# Only segments carrying speed limits are shipped: they are ~500 KB gzipped
+# for a metro bbox, vs ~1.4 MB when access/surface/turn attributes are included,
+# and only the speed-limit slice currently has a consumer
+# (`services/speedLimits/overtureRoads.ts`).
+echo "==> Building overture-transportation.sqlite with DuckDB …"
+duckdb -c "
+  INSTALL spatial; LOAD spatial;
+  INSTALL sqlite; LOAD sqlite;
+  SET s3_region='us-west-2';
+  ATTACH '${WORK_DIR}/overture-transportation.sqlite' AS roads_db (TYPE SQLITE);
+  CREATE TABLE roads_db.segments AS
+    SELECT
+      id,
+      names.primary AS name,
+      class AS road_class,
+      subtype,
+      to_json(speed_limits) AS speed_limits,
+      version AS overture_version,
+      bbox.ymin AS bbox_min_lat,
+      bbox.xmin AS bbox_min_lon,
+      bbox.ymax AS bbox_max_lat,
+      bbox.xmax AS bbox_max_lon,
+      ST_AsGeoJSON(geometry) AS geometry
+    FROM read_parquet(
+      's3://overturemaps-us-west-2/release/${OVERTURE_RELEASE}/theme=transportation/type=segment/*',
+      hive_partitioning=1
+    )
+    WHERE bbox.xmin BETWEEN ${WEST} AND ${EAST}
+      AND bbox.ymin BETWEEN ${SOUTH} AND ${NORTH}
+      AND speed_limits IS NOT NULL
+      AND len(speed_limits) > 0;
+  DETACH roads_db;
+"
+
 # ── 6. Optional transit timetable ───────────────────────────────────────────
 # Scheduled connections for offline journey planning (Tier 0). Opt-in because a
 # pack build does not necessarily have the region's GTFS zip to hand; without it
@@ -151,6 +186,7 @@ fi
 echo "==> Compressing outputs …"
 gzip -9 -k "$WORK_DIR/geocoding-data.sqlite"
 gzip -9 -k "$WORK_DIR/overture-places.sqlite"
+gzip -9 -k "$WORK_DIR/overture-transportation.sqlite"
 gzip -9 -k "$WORK_DIR/search.sqlite"
 gzip -9 -k "$WORK_DIR/transit.sqlite"
 
@@ -158,6 +194,8 @@ GEOCODING_SIZE=$(stat -f%z "$WORK_DIR/geocoding-data.sqlite.gz" 2>/dev/null \
   || stat -c%s "$WORK_DIR/geocoding-data.sqlite.gz")
 PLACES_SIZE=$(stat -f%z "$WORK_DIR/overture-places.sqlite.gz" 2>/dev/null \
   || stat -c%s "$WORK_DIR/overture-places.sqlite.gz")
+TRANSPORTATION_SIZE=$(stat -f%z "$WORK_DIR/overture-transportation.sqlite.gz" 2>/dev/null \
+  || stat -c%s "$WORK_DIR/overture-transportation.sqlite.gz")
 SEARCH_SIZE=$(stat -f%z "$WORK_DIR/search.sqlite.gz" 2>/dev/null \
   || stat -c%s "$WORK_DIR/search.sqlite.gz")
 TRANSIT_SIZE=$(stat -f%z "$WORK_DIR/transit.sqlite.gz" 2>/dev/null \
@@ -174,6 +212,8 @@ cat > "$WORK_DIR/manifest-entry.json" <<EOF
   "geocodingSizeBytes": ${GEOCODING_SIZE},
   "placesUrl": "https://cdn.example.com/regions/${REGION_ID}/overture-places.sqlite.gz",
   "placesSizeBytes": ${PLACES_SIZE},
+  "transportationUrl": "https://cdn.example.com/regions/${REGION_ID}/overture-transportation.sqlite.gz",
+  "transportationSizeBytes": ${TRANSPORTATION_SIZE},
   "searchIndexUrl": "https://cdn.example.com/regions/${REGION_ID}/search.sqlite.gz",
   "searchIndexSizeBytes": ${SEARCH_SIZE},
   "transitIndexUrl": "https://cdn.example.com/regions/${REGION_ID}/transit.sqlite.gz",
@@ -184,6 +224,7 @@ EOF
 # ── 9. Copy outputs to current directory ─────────────────────────────────────
 cp "$WORK_DIR/geocoding-data.sqlite.gz" .
 cp "$WORK_DIR/overture-places.sqlite.gz" .
+cp "$WORK_DIR/overture-transportation.sqlite.gz" .
 cp "$WORK_DIR/search.sqlite.gz" .
 cp "$WORK_DIR/transit.sqlite.gz" .
 if [ -n "$TIMETABLE_GZ" ]; then
@@ -197,6 +238,7 @@ echo ""
 echo "=== BUILD COMPLETE ==="
 echo "  geocoding-data.sqlite.gz  (${GEOCODING_SIZE} bytes)"
 echo "  overture-places.sqlite.gz  (${PLACES_SIZE} bytes)"
+echo "  overture-transportation.sqlite.gz (${TRANSPORTATION_SIZE} bytes)"
 echo "  search.sqlite.gz           (${SEARCH_SIZE} bytes)"
 echo "  transit.sqlite.gz          (${TRANSIT_SIZE} bytes)"
 if [ -n "$TIMETABLE_GZ" ]; then

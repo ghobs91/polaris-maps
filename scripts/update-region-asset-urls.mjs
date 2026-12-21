@@ -140,16 +140,21 @@ export function stampCatalog(
     const searchName = assetName(region.id, 'search.sqlite');
     const transitName = assetName(region.id, 'transit.sqlite');
     const timetableName = assetName(region.id, 'transit-timetable.sqlite');
+    const transportationName = assetName(region.id, 'overture-transportation.sqlite');
     const stamped = {
       ...region,
       searchIndexUrl: `${prefix}/${searchName}`,
       transitIndexUrl: `${prefix}/${transitName}`,
+      transportationUrl: `${prefix}/${transportationName}`,
     };
     if (typeof size.searchIndexSizeBytes === 'number') {
       stamped.searchIndexSizeBytes = size.searchIndexSizeBytes;
     }
     if (typeof size.transitIndexSizeBytes === 'number') {
       stamped.transitIndexSizeBytes = size.transitIndexSizeBytes;
+    }
+    if (typeof size.transportationSizeBytes === 'number') {
+      stamped.transportationSizeBytes = size.transportationSizeBytes;
     }
     // Per-asset manifest: enables resumable + mirror-aware + delta downloads
     // on the client (checksum/size let an unchanged asset be skipped).
@@ -178,6 +183,16 @@ export function stampCatalog(
         transitName,
         `${prefix}/${transitName}`,
         size.transitIndexSizeBytes,
+        checksums,
+        mirrorPrefixes,
+      ),
+      // Overture transportation speed limits for roads the router has no
+      // maxspeed for. Optional: only regions whose builder extracted it list it.
+      assetEntry(
+        'overture-transportation.sqlite',
+        transportationName,
+        `${prefix}/${transportationName}`,
+        size.transportationSizeBytes,
         checksums,
         mirrorPrefixes,
       ),

@@ -201,7 +201,13 @@ async function checkCatalog() {
   }
 }
 
-const ASSET_FIELDS = ['geocodingUrl', 'placesUrl', 'searchIndexUrl', 'transitIndexUrl'];
+const ASSET_FIELDS = [
+  'geocodingUrl',
+  'placesUrl',
+  'transportationUrl',
+  'searchIndexUrl',
+  'transitIndexUrl',
+];
 
 /** The first asset a download would actually fetch for this region. */
 function firstAssetUrl(region) {
