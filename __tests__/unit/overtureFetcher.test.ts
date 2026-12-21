@@ -161,6 +161,68 @@ describe('overtureFeatureToPlace', () => {
   it('leaves yelp undefined when no Yelp listing is present', () => {
     expect(overtureFeatureToPlace(makeOverturePlace())!.yelp).toBeUndefined();
   });
+
+  it('retains full addresses, contact arrays, alt names, taxonomy and provenance', () => {
+    const result = overtureFeatureToPlace(
+      makeOverturePlace({
+        version: 3,
+        names: {
+          primary: 'Calda Pizzeria',
+          common: { es: 'Pizzería Calda', it: 'Pizzeria Calda' },
+          rules: [{ value: 'Calda', variant: 'alternate' }],
+        },
+        taxonomy: {
+          primary: 'pizza_restaurant',
+          hierarchy: ['food_and_drink', 'restaurant', 'pizza_restaurant'],
+          alternates: ['italian_restaurant'],
+        },
+        addresses: [
+          {
+            freeform: '2890 Hempstead Tpke',
+            locality: 'Hempstead',
+            region: 'NY',
+            postcode: '11756',
+            country: 'US',
+          },
+          { freeform: '12 Main St', locality: 'Levittown', region: 'NY', country: 'US' },
+        ],
+        phones: ['+1 516-555-0100', '+1 516-555-0101'],
+        websites: ['https://calda.example', 'https://calda.example/menu'],
+        emails: ['hi@calda.example'],
+        sources: [
+          { property: '', dataset: 'Meta', record_id: 'abc', license: 'CDLA-Permissive-2.0' },
+        ],
+      }),
+    )!;
+
+    expect(result.addresses).toHaveLength(2);
+    expect(result.addresses![1].locality).toBe('Levittown');
+    expect(result.phones).toEqual(['+1 516-555-0100', '+1 516-555-0101']);
+    expect(result.websites).toHaveLength(2);
+    expect(result.phone).toBe('+1 516-555-0100');
+    expect(result.website).toBe('https://calda.example');
+    expect(result.emails).toEqual(['hi@calda.example']);
+    expect(result.altNames).toEqual([
+      'Pizzería Calda',
+      'Pizzeria Calda',
+      'Calda',
+      'italian_restaurant',
+    ]);
+    expect(result.taxonomy).toEqual({
+      primary: 'pizza_restaurant',
+      hierarchy: ['food_and_drink', 'restaurant', 'pizza_restaurant'],
+      alternates: ['italian_restaurant'],
+      basicCategory: 'restaurant',
+    });
+    expect(result.confidence).toBe(0.92);
+    expect(result.overtureVersion).toBe(3);
+    expect(result.sources?.[0].dataset).toBe('Meta');
+  });
+
+  it('keeps the confidence boundary at OVERTURE_MIN_CONFIDENCE (0.5)', () => {
+    expect(overtureFeatureToPlace(makeOverturePlace({ confidence: 0.49 }))).toBeNull();
+    expect(overtureFeatureToPlace(makeOverturePlace({ confidence: 0.5 }))).not.toBeNull();
+  });
 });
 
 describe('extractYelpListingUrl', () => {
@@ -464,6 +526,31 @@ describe('mapOvertureCategory', () => {
 
   it('maps "bagel_shop" basic_category to deli', () => {
     expect(mapOvertureCategory(makeOverturePlace({ basic_category: 'bagel_shop' }))).toBe('deli');
+  });
+
+  it('maps new OPC basic categories through overrides and keyword rules', () => {
+    const cases: Array<[string, string]> = [
+      ['casual_eatery', 'restaurant'],
+      ['food_and_beverage_store', 'grocery'],
+      ['grocery_store', 'grocery'],
+      ['pharmacy_and_drug_store', 'pharmacy'],
+      ['movie_theater', 'cinema'],
+      ['police_station', 'police'],
+      ['lodging', 'hotel'],
+      ['scenic_viewpoint', 'viewpoint'],
+    ];
+    for (const [basic, expected] of cases) {
+      expect(mapOvertureCategory(makeOverturePlace({ basic_category: basic }))).toBe(expected);
+    }
+    expect(
+      mapOvertureCategory(
+        makeOverturePlace({
+          basic_category: 'neighborhood',
+          categories: undefined,
+          taxonomy: undefined,
+        }),
+      ),
+    ).toBe('other');
   });
 });
 

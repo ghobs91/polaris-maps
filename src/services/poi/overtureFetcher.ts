@@ -15,6 +15,16 @@ import { throwIfAborted, withSourceTimeout, withTimeout } from '../search/abortU
 import { invalidateSearchCacheForBbox } from '../search/searchCache';
 import { canonicalYelpListingUrl } from './externalRatings/yelpProvider';
 import { isFeatureEnabled } from '../config/remoteConfig';
+import { mapOvertureCategoryNameByRule } from './overtureCategoryMap';
+
+/**
+ * Minimum Overture existence confidence for keeping a place.
+ * Overture documents `confidence` as the primary filter and recommends
+ * ~0.95 for strict use; 0.5 keeps the cache usable for POI search while
+ * dropping the large low-confidence tail (duplicates / suspect records).
+ * Region bundle builders apply the same threshold.
+ */
+export const OVERTURE_MIN_CONFIDENCE = 0.5;
 
 /** Preferred place-tile zoom; clamped to the archive header's `maxZoom` at runtime. */
 const TILE_ZOOM = 15;
@@ -507,11 +517,23 @@ export async function importOverturePlacesFromGeoJSON(
 /** `places` insert columns, shared by the Overture upsert paths. */
 const PLACES_UPSERT_COLUMNS = `uuid, name, category, lat, lng, geohash8,
   address_street, address_city, address_state, address_postcode, address_country,
-  phone, website, yelp, social_media, emails, brand_name, hours, avg_rating, review_count,
+  addresses, phone, website, phones, websites, yelp, social_media, emails,
+  alt_names, taxonomy, confidence, overture_version, sources,
+  brand_name, brand_wikidata, hours, avg_rating, review_count,
   status, source, author_pubkey, signature, created_at, updated_at`;
 
-/** Rows per multi-row INSERT; 26 columns keeps us under SQLite's 999-variable cap. */
-const PLACES_INSERT_ROWS = 30;
+/** Column count for the place upsert; kept in sync with the column list above. */
+const PLACES_COLUMN_COUNT = 35;
+
+/** Rows per multi-row INSERT; 35 columns keeps us under SQLite's 999-variable cap. */
+const PLACES_INSERT_ROWS = 24;
+
+/** Serialise a non-empty array/object as JSON, or null when absent/empty. */
+function jsonOrNull(value: unknown): string | null {
+  if (value == null) return null;
+  if (Array.isArray(value) && value.length === 0) return null;
+  return JSON.stringify(value);
+}
 
 /** Map a `Place` to its `PLACES_UPSERT_COLUMNS` bind values (order matters). */
 function placeToInsertParams(p: Place): SQLiteBindValue[] {
@@ -527,12 +549,21 @@ function placeToInsertParams(p: Place): SQLiteBindValue[] {
     p.addressState ?? null,
     p.addressPostcode ?? null,
     p.addressCountry ?? null,
+    jsonOrNull(p.addresses),
     p.phone ?? null,
     p.website ?? null,
+    jsonOrNull(p.phones),
+    jsonOrNull(p.websites),
     p.yelp ?? null,
-    p.socials?.length ? JSON.stringify(p.socials) : null,
-    p.emails?.length ? JSON.stringify(p.emails) : null,
+    jsonOrNull(p.socials),
+    jsonOrNull(p.emails),
+    jsonOrNull(p.altNames),
+    jsonOrNull(p.taxonomy),
+    p.confidence ?? null,
+    p.overtureVersion ?? null,
+    jsonOrNull(p.sources),
     p.brandName ?? null,
+    p.brandWikidata ?? null,
     p.hours ?? null,
     p.avgRating ?? null,
     p.reviewCount ?? 0,
@@ -580,7 +611,7 @@ export async function upsertPlacesInBatches(
   batches: AsyncIterable<readonly Place[]>,
 ): Promise<number> {
   const db = await getDatabase();
-  const rowPlaceholders = `(${Array(26).fill('?').join(', ')})`;
+  const rowPlaceholders = `(${Array(PLACES_COLUMN_COUNT).fill('?').join(', ')})`;
   let written = 0;
 
   for await (const batch of batches) {
@@ -602,12 +633,21 @@ export async function upsertPlacesInBatches(
              address_state = COALESCE(excluded.address_state, places.address_state),
              address_postcode = COALESCE(excluded.address_postcode, places.address_postcode),
              address_country = COALESCE(excluded.address_country, places.address_country),
+             addresses = COALESCE(excluded.addresses, places.addresses),
              phone = COALESCE(excluded.phone, places.phone),
              website = COALESCE(excluded.website, places.website),
+             phones = COALESCE(excluded.phones, places.phones),
+             websites = COALESCE(excluded.websites, places.websites),
              yelp = COALESCE(excluded.yelp, places.yelp),
              social_media = COALESCE(excluded.social_media, places.social_media),
              emails = COALESCE(excluded.emails, places.emails),
+             alt_names = COALESCE(excluded.alt_names, places.alt_names),
+             taxonomy = COALESCE(excluded.taxonomy, places.taxonomy),
+             confidence = COALESCE(excluded.confidence, places.confidence),
+             overture_version = COALESCE(excluded.overture_version, places.overture_version),
+             sources = COALESCE(excluded.sources, places.sources),
              brand_name = COALESCE(excluded.brand_name, places.brand_name),
+             brand_wikidata = COALESCE(excluded.brand_wikidata, places.brand_wikidata),
              status = excluded.status,
              updated_at = excluded.updated_at`,
           chunk.flatMap(placeToInsertParams),
@@ -1285,31 +1325,35 @@ const CATEGORY_MAP: Record<string, PlaceCategory> = {
  * as a legacy fallback for region packs built from older releases.
  * Falls back to 'other'.
  */
+/** Resolve one Overture category id: OPC overrides/rules, then legacy labels. */
+function lookupCategoryName(name?: string | null): PlaceCategory | undefined {
+  if (!name) return undefined;
+  return CATEGORY_MAP[name] ?? mapOvertureCategoryNameByRule(name);
+}
+
 export function mapOvertureCategory(feature: OverturePlace): PlaceCategory {
   const props = feature.properties;
 
   // Try basic_category first (simplest, most accurate)
-  if (props.basic_category && CATEGORY_MAP[props.basic_category]) {
-    return CATEGORY_MAP[props.basic_category];
-  }
+  const basic = lookupCategoryName(props.basic_category);
+  if (basic) return basic;
 
   // Try taxonomy.primary
-  if (props.taxonomy?.primary && CATEGORY_MAP[props.taxonomy.primary]) {
-    return CATEGORY_MAP[props.taxonomy.primary];
-  }
+  const primary = lookupCategoryName(props.taxonomy?.primary);
+  if (primary) return primary;
 
-  // Walk taxonomy hierarchy from specific to broad
+  // Walk taxonomy hierarchy from specific to broad (always passes through the
+  // OPC basic category, which the map covers).
   if (props.taxonomy?.hierarchy) {
     for (let i = props.taxonomy.hierarchy.length - 1; i >= 0; i--) {
-      const mapped = CATEGORY_MAP[props.taxonomy.hierarchy[i]];
+      const mapped = lookupCategoryName(props.taxonomy.hierarchy[i]);
       if (mapped) return mapped;
     }
   }
 
   // Legacy (pre-v2.0.0 data / region packs) still carry `categories`.
-  if (props.categories?.primary && CATEGORY_MAP[props.categories.primary]) {
-    return CATEGORY_MAP[props.categories.primary];
-  }
+  const legacy = lookupCategoryName(props.categories?.primary);
+  if (legacy) return legacy;
 
   return 'other';
 }
@@ -1355,11 +1399,35 @@ export function overtureFeatureToPlace(feature: OverturePlace): Place | null {
   const [lng, lat] = feature.geometry.coordinates;
   if (lat == null || lng == null) return null;
 
-  // Skip low-confidence places (threshold lowered to capture more businesses
-  // in commercial areas where Overture data is rich but confidence varies)
-  if (props.confidence != null && props.confidence < 0.3) return null;
+  // Skip low-confidence places (Overture recommends confidence as the primary
+  // filter; the low tail is dominated by duplicates and suspect records).
+  if (props.confidence != null && props.confidence < OVERTURE_MIN_CONFIDENCE) return null;
 
   const addr = props.addresses?.[0];
+  const addresses = props.addresses?.length
+    ? props.addresses.map((a) => ({
+        freeform: a.freeform ?? undefined,
+        locality: a.locality ?? undefined,
+        region: a.region ?? undefined,
+        postcode: a.postcode ?? undefined,
+        country: a.country ?? undefined,
+      }))
+    : undefined;
+  const phones = props.phones?.filter((p): p is string => typeof p === 'string' && p.length > 0);
+  const websites = props.websites?.filter(
+    (w): w is string => typeof w === 'string' && w.length > 0,
+  );
+  const taxonomyTaxonomy = props.taxonomy;
+  const taxonomy =
+    taxonomyTaxonomy || props.basic_category
+      ? {
+          primary: taxonomyTaxonomy?.primary,
+          hierarchy: taxonomyTaxonomy?.hierarchy,
+          alternates: taxonomyTaxonomy?.alternates ?? taxonomyTaxonomy?.alternate,
+          basicCategory: props.basic_category,
+        }
+      : undefined;
+  const altNames = extractOvertureAltNames(feature);
   const now = Math.floor(Date.now() / 1000);
 
   return {
@@ -1374,11 +1442,19 @@ export function overtureFeatureToPlace(feature: OverturePlace): Place | null {
     addressState: addr?.region ?? undefined,
     addressPostcode: addr?.postcode ?? undefined,
     addressCountry: addr?.country ?? undefined,
-    phone: props.phones?.[0] ?? undefined,
-    website: props.websites?.[0] ?? undefined,
+    addresses,
+    phone: phones?.[0] ?? undefined,
+    website: websites?.[0] ?? undefined,
+    phones: phones?.length ? phones : undefined,
+    websites: websites?.length ? websites : undefined,
     yelp: extractYelpListingUrl([...(props.socials ?? []), ...(props.websites ?? [])]),
     socials: props.socials?.length ? props.socials : undefined,
     emails: props.emails?.length ? props.emails : undefined,
+    altNames,
+    taxonomy,
+    confidence: props.confidence,
+    overtureVersion: props.version,
+    sources: props.sources?.length ? props.sources : undefined,
     hours: undefined, // Overture doesn't include opening hours
     brandWikidata: props.brand?.wikidata ?? undefined,
     brandName: props.brand?.names?.primary ?? undefined,
@@ -1393,6 +1469,38 @@ export function overtureFeatureToPlace(feature: OverturePlace): Place | null {
   };
 }
 
+/**
+ * Collect alternate names for search: localized `names.common` values,
+ * structured `names.rules[].value`, and `taxonomy.alternates`. Duplicates of
+ * the primary name (case-insensitive) are dropped so the search index does not
+ * double-weight the same token.
+ */
+export function extractOvertureAltNames(feature: OverturePlace): string[] | undefined {
+  const props = feature.properties;
+  const primary = props.names?.primary?.trim().toLowerCase();
+  const raw: Array<string | undefined> = [];
+  if (props.names?.common) raw.push(...Object.values(props.names.common));
+  for (const rule of props.names?.rules ?? []) {
+    if (rule && typeof rule === 'object' && 'value' in rule) {
+      raw.push((rule as { value?: string }).value);
+    }
+  }
+  raw.push(...(props.taxonomy?.alternates ?? props.taxonomy?.alternate ?? []));
+
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const value of raw) {
+    if (typeof value !== 'string') continue;
+    const trimmed = value.trim();
+    if (!trimmed) continue;
+    const key = trimmed.toLowerCase();
+    if (key === primary || seen.has(key)) continue;
+    seen.add(key);
+    out.push(trimmed);
+  }
+  return out.length > 0 ? out : undefined;
+}
+
 // ---------------------------------------------------------------------------
 // SQLite upsert
 // ---------------------------------------------------------------------------
@@ -1402,10 +1510,10 @@ async function upsertOverturePlaces(
   opts?: { invalidateSearchCache?: boolean },
 ): Promise<void> {
   const db = await getDatabase();
-  // SQLite variable limit is 999. With 26 columns per row, max ~38 rows per statement.
-  // Use chunks of 30 rows to stay safely under the limit.
+  // SQLite variable limit is 999. With 35 columns per row, max ~28 rows per statement.
+  // Use chunks of 24 rows to stay safely under the limit.
   const CHUNK_SIZE = PLACES_INSERT_ROWS;
-  const colCount = 26;
+  const colCount = PLACES_COLUMN_COUNT;
 
   interface FtsRow {
     rowid: number;
@@ -1451,12 +1559,21 @@ async function upsertOverturePlaces(
           address_state = COALESCE(excluded.address_state, places.address_state),
           address_postcode = COALESCE(excluded.address_postcode, places.address_postcode),
           address_country = COALESCE(excluded.address_country, places.address_country),
+          addresses = COALESCE(excluded.addresses, places.addresses),
           phone = COALESCE(excluded.phone, places.phone),
           website = COALESCE(excluded.website, places.website),
+          phones = COALESCE(excluded.phones, places.phones),
+          websites = COALESCE(excluded.websites, places.websites),
           yelp = COALESCE(excluded.yelp, places.yelp),
           social_media = COALESCE(excluded.social_media, places.social_media),
           emails = COALESCE(excluded.emails, places.emails),
+          alt_names = COALESCE(excluded.alt_names, places.alt_names),
+          taxonomy = COALESCE(excluded.taxonomy, places.taxonomy),
+          confidence = COALESCE(excluded.confidence, places.confidence),
+          overture_version = COALESCE(excluded.overture_version, places.overture_version),
+          sources = COALESCE(excluded.sources, places.sources),
           brand_name = COALESCE(excluded.brand_name, places.brand_name),
+          brand_wikidata = COALESCE(excluded.brand_wikidata, places.brand_wikidata),
           status = excluded.status,
           updated_at = excluded.updated_at
         RETURNING rowid, uuid, name, brand_name, category, address_city`,

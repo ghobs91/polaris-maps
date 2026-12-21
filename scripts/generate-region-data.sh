@@ -266,7 +266,7 @@ fi
 # Step 5: Extract Overture Maps places for the region
 # ---------------------------------------------------------------------------
 OVERTURE_PLACES="${DEST_DIR}/overture-places.geojson"
-OVERTURE_RELEASE="${OVERTURE_RELEASE:-2026-09-23.1}"
+OVERTURE_RELEASE="${OVERTURE_RELEASE:-2026-12-16.0}"
 if [ -f "${OVERTURE_PLACES}" ]; then
   echo "[5/5] Overture places already extracted, skipping."
 else
@@ -313,8 +313,13 @@ else
             ),
             'properties', json_object(
               'id', id,
+              'version', version,
               'names', CASE WHEN names IS NOT NULL
-                THEN json_object('primary', names.primary)
+                THEN json_object(
+                  'primary', names.primary,
+                  'common', names.common,
+                  'rules', names.rules
+                )
                 ELSE NULL END,
               'taxonomy', CASE WHEN taxonomy IS NOT NULL
                 THEN json_object(
@@ -327,18 +332,16 @@ else
               'confidence', ROUND(confidence, 4),
               'websites', websites,
               'phones', phones,
-              'addresses', CASE WHEN addresses IS NOT NULL AND len(addresses) > 0
-                THEN json_array(json_object(
-                  'freeform', addresses[1].freeform,
-                  'locality', addresses[1].locality,
-                  'postcode', addresses[1].postcode,
-                  'region', addresses[1].region,
-                  'country', addresses[1].country
-                ))
-                ELSE NULL END,
+              'emails', emails,
+              'socials', socials,
+              'sources', sources,
+              'addresses', addresses,
               'operating_status', operating_status,
               'brand', CASE WHEN brand IS NOT NULL AND brand.names IS NOT NULL
-                THEN json_object('names', json_object('primary', brand.names.primary))
+                THEN json_object(
+                  'names', json_object('primary', brand.names.primary),
+                  'wikidata', brand.wikidata
+                )
                 ELSE NULL END
             )
           ) as feature
@@ -346,7 +349,7 @@ else
         WHERE
           bbox.xmin BETWEEN ${BBOX_WEST} AND ${BBOX_EAST}
           AND bbox.ymin BETWEEN ${BBOX_SOUTH} AND ${BBOX_NORTH}
-          AND confidence > 0.5
+          AND confidence >= 0.5
       ) TO '${OVERTURE_PLACES}' (FORMAT JSON, ARRAY true);
     " 2>&1 && {
       # Wrap the JSON array into a proper GeoJSON FeatureCollection

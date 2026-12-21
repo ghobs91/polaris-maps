@@ -78,13 +78,40 @@ interface OvertureBundleRow {
   website: string | null;
   brand_wikidata: string | null;
   brand_name: string | null;
+  // Optional enrichment columns (present in bundles built after the Overture
+  // field-retention change; older bundles fall back to the flat columns).
+  names_common?: string | null;
+  names_rules?: string | null;
+  taxonomy_alternates?: string | null;
+  addresses?: string | null;
+  phones?: string | null;
+  websites?: string | null;
+  emails?: string | null;
+  socials?: string | null;
+  sources?: string | null;
+  overture_version?: number | null;
 }
 
-/** Bundle columns, kept in sync with `build-region-bundle.sh`. */
-const BUNDLE_COLUMNS = `id, name, basic_category, category_primary, taxonomy_primary,
+/** Legacy bundle columns, kept in sync with `build-region-bundle.sh`. */
+const BUNDLE_COLUMNS_LEGACY = `id, name, basic_category, category_primary, taxonomy_primary,
   taxonomy_hierarchy, confidence, operating_status, lng, lat, addr_freeform,
   addr_locality, addr_region, addr_postcode, addr_country, phone, website,
   brand_wikidata, brand_name`;
+
+/** Enriched bundle columns; preferred when the bundle has them. */
+const BUNDLE_COLUMNS_ENRICHED = `${BUNDLE_COLUMNS_LEGACY},
+  names_common, names_rules, taxonomy_alternates, addresses, phones, websites,
+  emails, socials, sources, overture_version`;
+
+/** Parse a JSON array/object column, returning the parsed value or undefined. */
+function parseJson<T = unknown>(value: string | null | undefined): T | undefined {
+  if (!value) return undefined;
+  try {
+    return JSON.parse(value) as T;
+  } catch {
+    return undefined;
+  }
+}
 
 function parseJsonArray(value: string | null): string[] | undefined {
   if (!value) return undefined;
@@ -108,17 +135,33 @@ function rowToOvertureFeature(row: OvertureBundleRow): OverturePlace {
     operating_status:
       (row.operating_status as OverturePlace['properties']['operating_status']) ?? undefined,
     basic_category: row.basic_category ?? undefined,
+    version: row.overture_version ?? undefined,
   };
 
-  if (row.name) properties.names = { primary: row.name };
+  if (row.name) {
+    const namesCommon = parseJson<Record<string, string>>(row.names_common);
+    const namesRules = parseJson<NonNullable<OverturePlace['properties']['names']>['rules']>(
+      row.names_rules,
+    );
+    properties.names = {
+      primary: row.name,
+      ...(namesCommon ? { common: namesCommon } : {}),
+      ...(namesRules ? { rules: namesRules } : {}),
+    };
+  }
   if (row.category_primary) properties.categories = { primary: row.category_primary };
-  if (row.taxonomy_primary || row.taxonomy_hierarchy) {
+  const taxonomyAlternates = parseJsonArray(row.taxonomy_alternates ?? null);
+  if (row.taxonomy_primary || row.taxonomy_hierarchy || taxonomyAlternates) {
     properties.taxonomy = {
       primary: row.taxonomy_primary ?? undefined,
       hierarchy: parseJsonArray(row.taxonomy_hierarchy),
+      ...(taxonomyAlternates ? { alternates: taxonomyAlternates } : {}),
     };
   }
-  if (
+  const addresses = parseJson<NonNullable<OverturePlace['properties']['addresses']>>(row.addresses);
+  if (addresses && addresses.length > 0) {
+    properties.addresses = addresses;
+  } else if (
     row.addr_freeform ||
     row.addr_locality ||
     row.addr_region ||
@@ -135,8 +178,17 @@ function rowToOvertureFeature(row: OvertureBundleRow): OverturePlace {
       },
     ];
   }
-  if (row.phone) properties.phones = [row.phone];
-  if (row.website) properties.websites = [row.website];
+  const phones = parseJsonArray(row.phones ?? null);
+  const websites = parseJsonArray(row.websites ?? null);
+  properties.phones = phones && phones.length > 0 ? phones : row.phone ? [row.phone] : undefined;
+  properties.websites =
+    websites && websites.length > 0 ? websites : row.website ? [row.website] : undefined;
+  const emails = parseJsonArray(row.emails ?? null);
+  if (emails && emails.length > 0) properties.emails = emails;
+  const socials = parseJsonArray(row.socials ?? null);
+  if (socials && socials.length > 0) properties.socials = socials;
+  const sources = parseJson<NonNullable<OverturePlace['properties']['sources']>>(row.sources);
+  if (sources && sources.length > 0) properties.sources = sources;
   if (row.brand_wikidata || row.brand_name) {
     properties.brand = {
       wikidata: row.brand_wikidata,
@@ -170,13 +222,27 @@ export async function importRegionOverturePlacesFromSqlite(dbPath: string): Prom
     const total = countRow?.cnt ?? 0;
     if (total === 0) return 0;
 
+    // Prefer the enriched columns; older bundles keep working through the flat
+    // column list (fall back on the first prepare error and stay there).
+    let columns = BUNDLE_COLUMNS_ENRICHED;
+
     let offset = 0;
     async function* batches(): AsyncIterable<Place[]> {
       while (offset < total) {
-        const rows = await src.getAllAsync<OvertureBundleRow>(
-          `SELECT ${BUNDLE_COLUMNS} FROM places LIMIT ? OFFSET ?`,
-          [BUNDLE_BATCH_ROWS, offset],
-        );
+        let rows: OvertureBundleRow[];
+        try {
+          rows = await src.getAllAsync<OvertureBundleRow>(
+            `SELECT ${columns} FROM places LIMIT ? OFFSET ?`,
+            [BUNDLE_BATCH_ROWS, offset],
+          );
+        } catch (err) {
+          if (columns === BUNDLE_COLUMNS_LEGACY) throw err;
+          columns = BUNDLE_COLUMNS_LEGACY;
+          rows = await src.getAllAsync<OvertureBundleRow>(
+            `SELECT ${columns} FROM places LIMIT ? OFFSET ?`,
+            [BUNDLE_BATCH_ROWS, offset],
+          );
+        }
         if (rows.length === 0) break;
         offset += rows.length;
 

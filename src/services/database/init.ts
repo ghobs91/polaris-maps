@@ -194,12 +194,21 @@ async function initializeSchema(database: SQLite.SQLiteDatabase): Promise<void> 
       address_state TEXT,
       address_postcode TEXT,
       address_country TEXT,
+      addresses TEXT,
       phone TEXT,
       website TEXT,
+      phones TEXT,
+      websites TEXT,
       yelp TEXT,
       social_media TEXT,
       emails TEXT,
+      alt_names TEXT,
+      taxonomy TEXT,
+      confidence REAL,
+      overture_version INTEGER,
+      sources TEXT,
       brand_name TEXT,
+      brand_wikidata TEXT,
       hours TEXT,
       avg_rating REAL,
       review_count INTEGER DEFAULT 0,
@@ -398,6 +407,15 @@ async function initializeSchema(database: SQLite.SQLiteDatabase): Promise<void> 
     `ALTER TABLE places ADD COLUMN social_media TEXT`,
     `ALTER TABLE places ADD COLUMN emails TEXT`,
     `ALTER TABLE places ADD COLUMN yelp TEXT`,
+    `ALTER TABLE places ADD COLUMN alt_names TEXT`,
+    `ALTER TABLE places ADD COLUMN taxonomy TEXT`,
+    `ALTER TABLE places ADD COLUMN addresses TEXT`,
+    `ALTER TABLE places ADD COLUMN phones TEXT`,
+    `ALTER TABLE places ADD COLUMN websites TEXT`,
+    `ALTER TABLE places ADD COLUMN sources TEXT`,
+    `ALTER TABLE places ADD COLUMN confidence REAL`,
+    `ALTER TABLE places ADD COLUMN overture_version INTEGER`,
+    `ALTER TABLE places ADD COLUMN brand_wikidata TEXT`,
   ]) {
     try {
       await database.execAsync(ddl);
@@ -594,7 +612,48 @@ async function migrateSearchIndexes(database: SQLite.SQLiteDatabase): Promise<vo
  * have taken over.
  */
 async function migrateUnifiedSearchIndex(database: SQLite.SQLiteDatabase): Promise<void> {
+  // Upgrade pre-alt_names installs: add the column, preserve existing rows,
+  // and drop the FTS projections + triggers so SEARCH_DOCS_DDL recreates them
+  // with the new column ordering (triggers are IF NOT EXISTS, so they would
+  // otherwise keep writing the old column set).
+  const docCols = await database.getAllAsync<{ name: string }>('PRAGMA table_info(search_docs)');
+  const hasDocTable = docCols.length > 0;
+  if (hasDocTable && !docCols.some((c) => c.name === 'alt_names')) {
+    await database.execAsync('ALTER TABLE search_docs ADD COLUMN alt_names TEXT');
+    await database.execAsync(`
+      UPDATE search_docs
+         SET alt_names = (SELECT alt_names FROM places WHERE places.uuid = search_docs.ref_id)
+       WHERE kind = 'poi' AND alt_names IS NULL
+    `);
+  }
+  const ftsCols = await database.getAllAsync<{ name: string }>(
+    'PRAGMA table_info(search_docs_fts)',
+  );
+  const legacyFts = ftsCols.length > 0 && !ftsCols.some((c) => c.name === 'alt_names');
+  if (legacyFts) {
+    await database.execAsync(`
+      DROP TRIGGER IF EXISTS search_docs_fts_insert;
+      DROP TRIGGER IF EXISTS search_docs_fts_delete;
+      DROP TRIGGER IF EXISTS search_docs_fts_update;
+      DROP TRIGGER IF EXISTS search_docs_from_places_insert;
+      DROP TRIGGER IF EXISTS search_docs_from_places_delete;
+      DROP TRIGGER IF EXISTS search_docs_from_places_update;
+      DROP TRIGGER IF EXISTS search_docs_from_geo_insert;
+      DROP TRIGGER IF EXISTS search_docs_from_geo_delete;
+      DROP TRIGGER IF EXISTS search_docs_from_geo_update;
+      DROP TABLE IF EXISTS search_docs_fts;
+      DROP TABLE IF EXISTS search_docs_trigram;
+    `);
+  }
+
   await database.execAsync(SEARCH_DOCS_DDL);
+
+  if (legacyFts) {
+    await database.execAsync(`
+      INSERT INTO search_docs_fts(search_docs_fts) VALUES('rebuild');
+      INSERT INTO search_docs_trigram(search_docs_trigram) VALUES('rebuild');
+    `);
+  }
 
   const existing = await database.getFirstAsync<{ n: number }>(
     'SELECT COUNT(*) AS n FROM search_docs',
@@ -605,11 +664,11 @@ async function migrateUnifiedSearchIndex(database: SQLite.SQLiteDatabase): Promi
   // keeps the unique doc_key honest if a trigger already fired mid-migration.
   await database.execAsync(`
     INSERT OR IGNORE INTO search_docs (
-      doc_key, kind, name, brand, category, housenumber, street, city, state,
+      doc_key, kind, name, alt_names, brand, category, housenumber, street, city, state,
       postcode, country, lat, lng, importance, interpolated, ref_id
     )
     SELECT
-      'place:' || uuid, 'poi', name, brand_name, category, NULL, address_street,
+      'place:' || uuid, 'poi', name, alt_names, brand_name, category, NULL, address_street,
       address_city, address_state, address_postcode, address_country,
       lat, lng, COALESCE(review_count, 0) / 50.0, 0, uuid
     FROM places;
@@ -651,6 +710,7 @@ export const SEARCH_DOCS_DDL = `
     doc_key TEXT NOT NULL UNIQUE,
     kind TEXT NOT NULL,
     name TEXT,
+    alt_names TEXT,
     brand TEXT,
     category TEXT,
     housenumber TEXT,
@@ -671,6 +731,7 @@ export const SEARCH_DOCS_DDL = `
 
   CREATE VIRTUAL TABLE IF NOT EXISTS search_docs_fts USING fts5(
     name,
+    alt_names,
     brand,
     category,
     street,
@@ -684,6 +745,7 @@ export const SEARCH_DOCS_DDL = `
 
   CREATE VIRTUAL TABLE IF NOT EXISTS search_docs_trigram USING fts5(
     name,
+    alt_names,
     street,
     city,
     content='search_docs',
@@ -692,43 +754,44 @@ export const SEARCH_DOCS_DDL = `
   );
 
   CREATE TRIGGER IF NOT EXISTS search_docs_fts_insert AFTER INSERT ON search_docs BEGIN
-    INSERT INTO search_docs_fts(rowid, name, brand, category, street, city, housenumber)
-      VALUES (NEW.id, NEW.name, NEW.brand, NEW.category, NEW.street, NEW.city, NEW.housenumber);
-    INSERT INTO search_docs_trigram(rowid, name, street, city)
-      VALUES (NEW.id, NEW.name, NEW.street, NEW.city);
+    INSERT INTO search_docs_fts(rowid, name, alt_names, brand, category, street, city, housenumber)
+      VALUES (NEW.id, NEW.name, NEW.alt_names, NEW.brand, NEW.category, NEW.street, NEW.city, NEW.housenumber);
+    INSERT INTO search_docs_trigram(rowid, name, alt_names, street, city)
+      VALUES (NEW.id, NEW.name, NEW.alt_names, NEW.street, NEW.city);
   END;
 
   CREATE TRIGGER IF NOT EXISTS search_docs_fts_delete AFTER DELETE ON search_docs BEGIN
-    INSERT INTO search_docs_fts(search_docs_fts, rowid, name, brand, category, street, city, housenumber)
-      VALUES ('delete', OLD.id, OLD.name, OLD.brand, OLD.category, OLD.street, OLD.city, OLD.housenumber);
-    INSERT INTO search_docs_trigram(search_docs_trigram, rowid, name, street, city)
-      VALUES ('delete', OLD.id, OLD.name, OLD.street, OLD.city);
+    INSERT INTO search_docs_fts(search_docs_fts, rowid, name, alt_names, brand, category, street, city, housenumber)
+      VALUES ('delete', OLD.id, OLD.name, OLD.alt_names, OLD.brand, OLD.category, OLD.street, OLD.city, OLD.housenumber);
+    INSERT INTO search_docs_trigram(search_docs_trigram, rowid, name, alt_names, street, city)
+      VALUES ('delete', OLD.id, OLD.name, OLD.alt_names, OLD.street, OLD.city);
   END;
 
   CREATE TRIGGER IF NOT EXISTS search_docs_fts_update AFTER UPDATE ON search_docs BEGIN
-    INSERT INTO search_docs_fts(search_docs_fts, rowid, name, brand, category, street, city, housenumber)
-      VALUES ('delete', OLD.id, OLD.name, OLD.brand, OLD.category, OLD.street, OLD.city, OLD.housenumber);
-    INSERT INTO search_docs_trigram(search_docs_trigram, rowid, name, street, city)
-      VALUES ('delete', OLD.id, OLD.name, OLD.street, OLD.city);
-    INSERT INTO search_docs_fts(rowid, name, brand, category, street, city, housenumber)
-      VALUES (NEW.id, NEW.name, NEW.brand, NEW.category, NEW.street, NEW.city, NEW.housenumber);
-    INSERT INTO search_docs_trigram(rowid, name, street, city)
-      VALUES (NEW.id, NEW.name, NEW.street, NEW.city);
+    INSERT INTO search_docs_fts(search_docs_fts, rowid, name, alt_names, brand, category, street, city, housenumber)
+      VALUES ('delete', OLD.id, OLD.name, OLD.alt_names, OLD.brand, OLD.category, OLD.street, OLD.city, OLD.housenumber);
+    INSERT INTO search_docs_trigram(search_docs_trigram, rowid, name, alt_names, street, city)
+      VALUES ('delete', OLD.id, OLD.name, OLD.alt_names, OLD.street, OLD.city);
+    INSERT INTO search_docs_fts(rowid, name, alt_names, brand, category, street, city, housenumber)
+      VALUES (NEW.id, NEW.name, NEW.alt_names, NEW.brand, NEW.category, NEW.street, NEW.city, NEW.housenumber);
+    INSERT INTO search_docs_trigram(rowid, name, alt_names, street, city)
+      VALUES (NEW.id, NEW.name, NEW.alt_names, NEW.street, NEW.city);
   END;
 
   -- ── places → search_docs ───────────────────────────────────────────
   CREATE TRIGGER IF NOT EXISTS search_docs_from_places_insert AFTER INSERT ON places BEGIN
     INSERT INTO search_docs (
-      doc_key, kind, name, brand, category, street, city, state, postcode,
+      doc_key, kind, name, alt_names, brand, category, street, city, state, postcode,
       country, lat, lng, importance, ref_id
     ) VALUES (
-      'place:' || NEW.uuid, 'poi', NEW.name, NEW.brand_name, NEW.category,
+      'place:' || NEW.uuid, 'poi', NEW.name, NEW.alt_names, NEW.brand_name, NEW.category,
       NEW.address_street, NEW.address_city, NEW.address_state,
       NEW.address_postcode, NEW.address_country, NEW.lat, NEW.lng,
       COALESCE(NEW.review_count, 0) / 50.0, NEW.uuid
     )
     ON CONFLICT(doc_key) DO UPDATE SET
-      kind = 'poi', name = NEW.name, brand = NEW.brand_name, category = NEW.category,
+      kind = 'poi', name = NEW.name, alt_names = NEW.alt_names, brand = NEW.brand_name,
+      category = NEW.category,
       street = NEW.address_street, city = NEW.address_city, state = NEW.address_state,
       postcode = NEW.address_postcode, country = NEW.address_country,
       lat = NEW.lat, lng = NEW.lng,
@@ -741,16 +804,17 @@ export const SEARCH_DOCS_DDL = `
 
   CREATE TRIGGER IF NOT EXISTS search_docs_from_places_update AFTER UPDATE ON places BEGIN
     INSERT INTO search_docs (
-      doc_key, kind, name, brand, category, street, city, state, postcode,
+      doc_key, kind, name, alt_names, brand, category, street, city, state, postcode,
       country, lat, lng, importance, ref_id
     ) VALUES (
-      'place:' || NEW.uuid, 'poi', NEW.name, NEW.brand_name, NEW.category,
+      'place:' || NEW.uuid, 'poi', NEW.name, NEW.alt_names, NEW.brand_name, NEW.category,
       NEW.address_street, NEW.address_city, NEW.address_state,
       NEW.address_postcode, NEW.address_country, NEW.lat, NEW.lng,
       COALESCE(NEW.review_count, 0) / 50.0, NEW.uuid
     )
     ON CONFLICT(doc_key) DO UPDATE SET
-      name = NEW.name, brand = NEW.brand_name, category = NEW.category,
+      name = NEW.name, alt_names = NEW.alt_names, brand = NEW.brand_name,
+      category = NEW.category,
       street = NEW.address_street, city = NEW.address_city, state = NEW.address_state,
       postcode = NEW.address_postcode, country = NEW.address_country,
       lat = NEW.lat, lng = NEW.lng,

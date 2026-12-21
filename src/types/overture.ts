@@ -37,8 +37,19 @@ export interface OverturePlaceProperties {
 
 export interface OvertureNames {
   primary?: string;
+  /** Localised / alternate names keyed by language tag (e.g. `es`, `zh-Hant`). */
   common?: Record<string, string> | null;
-  rules?: unknown[] | null;
+  /** Structured alternate-name rules (variant, language, perspective, …). */
+  rules?: OvertureNameRule[] | null;
+}
+
+export interface OvertureNameRule {
+  value?: string;
+  variant?: string;
+  language?: string | null;
+  perspectives?: unknown;
+  between?: unknown;
+  side?: string | null;
 }
 
 export interface OvertureCategories {
@@ -66,6 +77,11 @@ export interface OvertureAddress {
   postcode?: string;
   region?: string;
   country?: string;
+  postal_city?: string;
+  number?: string;
+  street?: string;
+  unit?: string;
+  address_levels?: Array<{ value?: string }>;
 }
 
 export interface OvertureSource {
@@ -74,6 +90,11 @@ export interface OvertureSource {
   record_id?: string;
   update_time?: string;
   confidence?: number;
+  license?: string;
+  provider?: string;
+  resource?: string;
+  version?: string | number;
+  between?: unknown;
 }
 
 /** Response from an Overture GeoJSON endpoint or imported file. */

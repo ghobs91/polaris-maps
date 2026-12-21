@@ -20,7 +20,13 @@ const mockGetFirstAsync = jest.fn(async (sql: string) => {
   return null;
 });
 
-const mockDb = { execAsync: mockExecAsync, getFirstAsync: mockGetFirstAsync };
+const mockGetAllAsync = jest.fn(async () => []);
+
+const mockDb = {
+  execAsync: mockExecAsync,
+  getFirstAsync: mockGetFirstAsync,
+  getAllAsync: mockGetAllAsync,
+};
 
 jest.mock('expo-sqlite', () => ({
   openDatabaseAsync: jest.fn(async () => mockDb),

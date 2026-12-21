@@ -174,10 +174,12 @@ region-pack import, review/POI edits).
 - `search_docs` — one row per searchable document: `kind` (`poi` / `address` /
   `street` / `locality` / `admin`), the address columns, `lat`/`lng`,
   `importance`, and `interpolated`.
-- `search_docs_fts` — external-content FTS5 over `name, brand, category,
-street, city, housenumber` with `prefix='2 3 4'` and unicode61 diacritics
-  stripping. bm25 weights `10/8/3/6/4/5` (a name hit is what the user typed; a
-  category hit is a hint).
+- `search_docs_fts` — external-content FTS5 over `name, alt_names, brand,
+category, street, city, housenumber` with `prefix='2 3 4'` and unicode61
+  diacritics stripping. bm25 weights `10/9/8/3/6/4/5` (a name hit is what the
+  user typed, alternate names are almost as strong, and a category hit is a
+  hint). `alt_names` is the JSON array from `places.alt_names` (Overture
+  localized names, name rules, and taxonomy alternates).
 - `search_docs_trigram` — trigram projection for offline typo/substring
   matching, always ranked below prefix hits.
 - Backfill: `migrateUnifiedSearchIndex` populates the index once for databases

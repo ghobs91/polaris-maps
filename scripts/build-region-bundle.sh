@@ -16,7 +16,7 @@ SLUG="${1:?Usage: $0 <geofabrik-path>  (e.g. north-america/us/new-york)}"
 REGION_ID="${SLUG//\//-}"
 HUMAN_NAME="$(echo "$SLUG" | sed 's|.*/||; s/-/ /g' | awk '{for(i=1;i<=NF;i++) $i=toupper(substr($i,1,1)) tolower(substr($i,2))}1')"
 VERSION="$(date +%Y-%m-%d)"
-OVERTURE_RELEASE="${OVERTURE_RELEASE:-2026-09-23.1}"
+OVERTURE_RELEASE="${OVERTURE_RELEASE:-2026-12-16.0}"
 WORK_DIR="$(mktemp -d)"
 
 cleanup() { rm -rf "$WORK_DIR"; }
@@ -96,6 +96,9 @@ duckdb -c "
       taxonomy.primary AS category_primary,
       taxonomy.primary AS taxonomy_primary,
       to_json(taxonomy.hierarchy) AS taxonomy_hierarchy,
+      to_json(taxonomy.alternates) AS taxonomy_alternates,
+      to_json(names.common) AS names_common,
+      to_json(names.rules) AS names_rules,
       confidence,
       operating_status,
       ST_X(geometry) AS lng,
@@ -105,8 +108,15 @@ duckdb -c "
       addresses[1].region AS addr_region,
       addresses[1].postcode AS addr_postcode,
       addresses[1].country AS addr_country,
+      to_json(addresses) AS addresses,
       phones[1] AS phone,
       websites[1] AS website,
+      to_json(phones) AS phones,
+      to_json(websites) AS websites,
+      to_json(emails) AS emails,
+      to_json(socials) AS socials,
+      to_json(sources) AS sources,
+      version AS overture_version,
       brand.wikidata AS brand_wikidata,
       brand.names.primary AS brand_name
     FROM read_parquet(
@@ -114,7 +124,8 @@ duckdb -c "
       hive_partitioning=1
     )
     WHERE bbox.xmin BETWEEN ${WEST} AND ${EAST}
-      AND bbox.ymin BETWEEN ${SOUTH} AND ${NORTH};
+      AND bbox.ymin BETWEEN ${SOUTH} AND ${NORTH}
+      AND confidence >= 0.5;
   DETACH places_db;
 "
 

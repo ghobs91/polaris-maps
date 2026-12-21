@@ -39,6 +39,7 @@ function createDb(): DatabaseSync {
       address_postcode TEXT,
       address_country TEXT,
       review_count INTEGER DEFAULT 0,
+      alt_names TEXT,
       status TEXT NOT NULL DEFAULT 'open'
     );
     CREATE TABLE geocoding_data (

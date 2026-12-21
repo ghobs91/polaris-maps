@@ -100,7 +100,7 @@ export const TRAFFIC_REFRESH_INTERVAL_MS = 60_000;
  * runtime (releases are rotated and only retained ~60 days), so this only
  * needs to be fresh enough to be a valid fallback.
  */
-export const OVERTURE_RELEASE = '2026-09-23.1';
+export const OVERTURE_RELEASE = '2026-12-16.0';
 
 /**
  * Overture's STAC catalog. Its `latest` field names the current release; Overture

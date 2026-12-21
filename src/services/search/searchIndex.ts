@@ -23,6 +23,8 @@ export interface SearchDocRow {
   docKey: string;
   kind: SearchDocKind;
   name: string | null;
+  /** JSON array of alternate names (Overture localized names/rules/taxonomy alternates). */
+  altNames: string | null;
   brand: string | null;
   category: string | null;
   housenumber: string | null;
@@ -62,14 +64,14 @@ export interface SearchDocsOptions {
   anchor?: { lat: number; lng: number };
 }
 
-/** bm25 column weights, in FTS column order. */
-const FTS_WEIGHTS = '10.0, 8.0, 3.0, 6.0, 4.0, 5.0';
+/** bm25 column weights, in FTS column order (name, alt_names, brand, category, street, city, housenumber). */
+const FTS_WEIGHTS = '10.0, 9.0, 8.0, 3.0, 6.0, 4.0, 5.0';
 
 /** Distance bonus applied only when an anchor is supplied. */
 const ANCHOR_WEIGHT = 0.15;
 
 const DOC_SELECT = `
-  SELECT d.id, d.doc_key, d.kind, d.name, d.brand, d.category, d.housenumber,
+  SELECT d.id, d.doc_key, d.kind, d.name, d.alt_names, d.brand, d.category, d.housenumber,
          d.street, d.city, d.state, d.postcode, d.country, d.lat, d.lng,
          d.importance, d.interpolated, d.region_id, d.ref_id
 `;
@@ -126,6 +128,7 @@ function rowToDoc(row: Record<string, unknown>): SearchDocRow {
     docKey: String(row.doc_key),
     kind: row.kind as SearchDocKind,
     name: (row.name as string | null) ?? null,
+    altNames: (row.alt_names as string | null) ?? null,
     brand: (row.brand as string | null) ?? null,
     category: (row.category as string | null) ?? null,
     housenumber: (row.housenumber as string | null) ?? null,
