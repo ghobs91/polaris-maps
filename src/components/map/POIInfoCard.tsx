@@ -36,6 +36,7 @@ import { useTheme } from '../../contexts/ThemeContext';
 import { useMapOverlayInsets } from '../../hooks/useMapOverlayInsets';
 import { getPoiCategory } from '../../utils/poiCategories';
 import { enrichPoi } from '../../services/poi/poiEnricher';
+import { snapToOvertureBuildingCentroid } from '../../services/poi/overtureBuildings';
 import {
   canonicalPlaceKey,
   getPlaceDetail,
@@ -1088,12 +1089,16 @@ export function POIInfoCard() {
         return;
       }
     }
+    const snapped =
+      poi.tags['polaris:source'] === 'overture'
+        ? await snapToOvertureBuildingCentroid(poi.lat, poi.lng, { timeoutMs: 3000 })
+        : null;
     router.push({
       pathname: '/poi/osm-edit',
       params: {
         name: poi.name || '',
-        lat: String(poi.lat),
-        lng: String(poi.lng),
+        lat: String(snapped?.lat ?? poi.lat),
+        lng: String(snapped?.lng ?? poi.lng),
         initialTags: JSON.stringify(osmTagsFromPoi(poi)),
       },
     });
@@ -1147,12 +1152,16 @@ export function POIInfoCard() {
         return;
       }
       if (action.kind === 'create') {
+        const snapped =
+          target.tags['polaris:source'] === 'overture'
+            ? await snapToOvertureBuildingCentroid(target.lat, target.lng, { timeoutMs: 3000 })
+            : null;
         router.push({
           pathname: '/poi/osm-edit',
           params: {
             name: target.name || '',
-            lat: String(target.lat),
-            lng: String(target.lng),
+            lat: String(snapped?.lat ?? target.lat),
+            lng: String(snapped?.lng ?? target.lng),
             initialTags: JSON.stringify(tags),
           },
         });

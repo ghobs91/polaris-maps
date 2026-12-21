@@ -50,6 +50,12 @@ import {
 } from '../../src/services/poi/openChargeMapService';
 import { groupChargingConnections } from '../../src/utils/chargingPoi';
 import { openInAppBrowser } from '../../src/utils/inAppBrowser';
+import {
+  lookupOvertureBuildingAt,
+  snapToOvertureBuildingCentroid,
+  type OvertureBuildingInfo,
+} from '../../src/services/poi/overtureBuildings';
+import { formatBuildingSummary } from '../../src/utils/buildingInfo';
 
 const SAFE_URL_SCHEMES = ['https:', 'http:'];
 
@@ -126,6 +132,7 @@ export default function POIDetailScreen() {
   const [showSaveSheet, setShowSaveSheet] = useState(false);
   const [seedStatus, setSeedStatus] = useState<'idle' | 'submitting' | 'success'>('idle');
   const [chargingData, setChargingData] = useState<ChargingStation | null>(null);
+  const [buildingInfo, setBuildingInfo] = useState<OvertureBuildingInfo | null>(null);
   // A place id that is not in the local database (deleted row, stale link,
   // another device's place) must leave the loading state, otherwise the screen
   // spins forever with no way out.
@@ -209,6 +216,26 @@ export default function POIDetailScreen() {
     };
   }, [selectedPlace]);
 
+  // Enrich Overture places with the Overture building containing them
+  // (name/class/height/floors/roof metadata). Online-only, one tile per view.
+  useEffect(() => {
+    if (!selectedPlace || selectedPlace.source !== 'overture') {
+      setBuildingInfo(null);
+      return;
+    }
+    let cancelled = false;
+    lookupOvertureBuildingAt(selectedPlace.lat, selectedPlace.lng)
+      .then((info) => {
+        if (!cancelled) setBuildingInfo(info);
+      })
+      .catch(() => {
+        if (!cancelled) setBuildingInfo(null);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [selectedPlace]);
+
   // Selective auto-seed: when an Overture-sourced POI is opened, submit it to
   // OSM if it isn't already there. Silent unless submission fails.
   useEffect(() => {
@@ -223,10 +250,13 @@ export default function POIDetailScreen() {
     let cancelled = false;
     const trySeed = async () => {
       setSeedStatus('submitting');
+      const snapped = await snapToOvertureBuildingCentroid(selectedPlace.lat, selectedPlace.lng, {
+        timeoutMs: 3000,
+      });
       const result = await seedPlaceToOsm(
         {
-          lat: selectedPlace.lat,
-          lng: selectedPlace.lng,
+          lat: snapped?.lat ?? selectedPlace.lat,
+          lng: snapped?.lng ?? selectedPlace.lng,
           name: selectedPlace.name,
           tags: placeToOsmTags(selectedPlace),
           overtureId: selectedPlace.uuid,
@@ -269,12 +299,20 @@ export default function POIDetailScreen() {
         return;
       }
     }
+    // Roof placement: when the place sits inside an Overture building, put the
+    // new OSM node at the footprint centroid rather than its street-side point.
+    const snapped =
+      selectedPlace.source === 'overture'
+        ? await snapToOvertureBuildingCentroid(selectedPlace.lat, selectedPlace.lng, {
+            timeoutMs: 3000,
+          })
+        : null;
     router.push({
       pathname: '/poi/osm-edit',
       params: {
         name: selectedPlace.name,
-        lat: String(selectedPlace.lat),
-        lng: String(selectedPlace.lng),
+        lat: String(snapped?.lat ?? selectedPlace.lat),
+        lng: String(snapped?.lng ?? selectedPlace.lng),
         initialTags: JSON.stringify(placeToOsmTags(selectedPlace)),
       },
     });
@@ -418,6 +456,30 @@ export default function POIDetailScreen() {
             </Text>
           </View>
         )}
+
+        {buildingInfo &&
+          (() => {
+            const buildingSummary = formatBuildingSummary(buildingInfo);
+            if (!buildingInfo.name && !buildingSummary) return null;
+            return (
+              <View style={styles.section}>
+                <Text style={styles.sectionTitle}>Building</Text>
+                {buildingInfo.name ? (
+                  <Text style={styles.sectionBody}>{buildingInfo.name}</Text>
+                ) : null}
+                {buildingSummary ? (
+                  <Text
+                    style={[
+                      styles.sectionBody,
+                      buildingInfo.name ? { color: colors.textSecondary } : null,
+                    ]}
+                  >
+                    {buildingSummary}
+                  </Text>
+                ) : null}
+              </View>
+            );
+          })()}
 
         {selectedPlace.phone && (
           <Pressable onPress={() => safePhone(selectedPlace.phone!)}>

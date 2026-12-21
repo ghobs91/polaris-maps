@@ -1,5 +1,8 @@
 import { getDatabase } from '../database/init';
 import type { DrivingSide } from '../../models/drivingSide';
+import { pointInPolygonGeometry, pointInRing } from '../../utils/pointInPolygon';
+
+export { pointInPolygonGeometry, pointInRing };
 
 /**
  * Offline country lookup and driving-side norms from Overture divisions
@@ -24,68 +27,6 @@ interface CountryAreaRow {
   name: string | null;
   driving_side: string | null;
   geometry: string;
-}
-
-type Ring = [number, number][];
-
-/** Normalize one ring from GeoJSON ([lng, lat] pairs), filtering invalid points. */
-function toRing(value: unknown): Ring {
-  if (!Array.isArray(value)) return [];
-  const ring: Ring = [];
-  for (const point of value) {
-    if (
-      Array.isArray(point) &&
-      typeof point[0] === 'number' &&
-      typeof point[1] === 'number' &&
-      Number.isFinite(point[0]) &&
-      Number.isFinite(point[1])
-    ) {
-      ring.push([point[0], point[1]]);
-    }
-  }
-  return ring;
-}
-
-/** Ray-casting point-in-polygon test for a single ring. */
-export function pointInRing(lng: number, lat: number, ring: Ring): boolean {
-  let inside = false;
-  for (let i = 0, j = ring.length - 1; i < ring.length; j = i++) {
-    const [xi, yi] = ring[i];
-    const [xj, yj] = ring[j];
-    const intersects = yi > lat !== yj > lat && lng < ((xj - xi) * (lat - yi)) / (yj - yi) + xi;
-    if (intersects) inside = !inside;
-  }
-  return inside;
-}
-
-/** Point-in-polygon for a GeoJSON Polygon or MultiPolygon (outer ring minus holes). */
-export function pointInPolygonGeometry(geometry: unknown, lat: number, lng: number): boolean {
-  let geom: unknown = geometry;
-  if (typeof geom === 'string') {
-    try {
-      geom = JSON.parse(geom);
-    } catch {
-      return false;
-    }
-  }
-  if (!geom || typeof geom !== 'object') return false;
-  const { type, coordinates } = geom as { type?: string; coordinates?: unknown };
-
-  const inPolygon = (polygon: unknown): boolean => {
-    if (!Array.isArray(polygon) || polygon.length === 0) return false;
-    const outer = toRing(polygon[0]);
-    if (outer.length < 3 || !pointInRing(lng, lat, outer)) return false;
-    for (let i = 1; i < polygon.length; i++) {
-      if (pointInRing(lng, lat, toRing(polygon[i]))) return false;
-    }
-    return true;
-  };
-
-  if (type === 'Polygon') return inPolygon(coordinates);
-  if (type === 'MultiPolygon' && Array.isArray(coordinates)) {
-    return coordinates.some(inPolygon);
-  }
-  return false;
 }
 
 export function normalizeDrivingSide(value: string | null | undefined): DrivingSide | null {
