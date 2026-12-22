@@ -309,6 +309,11 @@ export default function MyPlacesScreen() {
               it, then import your saved places and reviews.
             </Text>
             <View style={styles.reminderActions}>
+              <Button
+                title="Import from Google Maps"
+                onPress={() => router.push('/settings/google-import')}
+                size="sm"
+              />
               <Button title="Import places" onPress={() => setShowImport(true)} size="sm" />
               <Button
                 title="Import reviews"
@@ -333,6 +338,14 @@ export default function MyPlacesScreen() {
               <Text style={styles.emptyBody}>
                 Create a list to save your favorite places, or import from Google Maps.
               </Text>
+              <View style={{ marginTop: spacing.md }}>
+                <Button
+                  title="Import from Google Maps"
+                  onPress={() => router.push('/settings/google-import')}
+                  variant="outline"
+                  size="sm"
+                />
+              </View>
             </View>
           }
         />

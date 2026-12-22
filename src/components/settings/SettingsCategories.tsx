@@ -112,6 +112,25 @@ export function SettingsCategories({
           </View>
         ))}
       </View>
+
+      <Pressable
+        onPress={() => router.push('/settings/google-import')}
+        accessibilityRole="button"
+        accessibilityLabel="Import from Google Maps. Reviews and saved places, one time"
+        accessibilityHint="Opens the Google Maps import flow"
+        style={({ pressed }) => [styles.group, styles.row, { opacity: pressed ? 0.55 : 1 }]}
+      >
+        <View style={[styles.iconTile, { backgroundColor: '#34C759' }]}>
+          <Ionicons name="download-outline" size={17} color="#FFFFFF" />
+        </View>
+        <View style={styles.textBlock}>
+          <Text style={styles.title}>Import from Google Maps</Text>
+          <Text style={styles.subtitle} numberOfLines={1}>
+            Reviews via OAuth or Takeout / CSV / GeoJSON
+          </Text>
+        </View>
+        <Ionicons name="chevron-forward" size={18} color={colors.textSecondary} />
+      </Pressable>
     </ScrollView>
   );
 }

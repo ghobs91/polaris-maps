@@ -7,5 +7,16 @@ declare namespace NodeJS {
     readonly EXPO_PUBLIC_TOMTOM_API_KEY?: string;
     /** Comma-separated URLs of free open traffic feeds (511 / DATEX II / NDW). */
     readonly EXPO_PUBLIC_OPEN_TRAFFIC_FEEDS?: string;
+
+    /** Set to 1 to enable the OAuth Google Data Portability import path (reviews only). */
+    readonly EXPO_PUBLIC_ENABLE_GOOGLE_PORTABILITY_IMPORT?: string;
+    /** Base URL of the ephemeral Google import worker (no secrets in the app). */
+    readonly EXPO_PUBLIC_GOOGLE_PORTABILITY_API_URL?: string;
+    /** Public Google OAuth client id (authorization-code flow; secret stays in the worker). */
+    readonly EXPO_PUBLIC_GOOGLE_OAUTH_CLIENT_ID?: string;
+    /** OAuth redirect URI registered for the iOS app (defaults to app.polarismaps.app:/oauth/google-import). */
+    readonly EXPO_PUBLIC_GOOGLE_OAUTH_REDIRECT_URI?: string;
+    /** Optional comma-separated scope allowlist; can only narrow the compiled-in non-restricted scope. */
+    readonly EXPO_PUBLIC_GOOGLE_IMPORT_SCOPE_ALLOWLIST?: string;
   }
 }
