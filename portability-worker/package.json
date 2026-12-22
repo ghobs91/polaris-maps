@@ -1,0 +1,14 @@
+{
+  "name": "polaris-google-import-worker",
+  "private": true,
+  "type": "module",
+  "version": "0.1.0",
+  "description": "Ephemeral Google Data Portability bridge for one-time Google Maps reviews import. Only non-restricted scopes.",
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "start": "node src/server.mjs",
+    "test": "node --test test/"
+  }
+}
