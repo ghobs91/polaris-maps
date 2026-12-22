@@ -84,6 +84,8 @@ Capture geotagged street photos with automatic interval shooting and Schnorr-sig
 
 Curate place lists with full CRUD, import from Google Maps Takeout (CSV, JSON, GeoJSON, KML, GPX), sync across iOS devices via iCloud, and set Home/Work favorites. Shared lists replicate over Gun.js with per-list keys and revoke-by-rotation.
 
+**One-time Google Maps migration:** import reviews, ratings and saved places from **Settings → Import from Google Maps**. The local Takeout / CSV / GeoJSON importer always works offline and preserves Google Maps saved-list grouping. The optional OAuth Data Portability path requests only the non-restricted `dataportability.maps.reviews` scope (never Starred places or Home/Work aliases, which require CASA) through an ephemeral worker — see [`portability-worker/README.md`](portability-worker/README.md) and [`src/services/googleImport/README.md`](src/services/googleImport/README.md) for Google Cloud OAuth setup, regional eligibility caveats, conflict/undo behavior and scope guards.
+
 ### ✏️ [OSM Editing →](src/services/osm/README.md)
 
 Edit OpenStreetMap directly — OAuth 2.0 + PKCE login, fetch live node state, edit tags (name, hours, wheelchair access, Wi-Fi, cuisine, etc.), and submit changesets via OSM API v0.6.
