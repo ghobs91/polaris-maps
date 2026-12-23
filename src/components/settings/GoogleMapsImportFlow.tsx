@@ -2,6 +2,7 @@ import React, { useCallback, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   Alert,
+  Linking,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -109,6 +110,7 @@ export function GoogleMapsImportFlow() {
   const [notice, setNotice] = useState<string | null>(null);
   const [batch, setBatch] = useState<ImportBatchRecord | null>(null);
   const [authorizationReset, setAuthorizationReset] = useState(false);
+  const [fallbackHelp, setFallbackHelp] = useState(false);
   const [pinInputs, setPinInputs] = useState<Record<string, string>>({});
   const abortRef = useRef<AbortController | null>(null);
 
@@ -157,6 +159,7 @@ export function GoogleMapsImportFlow() {
     setProgress({ done: 0, total: 0 });
     setPinInputs({});
     setAuthorizationReset(false);
+    setFallbackHelp(false);
     setPreserveSourceLists(true);
   }, []);
 
@@ -226,6 +229,10 @@ export function GoogleMapsImportFlow() {
     }
   }, [resolveAndPreview]);
 
+  const openGoogleTakeout = useCallback(() => {
+    void Linking.openURL('https://takeout.google.com/');
+  }, []);
+
   const showSetupHelp = useCallback(() => {
     const lines = [
       'App (.env before build):',
@@ -286,11 +293,13 @@ export function GoogleMapsImportFlow() {
           parsedCandidates = parsed.candidates;
         } else if (terminal.state === 'CANCELLED') {
           setNotice('Google export was cancelled. Try a Takeout file instead.');
+          setFallbackHelp(true);
         } else {
           setError(
             terminal.message ||
               'Google could not prepare your export. Try importing a Takeout file instead.',
           );
+          setFallbackHelp(true);
         }
       } finally {
         // Revoke the Data Portability grant after success, failure or cancel.
@@ -313,15 +322,26 @@ export function GoogleMapsImportFlow() {
     } catch (e) {
       abortRef.current = null;
       if (e instanceof GoogleAuthCancelledError) {
-        setNotice('Google connection cancelled. Nothing was imported.');
+        setNotice('Google sign-in closed. Nothing was imported.');
+        setFallbackHelp(true);
+        Alert.alert(
+          'Did Google block sign-in?',
+          'Google Data Portability is only available in some countries. You can import your Saved lists and Reviews with a Google Takeout file instead — no Google sign-in needed.',
+          [
+            { text: 'Not now', style: 'cancel' },
+            { text: 'Open Takeout', onPress: openGoogleTakeout },
+            { text: 'Choose file', onPress: () => void handlePickFile() },
+          ],
+        );
       } else {
         setError(
           `${(e as Error).message || 'Google import failed.'} You can import a Takeout file instead.`,
         );
+        setFallbackHelp(true);
       }
       setPhase('source');
     }
-  }, [requestedScopes, resetFlowState, resolveAndPreview]);
+  }, [requestedScopes, resetFlowState, resolveAndPreview, openGoogleTakeout, handlePickFile]);
 
   const handleCancelWork = useCallback(() => {
     abortRef.current?.abort();
@@ -413,6 +433,30 @@ export function GoogleMapsImportFlow() {
           {notice ? <Text style={styles.notice}>{notice}</Text> : null}
           {error ? <Text style={styles.error}>{error}</Text> : null}
 
+          {fallbackHelp ? (
+            <View style={styles.helpCard}>
+              <View style={styles.fallbackHeader}>
+                <View style={styles.fallbackIcon}>
+                  <Ionicons name="cloud-upload-outline" size={22} color={colors.primary} />
+                </View>
+                <View style={styles.flex}>
+                  <Text style={styles.cardTitle}>Import from Takeout instead</Text>
+                  <Text style={styles.body}>
+                    Google Data Portability isn't available in every country. A Takeout export works
+                    anywhere and stays on this device.
+                  </Text>
+                </View>
+              </View>
+              <Button title="Choose Takeout file" onPress={handlePickFile} size="sm" />
+              <Button
+                title="Open Google Takeout"
+                onPress={openGoogleTakeout}
+                variant="outline"
+                size="sm"
+              />
+            </View>
+          ) : null}
+
           <View style={styles.primaryCard}>
             <View style={styles.cardHeader}>
               <Text style={styles.cardTitle}>Google account</Text>
@@ -472,6 +516,10 @@ export function GoogleMapsImportFlow() {
                     Uses Google's Data Portability API. The grant is revoked after import.
                   </Text>
                 </View>
+                <Text style={styles.regionNote}>
+                  Available only in some countries. If Google says it isn't available, use the
+                  Takeout file option below.
+                </Text>
               </>
             ) : (
               <View style={styles.setupBox}>
@@ -929,6 +977,15 @@ function createStyles(colors: {
     setupText: { ...typography.body, color: colors.text, fontWeight: '600', flex: 1 },
     setupLink: { flexDirection: 'row', alignItems: 'center', gap: 2, marginLeft: 26 },
     setupLinkText: { ...typography.caption, color: colors.primary, fontWeight: '600' },
+    regionNote: { ...typography.caption, color: colors.textSecondary },
+    helpCard: {
+      backgroundColor: `${colors.warning ?? '#FF9500'}14`,
+      borderRadius: borderRadius.lg,
+      borderWidth: StyleSheet.hairlineWidth,
+      borderColor: `${colors.warning ?? '#FF9500'}66`,
+      padding: spacing.md,
+      gap: spacing.sm,
+    },
     fallbackCard: {
       backgroundColor: cardBg,
       borderRadius: borderRadius.lg,
