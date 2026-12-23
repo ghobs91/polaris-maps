@@ -44,6 +44,9 @@ local Takeout / CSV / GeoJSON path works with no network or account.
   list name (reusing an existing same-named list) and falls back to the chosen
   list for unsorted places; undo removes every list the batch created.
 - `batchStore.ts` — idempotent MMKV batch history (max 50).
+- `guidedImportState.ts` — persisted progress for the 4-step Takeout →
+  Google Drive → Picker wizard in `GoogleMapsImportFlow` (non-sensitive step
+  flags only; corrupt state falls back to step 1).
 
 ## Privacy invariants
 
@@ -63,6 +66,7 @@ local Takeout / CSV / GeoJSON path works with no network or account.
 ## Tests
 
 - `__tests__/unit/googleDriveImport.test.ts`
+- `__tests__/unit/googleImportGuideState.test.ts`
 - `__tests__/unit/googleMapsImport*.test.ts`
 - `__tests__/integration/googlePortabilityWorker.test.ts`
 - `portability-worker/test/worker.test.mjs`

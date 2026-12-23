@@ -1,7 +1,8 @@
-import React, { useCallback, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   Alert,
+  AppState,
   Linking,
   Pressable,
   ScrollView,
@@ -42,8 +43,23 @@ import {
   getGoogleDriveImportConfigurationStatus,
 } from '../../services/googleImport/googleDrive';
 import { GoogleAuthCancelledError } from '../../services/googleImport/googleOAuth';
+import {
+  DEFAULT_GOOGLE_IMPORT_GUIDE_STATE,
+  clearGuideState,
+  guideStateAfterExportStarted,
+  guideStateAfterMapsSelected,
+  guideStatePreviousStep,
+  guideStateReadyToPick,
+  loadGuideState,
+  saveGuideState,
+  type GoogleImportGuideState,
+} from '../../services/googleImport/guidedImportState';
 
 type Phase = 'source' | 'authorizing' | 'reading' | 'resolving' | 'preview' | 'summary';
+
+const TAKEOUT_URL = 'https://takeout.google.com/';
+const GMAIL_URL = 'https://mail.google.com/';
+const DRIVE_URL = 'https://drive.google.com/drive/my-drive';
 
 const STRATEGIES: {
   value: ImportMergeStrategy;
@@ -104,7 +120,28 @@ export function GoogleMapsImportFlow() {
   const [notice, setNotice] = useState<string | null>(null);
   const [batch, setBatch] = useState<ImportBatchRecord | null>(null);
   const [pinInputs, setPinInputs] = useState<Record<string, string>>({});
+  const [guide, setGuide] = useState<GoogleImportGuideState>(() => loadGuideState());
+  const [showWhy, setShowWhy] = useState(false);
+  const [returnedFromBrowser, setReturnedFromBrowser] = useState(false);
   const abortRef = useRef<AbortController | null>(null);
+  const appStateRef = useRef(AppState.currentState);
+  const leftForExternalRef = useRef(false);
+
+  useEffect(() => {
+    const subscription = AppState.addEventListener('change', (nextState) => {
+      const previousState = appStateRef.current;
+      appStateRef.current = nextState;
+      if (
+        (previousState === 'background' || previousState === 'inactive') &&
+        nextState === 'active' &&
+        leftForExternalRef.current
+      ) {
+        leftForExternalRef.current = false;
+        setReturnedFromBrowser(true);
+      }
+    });
+    return () => subscription.remove();
+  }, []);
 
   const lastBatch = useMemo(() => getLastImportBatch(), [phase, batch]);
   const driveConfig = useMemo(() => getGoogleDriveImportConfigurationStatus(), [phase, batch]);
@@ -148,6 +185,50 @@ export function GoogleMapsImportFlow() {
     setProgress({ done: 0, total: 0 });
     setPinInputs({});
     setPreserveSourceLists(true);
+  }, []);
+
+  const applyGuideState = useCallback((next: GoogleImportGuideState) => {
+    saveGuideState(next);
+    setGuide(next);
+  }, []);
+
+  const handleGuideMapsSelected = useCallback(() => {
+    setError(null);
+    setNotice(null);
+    setReturnedFromBrowser(false);
+    applyGuideState(guideStateAfterMapsSelected(guide, Date.now()));
+  }, [applyGuideState, guide]);
+
+  const handleGuideExportStarted = useCallback(() => {
+    setError(null);
+    setNotice(null);
+    setReturnedFromBrowser(false);
+    applyGuideState(guideStateAfterExportStarted(guide, Date.now()));
+  }, [applyGuideState, guide]);
+
+  const handleGuideExportReady = useCallback(() => {
+    setError(null);
+    setNotice(null);
+    setReturnedFromBrowser(false);
+    applyGuideState(guideStateReadyToPick(guide, Date.now()));
+  }, [applyGuideState, guide]);
+
+  const handleGuideBack = useCallback(() => {
+    setError(null);
+    setNotice(null);
+    setReturnedFromBrowser(false);
+    applyGuideState(guideStatePreviousStep(guide, Date.now()));
+  }, [applyGuideState, guide]);
+
+  const openExternalUrl = useCallback(async (url: string) => {
+    leftForExternalRef.current = true;
+    setReturnedFromBrowser(false);
+    try {
+      await Linking.openURL(url);
+    } catch {
+      leftForExternalRef.current = false;
+      setError('Could not open the link. Check your connection and try again.');
+    }
   }, []);
 
   const resolveAndPreview = useCallback(
@@ -216,10 +297,6 @@ export function GoogleMapsImportFlow() {
     }
   }, [resolveAndPreview]);
 
-  const openGoogleTakeout = useCallback(() => {
-    void Linking.openURL('https://takeout.google.com/');
-  }, []);
-
   const showSetupHelp = useCallback(() => {
     const lines = [
       'App (.env before build):',
@@ -266,7 +343,7 @@ export function GoogleMapsImportFlow() {
       if (controller.signal.aborted || e instanceof ImportCancelledError) {
         setNotice('Import cancelled. Nothing was saved.');
       } else if (e instanceof GoogleAuthCancelledError) {
-        setNotice('Google Drive picker closed. Nothing was imported.');
+        setNotice('Google Drive picker closed. Search for “takeout” and try again.');
       } else {
         setError(
           (e as Error).message ||
@@ -325,6 +402,27 @@ export function GoogleMapsImportFlow() {
     setPhase('source');
   }, [resetFlowState]);
 
+  const handleFinish = useCallback(() => {
+    clearGuideState();
+    setGuide({ ...DEFAULT_GOOGLE_IMPORT_GUIDE_STATE });
+    resetFlowState();
+    setBatch(null);
+    setPhase('source');
+  }, [resetFlowState]);
+
+  const renderChecklist = (items: string[]) => (
+    <View style={styles.checklist}>
+      {items.map((item) => (
+        <View key={item} style={styles.checkRow}>
+          <View style={styles.checkIcon}>
+            <Ionicons name="checkmark" size={13} color="#FFFFFF" />
+          </View>
+          <Text style={styles.checkText}>{item}</Text>
+        </View>
+      ))}
+    </View>
+  );
+
   const busy = phase === 'authorizing' || phase === 'reading' || phase === 'resolving';
   const importableCount = plan.counts.imported + plan.counts.merged;
 
@@ -355,108 +453,280 @@ export function GoogleMapsImportFlow() {
             </View>
             <View style={styles.flex}>
               <Text style={styles.title}>Import from Google Maps</Text>
-              <Text style={styles.body}>Saved lists, places and reviews in a few taps.</Text>
+              <Text style={styles.body}>Saved lists, places & reviews — guided and on-device.</Text>
             </View>
           </View>
 
           {notice ? <Text style={styles.notice}>{notice}</Text> : null}
           {error ? <Text style={styles.error}>{error}</Text> : null}
 
-          <View style={styles.primaryCard}>
-            <View style={styles.cardHeader}>
-              <View style={styles.driveTitleRow}>
-                <Ionicons name="logo-google" size={18} color={colors.text} />
-                <Text style={styles.cardTitle}>Google Drive</Text>
+          <View style={styles.wizardCard}>
+            <View style={styles.wizardHeader}>
+              <View style={styles.stepPill}>
+                <Text style={styles.stepPillText}>STEP {guide.step} OF 4</Text>
               </View>
-              <View style={styles.recommendedPill}>
-                <Text style={styles.recommendedText}>PRIMARY</Text>
-              </View>
+              <Pressable
+                onPress={() => setShowWhy((value) => !value)}
+                hitSlop={8}
+                accessibilityRole="button"
+              >
+                <Text style={styles.whyButtonText}>Why not automatic?</Text>
+              </Pressable>
             </View>
 
-            <Text style={styles.body}>
-              Bring over your saved lists and reviews. Export your Maps data to Drive once, then
-              pick the archive here.
-            </Text>
-
-            <View style={styles.steps}>
-              <View style={styles.stepRow}>
-                <View style={styles.stepBadge}>
-                  <Text style={styles.stepNumber}>1</Text>
-                </View>
-                <View style={styles.flex}>
-                  <Text style={styles.stepTitle}>Create a Takeout</Text>
-                  <Text style={styles.stepSub}>Choose Maps · Saved and Reviews</Text>
-                </View>
-              </View>
-              <View style={styles.stepRow}>
-                <View style={styles.stepBadge}>
-                  <Text style={styles.stepNumber}>2</Text>
-                </View>
-                <View style={styles.flex}>
-                  <Text style={styles.stepTitle}>Save it to Google Drive</Text>
-                  <Text style={styles.stepSub}>Google places the ZIP in My Drive</Text>
-                </View>
-              </View>
-              <View style={styles.stepRow}>
-                <View style={styles.stepBadge}>
-                  <Text style={styles.stepNumber}>3</Text>
-                </View>
-                <View style={styles.flex}>
-                  <Text style={styles.stepTitle}>Pick it here</Text>
-                  <Text style={styles.stepSub}>Lists, places and reviews import on-device</Text>
-                </View>
-              </View>
+            <View style={styles.segmentRow}>
+              {[1, 2, 3, 4].map((stepNumber) => (
+                <View
+                  key={stepNumber}
+                  style={[styles.segment, stepNumber <= guide.step && styles.segmentActive]}
+                />
+              ))}
             </View>
 
-            {driveConfig.ready ? (
+            {showWhy ? (
+              <Text style={styles.whyText}>
+                Google doesn’t offer a free direct API for saved lists without restricted access.
+                Takeout builds one ZIP; Drive delivery lets you pick just that file, and Polaris
+                imports it on-device.
+              </Text>
+            ) : null}
+
+            {returnedFromBrowser ? (
+              <View style={styles.returnBanner}>
+                <View style={styles.returnBannerIcon}>
+                  <Ionicons name="checkmark-circle-outline" size={18} color={colors.primary} />
+                </View>
+                <View style={styles.flex}>
+                  <Text style={styles.returnBannerTitle}>Welcome back</Text>
+                  <Text style={styles.returnBannerText}>
+                    {guide.step === 1
+                      ? 'Tap “I’ve selected Maps” when you’re done in Takeout.'
+                      : guide.step === 3
+                        ? 'If Google’s email arrived, you’re ready to pick the ZIP.'
+                        : 'Continue where you left off.'}
+                  </Text>
+                </View>
+                <Pressable
+                  onPress={() => setReturnedFromBrowser(false)}
+                  hitSlop={10}
+                  accessibilityRole="button"
+                  accessibilityLabel="Dismiss"
+                >
+                  <Ionicons name="close" size={18} color={colors.textSecondary} />
+                </Pressable>
+              </View>
+            ) : null}
+
+            {guide.step === 1 && (
               <>
-                <Button title="Choose from Google Drive" onPress={() => void handleDrivePick()} />
+                <View style={styles.wizardTitleRow}>
+                  <View style={styles.wizardStepIcon}>
+                    <Ionicons name="list-outline" size={20} color={colors.primary} />
+                  </View>
+                  <Text style={styles.wizardTitle}>Choose Maps data in Takeout</Text>
+                </View>
+                <Text style={styles.body}>
+                  We’ll open Google Takeout. You choose exactly what to include — nothing is sent to
+                  Polaris until you pick the finished ZIP.
+                </Text>
+                {renderChecklist([
+                  'Tap “Deselect all”',
+                  'Select Maps (saved lists & reviews)',
+                  'Tap “Next step”',
+                ])}
                 <Button
                   title="Open Google Takeout"
-                  onPress={openGoogleTakeout}
+                  onPress={() => void openExternalUrl(TAKEOUT_URL)}
+                />
+                <Button
+                  title="I’ve selected Maps — Next"
+                  onPress={handleGuideMapsSelected}
+                  variant="outline"
+                />
+                <Text style={styles.hint}>
+                  Already have a Takeout ZIP? Use the file option below.
+                </Text>
+              </>
+            )}
+
+            {guide.step === 2 && (
+              <>
+                <View style={styles.wizardTitleRow}>
+                  <View style={styles.wizardStepIcon}>
+                    <Ionicons name="cloud-outline" size={20} color={colors.primary} />
+                  </View>
+                  <Text style={styles.wizardTitle}>Save the ZIP to Google Drive</Text>
+                </View>
+                <Text style={styles.body}>
+                  On the Takeout page, choose Drive delivery so Polaris can ask you to pick just
+                  that file later.
+                </Text>
+                {renderChecklist([
+                  'Delivery method → Add to Drive',
+                  'Frequency → Export once',
+                  'File type & size → .zip (default)',
+                  'Tap “Create export”',
+                ])}
+                <Button title="I started the export — Next" onPress={handleGuideExportStarted} />
+                <Button
+                  title="Reopen Google Takeout"
+                  onPress={() => void openExternalUrl(TAKEOUT_URL)}
                   variant="outline"
                   size="sm"
                 />
-                <View style={styles.privacyRow}>
-                  <Ionicons name="shield-checkmark-outline" size={14} color={colors.primary} />
-                  <Text style={styles.privacyText}>
-                    Google only shares the file you pick. It is read on-device and never stored.
-                  </Text>
-                </View>
-              </>
-            ) : (
-              <View style={styles.setupBox}>
-                <View style={styles.setupRow}>
-                  <Ionicons name="warning-outline" size={18} color={colors.warning ?? '#FF9500'} />
-                  <Text style={styles.setupText}>
-                    {driveConfig.reason ?? 'Google Drive import is not set up in this build.'}
-                  </Text>
-                </View>
-                <Pressable onPress={showSetupHelp} style={styles.setupLink}>
-                  <Text style={styles.setupLinkText}>Show setup steps</Text>
-                  <Ionicons name="chevron-forward" size={14} color={colors.primary} />
+                <Pressable
+                  onPress={handleGuideBack}
+                  style={styles.wizardBack}
+                  hitSlop={8}
+                  accessibilityRole="button"
+                  accessibilityLabel="Previous step"
+                >
+                  <Ionicons name="arrow-back" size={16} color={colors.textSecondary} />
+                  <Text style={styles.wizardBackText}>Previous step</Text>
                 </Pressable>
-              </View>
+              </>
+            )}
+
+            {guide.step === 3 && (
+              <>
+                <View style={styles.wizardTitleRow}>
+                  <View style={styles.wizardStepIcon}>
+                    <Ionicons name="mail-outline" size={20} color={colors.primary} />
+                  </View>
+                  <Text style={styles.wizardTitle}>Wait for Google’s email</Text>
+                </View>
+                <Text style={styles.body}>
+                  Google builds your archive in the background. You’ll get an email when it’s ready
+                  — often within minutes, sometimes longer.
+                </Text>
+                <View style={styles.waitBox}>
+                  <View style={styles.waitIcon}>
+                    <Ionicons name="time-outline" size={20} color={colors.primary} />
+                  </View>
+                  <View style={styles.flex}>
+                    <Text style={styles.rowTitle}>You can close Polaris</Text>
+                    <Text style={styles.rowMeta}>
+                      Your place is saved. Come back when the email arrives.
+                    </Text>
+                  </View>
+                </View>
+                {renderChecklist([
+                  'Watch for “Your Google data is ready”',
+                  'When it arrives, return here and tap below',
+                ])}
+                <Button title="Email arrived — Pick from Drive" onPress={handleGuideExportReady} />
+                <View style={styles.linkRow}>
+                  <View style={styles.flex}>
+                    <Button
+                      title="Open Gmail"
+                      onPress={() => void openExternalUrl(GMAIL_URL)}
+                      variant="outline"
+                      size="sm"
+                    />
+                  </View>
+                  <View style={styles.flex}>
+                    <Button
+                      title="Open Drive"
+                      onPress={() => void openExternalUrl(DRIVE_URL)}
+                      variant="outline"
+                      size="sm"
+                    />
+                  </View>
+                </View>
+                <Pressable
+                  onPress={handleGuideBack}
+                  style={styles.wizardBack}
+                  hitSlop={8}
+                  accessibilityRole="button"
+                  accessibilityLabel="Previous step"
+                >
+                  <Ionicons name="arrow-back" size={16} color={colors.textSecondary} />
+                  <Text style={styles.wizardBackText}>Previous step</Text>
+                </Pressable>
+              </>
+            )}
+
+            {guide.step === 4 && (
+              <>
+                <View style={styles.wizardTitleRow}>
+                  <View style={styles.wizardStepIcon}>
+                    <Ionicons name="folder-open-outline" size={20} color={colors.primary} />
+                  </View>
+                  <Text style={styles.wizardTitle}>Pick your Takeout ZIP</Text>
+                </View>
+                <Text style={styles.body}>
+                  In Google’s file picker, search for “takeout” and choose the .zip file from the
+                  email.
+                </Text>
+                <View style={styles.tipCard}>
+                  <View style={styles.tipIcon}>
+                    <Ionicons name="search-outline" size={18} color={colors.primary} />
+                  </View>
+                  <View style={styles.flex}>
+                    <Text style={styles.rowTitle}>Search “takeout” in the picker</Text>
+                    <Text style={styles.rowMeta}>The file looks like takeout-20261223T....zip</Text>
+                  </View>
+                </View>
+
+                {driveConfig.ready ? (
+                  <>
+                    <Button
+                      title="Choose ZIP from Google Drive"
+                      onPress={() => void handleDrivePick()}
+                    />
+                    <View style={styles.privacyRow}>
+                      <Ionicons name="shield-checkmark-outline" size={14} color={colors.primary} />
+                      <Text style={styles.privacyText}>
+                        Google only shares the file you pick. It is read on-device and never stored.
+                      </Text>
+                    </View>
+                  </>
+                ) : (
+                  <View style={styles.setupBox}>
+                    <View style={styles.setupRow}>
+                      <Ionicons
+                        name="warning-outline"
+                        size={18}
+                        color={colors.warning ?? '#FF9500'}
+                      />
+                      <Text style={styles.setupText}>
+                        {driveConfig.reason ?? 'Google Drive import is not set up in this build.'}
+                      </Text>
+                    </View>
+                    <Pressable onPress={showSetupHelp} style={styles.setupLink}>
+                      <Text style={styles.setupLinkText}>Show setup steps</Text>
+                      <Ionicons name="chevron-forward" size={14} color={colors.primary} />
+                    </Pressable>
+                  </View>
+                )}
+                <Pressable
+                  onPress={handleGuideBack}
+                  style={styles.wizardBack}
+                  hitSlop={8}
+                  accessibilityRole="button"
+                  accessibilityLabel="Previous step"
+                >
+                  <Ionicons name="arrow-back" size={16} color={colors.textSecondary} />
+                  <Text style={styles.wizardBackText}>Previous step</Text>
+                </Pressable>
+              </>
             )}
           </View>
 
-          <View style={styles.fallbackCard}>
-            <View style={styles.fallbackHeader}>
-              <View style={styles.fallbackIcon}>
-                <Ionicons name="cloud-upload-outline" size={22} color={colors.primary} />
-              </View>
-              <View style={styles.flex}>
-                <View style={styles.fallbackTitleRow}>
-                  <Text style={styles.cardTitle}>Have a Takeout file?</Text>
-                  <View style={styles.offlinePill}>
-                    <Text style={styles.offlineText}>FALLBACK</Text>
-                  </View>
-                </View>
-                <Text style={styles.body}>ZIP, CSV or GeoJSON · works offline</Text>
-              </View>
+          <Pressable
+            onPress={() => void handlePickFile()}
+            style={styles.fallbackLink}
+            accessibilityRole="button"
+          >
+            <View style={styles.fallbackLinkIcon}>
+              <Ionicons name="cloud-upload-outline" size={20} color={colors.primary} />
             </View>
-            <Button title="Choose file" onPress={handlePickFile} variant="outline" size="sm" />
-          </View>
+            <View style={styles.flex}>
+              <Text style={styles.fallbackLinkTitle}>Use a file instead</Text>
+              <Text style={styles.rowMeta}>ZIP, CSV, or GeoJSON · works offline</Text>
+            </View>
+            <Ionicons name="chevron-forward" size={18} color={colors.textSecondary} />
+          </Pressable>
 
           {lastBatch ? (
             <View style={styles.lastCard}>
@@ -781,7 +1051,7 @@ export function GoogleMapsImportFlow() {
               onPress={() => handleUndo(batch.importBatchId)}
               variant="outline"
             />
-            <Button title="Done" onPress={handleStartOver} variant="ghost" />
+            <Button title="Done" onPress={handleFinish} variant="ghost" />
           </View>
         </>
       )}
@@ -1086,6 +1356,148 @@ function createStyles(colors: {
     },
     resetRow: { flexDirection: 'row', alignItems: 'center', gap: spacing.xs },
     resetText: { ...typography.caption, color: colors.success ?? '#34C759', fontWeight: '600' },
+    wizardCard: {
+      backgroundColor: cardBg,
+      borderRadius: borderRadius.xl ?? 20,
+      borderWidth: 1.5,
+      borderColor: colors.primary,
+      padding: spacing.md,
+      gap: spacing.md,
+    },
+    wizardHeader: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'space-between',
+      gap: spacing.sm,
+    },
+    stepPill: {
+      backgroundColor: primaryTint,
+      paddingHorizontal: spacing.sm,
+      paddingVertical: 3,
+      borderRadius: 999,
+    },
+    stepPillText: {
+      fontSize: 10,
+      fontWeight: '700',
+      letterSpacing: 0.6,
+      color: colors.primary,
+    },
+    whyButtonText: { ...typography.caption, color: colors.primary, fontWeight: '600' },
+    segmentRow: { flexDirection: 'row', gap: 4 },
+    segment: {
+      flex: 1,
+      height: 4,
+      borderRadius: 2,
+      backgroundColor: `${colors.textSecondary}33`,
+    },
+    segmentActive: { backgroundColor: colors.primary },
+    whyText: {
+      ...typography.caption,
+      color: colors.textSecondary,
+      backgroundColor: `${colors.textSecondary}14`,
+      borderRadius: borderRadius.md,
+      padding: spacing.sm,
+    },
+    returnBanner: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: spacing.xs,
+      backgroundColor: primaryTint,
+      borderRadius: borderRadius.md,
+      padding: spacing.sm,
+    },
+    returnBannerIcon: {
+      width: 28,
+      height: 28,
+      borderRadius: 8,
+      alignItems: 'center',
+      justifyContent: 'center',
+    },
+    returnBannerTitle: { ...typography.caption, color: colors.text, fontWeight: '700' },
+    returnBannerText: { ...typography.caption, color: colors.textSecondary },
+    wizardTitleRow: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm },
+    wizardStepIcon: {
+      width: 38,
+      height: 38,
+      borderRadius: 12,
+      backgroundColor: primaryTint,
+      alignItems: 'center',
+      justifyContent: 'center',
+    },
+    wizardTitle: { ...typography.h3, color: colors.text, flex: 1 },
+    checklist: { gap: spacing.xs },
+    checkRow: { flexDirection: 'row', alignItems: 'flex-start', gap: spacing.sm },
+    checkIcon: {
+      width: 20,
+      height: 20,
+      borderRadius: 10,
+      backgroundColor: colors.primary,
+      alignItems: 'center',
+      justifyContent: 'center',
+      marginTop: 1,
+    },
+    checkText: { ...typography.body, color: colors.text, flex: 1 },
+    waitBox: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: spacing.sm,
+      backgroundColor: `${colors.textSecondary}12`,
+      borderRadius: borderRadius.md,
+      padding: spacing.sm,
+    },
+    waitIcon: {
+      width: 36,
+      height: 36,
+      borderRadius: 10,
+      backgroundColor: primaryTint,
+      alignItems: 'center',
+      justifyContent: 'center',
+    },
+    linkRow: { flexDirection: 'row', gap: spacing.sm },
+    tipCard: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: spacing.sm,
+      backgroundColor: primaryTint,
+      borderRadius: borderRadius.md,
+      padding: spacing.sm,
+    },
+    tipIcon: {
+      width: 32,
+      height: 32,
+      borderRadius: 9,
+      backgroundColor: cardBg,
+      alignItems: 'center',
+      justifyContent: 'center',
+    },
+    wizardBack: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      alignSelf: 'flex-start',
+      gap: 4,
+      paddingVertical: 2,
+    },
+    wizardBackText: { ...typography.caption, color: colors.textSecondary, fontWeight: '600' },
+    fallbackLink: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: spacing.sm,
+      backgroundColor: cardBg,
+      borderRadius: borderRadius.lg,
+      borderWidth: StyleSheet.hairlineWidth,
+      borderColor: colors.border,
+      paddingHorizontal: spacing.md,
+      paddingVertical: spacing.sm,
+    },
+    fallbackLinkIcon: {
+      width: 36,
+      height: 36,
+      borderRadius: 10,
+      backgroundColor: primaryTint,
+      alignItems: 'center',
+      justifyContent: 'center',
+    },
+    fallbackLinkTitle: { ...typography.body, color: colors.text, fontWeight: '600' },
   });
 }
 
