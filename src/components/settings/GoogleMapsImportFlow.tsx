@@ -24,7 +24,7 @@ import type {
   ImportMergeStrategy,
   GoogleImportSource,
 } from '../../services/googleImport/types';
-import { parseImportFile, parseTakeoutZipParts } from '../../services/googleImport/fileImport';
+import { parseImportFile, parseTakeoutZip } from '../../services/googleImport/fileImport';
 import {
   ImportCancelledError,
   resolveCandidateCoordinates,
@@ -37,18 +37,13 @@ import {
 } from '../../services/googleImport/importPipeline';
 import { getLastImportBatch } from '../../services/googleImport/batchStore';
 import {
-  createGooglePortabilityClient,
-  fetchGooglePortabilityArchives,
-  getGoogleImportConfigurationStatus,
-  pollGooglePortabilityJob,
-} from '../../services/googleImport/portabilityClient';
-import type { GooglePortabilityJobState } from '../../services/googleImport/portabilityClient';
-import {
-  authorizeGoogleImport,
-  GoogleAuthCancelledError,
-} from '../../services/googleImport/googleOAuth';
+  authorizeGoogleDriveFilePick,
+  downloadGoogleDrivePick,
+  getGoogleDriveImportConfigurationStatus,
+} from '../../services/googleImport/googleDrive';
+import { GoogleAuthCancelledError } from '../../services/googleImport/googleOAuth';
 
-type Phase = 'source' | 'authorizing' | 'polling' | 'reading' | 'resolving' | 'preview' | 'summary';
+type Phase = 'source' | 'authorizing' | 'reading' | 'resolving' | 'preview' | 'summary';
 
 const STRATEGIES: {
   value: ImportMergeStrategy;
@@ -88,9 +83,9 @@ function parseManualCoords(input: string): { lat: number; lng: number } | null {
 /**
  * One-time Google Maps migration flow.
  *
- * Primary path: Google Data Portability (reviews plus, when restricted scopes
- * are enabled in the build, Starred places and Home/Work labels).
- * Fallback: on-device Takeout ZIP / Saved CSV / GeoJSON import.
+ * Primary path: Google Drive delivery. The user exports Google Takeout to
+ * Drive, then picks that archive with Google's Picker (`drive.file` scope).
+ * Fallback: on-device Takeout ZIP / Saved CSV / GeoJSON file import.
  */
 export function GoogleMapsImportFlow() {
   const { colors } = useTheme();
@@ -105,19 +100,14 @@ export function GoogleMapsImportFlow() {
   const [newListName, setNewListName] = useState('Google Maps Import');
   const [preserveSourceLists, setPreserveSourceLists] = useState(true);
   const [progress, setProgress] = useState({ done: 0, total: 0 });
-  const [jobState, setJobState] = useState<GooglePortabilityJobState | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [batch, setBatch] = useState<ImportBatchRecord | null>(null);
-  const [authorizationReset, setAuthorizationReset] = useState(false);
-  const [fallbackHelp, setFallbackHelp] = useState(false);
   const [pinInputs, setPinInputs] = useState<Record<string, string>>({});
   const abortRef = useRef<AbortController | null>(null);
 
   const lastBatch = useMemo(() => getLastImportBatch(), [phase, batch]);
-  const config = useMemo(() => getGoogleImportConfigurationStatus(), [phase, batch]);
-  const requestedScopes = config.allowedScopes;
-  const includesSavedLists = config.categories.savedLists;
+  const driveConfig = useMemo(() => getGoogleDriveImportConfigurationStatus(), [phase, batch]);
   const sourceListNames = useMemo(() => {
     const names: string[] = [];
     const seen = new Set<string>();
@@ -155,11 +145,8 @@ export function GoogleMapsImportFlow() {
     setCandidates([]);
     setError(null);
     setNotice(null);
-    setJobState(null);
     setProgress({ done: 0, total: 0 });
     setPinInputs({});
-    setAuthorizationReset(false);
-    setFallbackHelp(false);
     setPreserveSourceLists(true);
   }, []);
 
@@ -236,112 +223,59 @@ export function GoogleMapsImportFlow() {
   const showSetupHelp = useCallback(() => {
     const lines = [
       'App (.env before build):',
-      'EXPO_PUBLIC_ENABLE_GOOGLE_PORTABILITY_IMPORT=1',
       'EXPO_PUBLIC_GOOGLE_OAUTH_CLIENT_ID=<iOS client id>',
-      'EXPO_PUBLIC_GOOGLE_PORTABILITY_API_URL=<worker URL>',
-      'EXPO_PUBLIC_GOOGLE_IMPORT_ENABLE_RESTRICTED_SCOPES=1 (saved lists)',
+      'EXPO_PUBLIC_GOOGLE_IMPORT_API_URL=<worker URL>',
+      'EXPO_PUBLIC_GOOGLE_DRIVE_SCOPE_ALLOWLIST=https://www.googleapis.com/auth/drive.file',
       '',
-      'Worker:',
-      'GOOGLE_OAUTH_CLIENT_ID, GOOGLE_OAUTH_CLIENT_SECRET,',
-      'GOOGLE_OAUTH_REDIRECT_URI, GOOGLE_IMPORT_ENABLE_RESTRICTED_SCOPES=1',
+      'Google Cloud:',
+      'Enable Google Picker API + Google Drive API and add the drive.file scope to the OAuth consent screen.',
       '',
-      'Or import a Takeout ZIP / CSV / GeoJSON file now — no setup needed.',
+      'Or choose a Takeout file below — no setup needed.',
     ];
-    Alert.alert('Set up Google import', lines.join('\n'));
+    Alert.alert('Set up Google Drive import', lines.join('\n'));
   }, []);
 
-  const handleConnectGoogle = useCallback(async () => {
-    const current = getGoogleImportConfigurationStatus();
+  const handleDrivePick = useCallback(async () => {
+    const current = getGoogleDriveImportConfigurationStatus();
     if (!current.ready) {
-      setError(current.reason ?? 'Google sign-in is not configured in this build.');
+      setError(current.reason ?? 'Google Drive import is not configured in this build.');
       return;
     }
     resetFlowState();
     const controller = new AbortController();
     abortRef.current = controller;
     setPhase('authorizing');
-    let jobId: string | null = null;
-    let resetOk = false;
-    let parsedSource: GoogleImportSource | null = null;
-    let parsedCandidates: ImportCandidate[] = [];
     try {
-      const { code, redirectUri, codeVerifier } = await authorizeGoogleImport(requestedScopes);
-      const client = createGooglePortabilityClient();
-      const started = await client.initiate({
-        code,
-        redirectUri,
-        codeVerifier,
-        scopes: requestedScopes,
+      const pick = await authorizeGoogleDriveFilePick();
+      if (controller.signal.aborted) throw new ImportCancelledError();
+      setPhase('reading');
+      setNotice('Downloading and reading your Drive archive on-device…');
+      const { bytes } = await downloadGoogleDrivePick({
+        code: pick.code,
+        redirectUri: pick.redirectUri,
+        codeVerifier: pick.codeVerifier,
+        fileId: pick.fileId,
         signal: controller.signal,
       });
-      jobId = started.jobId;
-      setJobState(started.state);
-      setPhase('polling');
-      try {
-        const terminal = await pollGooglePortabilityJob(client, started.jobId, {
-          signal: controller.signal,
-          onUpdate: (status) => setJobState(status.state),
-        });
-        setJobState(terminal.state);
-        if (terminal.state === 'COMPLETE') {
-          setPhase('reading');
-          const archives = await fetchGooglePortabilityArchives(client, terminal, {
-            signal: controller.signal,
-          });
-          const parsed = parseTakeoutZipParts(archives, 'google_portability');
-          parsedSource = parsed.source;
-          parsedCandidates = parsed.candidates;
-        } else if (terminal.state === 'CANCELLED') {
-          setNotice('Google export was cancelled. Try a Takeout file instead.');
-          setFallbackHelp(true);
-        } else {
-          setError(
-            terminal.message ||
-              'Google could not prepare your export. Try importing a Takeout file instead.',
-          );
-          setFallbackHelp(true);
-        }
-      } finally {
-        // Revoke the Data Portability grant after success, failure or cancel.
-        if (jobId) {
-          try {
-            await client.resetAuthorization({ jobId });
-            resetOk = true;
-          } catch {
-            resetOk = false;
-          }
-        }
-        abortRef.current = null;
-      }
-      if (resetOk) setAuthorizationReset(true);
-      if (parsedSource) {
-        await resolveAndPreview(parsedSource, parsedCandidates);
-      } else if (!controller.signal.aborted) {
-        setPhase('source');
-      }
+      if (controller.signal.aborted) throw new ImportCancelledError();
+      const parsed = parseTakeoutZip(bytes, 'google_drive');
+      abortRef.current = null;
+      await resolveAndPreview(parsed.source, parsed.candidates);
     } catch (e) {
       abortRef.current = null;
-      if (e instanceof GoogleAuthCancelledError) {
-        setNotice('Google sign-in closed. Nothing was imported.');
-        setFallbackHelp(true);
-        Alert.alert(
-          'Did Google block sign-in?',
-          'Google Data Portability is only available in some countries. You can import your Saved lists and Reviews with a Google Takeout file instead — no Google sign-in needed.',
-          [
-            { text: 'Not now', style: 'cancel' },
-            { text: 'Open Takeout', onPress: openGoogleTakeout },
-            { text: 'Choose file', onPress: () => void handlePickFile() },
-          ],
-        );
+      if (controller.signal.aborted || e instanceof ImportCancelledError) {
+        setNotice('Import cancelled. Nothing was saved.');
+      } else if (e instanceof GoogleAuthCancelledError) {
+        setNotice('Google Drive picker closed. Nothing was imported.');
       } else {
         setError(
-          `${(e as Error).message || 'Google import failed.'} You can import a Takeout file instead.`,
+          (e as Error).message ||
+            'Google Drive import failed. You can choose a Takeout file instead.',
         );
-        setFallbackHelp(true);
       }
       setPhase('source');
     }
-  }, [requestedScopes, resetFlowState, resolveAndPreview, openGoogleTakeout, handlePickFile]);
+  }, [resetFlowState, resolveAndPreview]);
 
   const handleCancelWork = useCallback(() => {
     abortRef.current?.abort();
@@ -371,11 +305,11 @@ export function GoogleMapsImportFlow() {
   }, []);
 
   const handleApply = useCallback(() => {
-    const record = applyImportPlan(plan, { authorizationReset });
+    const record = applyImportPlan(plan);
     setBatch(record);
     setPhase('summary');
     setNotice(null);
-  }, [plan, authorizationReset]);
+  }, [plan]);
 
   const handleUndo = useCallback((batchId: string) => {
     const undone = undoImportBatch(batchId);
@@ -391,26 +325,21 @@ export function GoogleMapsImportFlow() {
     setPhase('source');
   }, [resetFlowState]);
 
-  const busy =
-    phase === 'authorizing' || phase === 'polling' || phase === 'reading' || phase === 'resolving';
+  const busy = phase === 'authorizing' || phase === 'reading' || phase === 'resolving';
   const importableCount = plan.counts.imported + plan.counts.merged;
 
   const resolveLabel =
     phase === 'authorizing'
-      ? 'Connecting to Google'
-      : phase === 'polling'
-        ? 'Preparing your Google export'
-        : phase === 'reading'
-          ? 'Reading your export'
-          : 'Finding place locations';
-  const resolveSub =
-    phase === 'polling'
-      ? `Google is building the archive${jobState ? ` · ${jobState}` : ''}`
+      ? 'Choose your archive in Google Drive'
       : phase === 'reading'
-        ? 'Downloading and parsing on-device'
-        : phase === 'resolving'
-          ? `${progress.done} of ${progress.total} places checked`
-          : 'Finish signing in to continue';
+        ? 'Downloading your Drive archive'
+        : 'Finding place locations';
+  const resolveSub =
+    phase === 'reading'
+      ? 'Reading and parsing on-device'
+      : phase === 'resolving'
+        ? `${progress.done} of ${progress.total} places checked`
+        : 'Sign in, then pick your Takeout ZIP';
 
   return (
     <ScrollView
@@ -425,7 +354,7 @@ export function GoogleMapsImportFlow() {
               <Ionicons name="logo-google" size={26} color="#FFFFFF" />
             </View>
             <View style={styles.flex}>
-              <Text style={styles.title}>Move from Google Maps</Text>
+              <Text style={styles.title}>Import from Google Maps</Text>
               <Text style={styles.body}>Saved lists, places and reviews in a few taps.</Text>
             </View>
           </View>
@@ -433,99 +362,75 @@ export function GoogleMapsImportFlow() {
           {notice ? <Text style={styles.notice}>{notice}</Text> : null}
           {error ? <Text style={styles.error}>{error}</Text> : null}
 
-          {fallbackHelp ? (
-            <View style={styles.helpCard}>
-              <View style={styles.fallbackHeader}>
-                <View style={styles.fallbackIcon}>
-                  <Ionicons name="cloud-upload-outline" size={22} color={colors.primary} />
-                </View>
-                <View style={styles.flex}>
-                  <Text style={styles.cardTitle}>Import from Takeout instead</Text>
-                  <Text style={styles.body}>
-                    Google Data Portability isn't available in every country. A Takeout export works
-                    anywhere and stays on this device.
-                  </Text>
-                </View>
-              </View>
-              <Button title="Choose Takeout file" onPress={handlePickFile} size="sm" />
-              <Button
-                title="Open Google Takeout"
-                onPress={openGoogleTakeout}
-                variant="outline"
-                size="sm"
-              />
-            </View>
-          ) : null}
-
           <View style={styles.primaryCard}>
             <View style={styles.cardHeader}>
-              <Text style={styles.cardTitle}>Google account</Text>
+              <View style={styles.driveTitleRow}>
+                <Ionicons name="logo-google" size={18} color={colors.text} />
+                <Text style={styles.cardTitle}>Google Drive</Text>
+              </View>
               <View style={styles.recommendedPill}>
-                <Text style={styles.recommendedText}>RECOMMENDED</Text>
+                <Text style={styles.recommendedText}>PRIMARY</Text>
               </View>
             </View>
 
-            <View style={styles.featureList}>
-              <View style={styles.featureRow}>
-                <View style={[styles.featureIcon, { backgroundColor: `${colors.primary}1F` }]}>
-                  <Ionicons name="star-half-outline" size={18} color={colors.primary} />
-                </View>
-                <Text style={styles.featureText}>Reviews & ratings</Text>
-              </View>
-              <View style={styles.featureRow}>
-                <View
-                  style={[
-                    styles.featureIcon,
-                    {
-                      backgroundColor: includesSavedLists
-                        ? `${colors.success ?? '#34C759'}1F`
-                        : `${(colors as { textSecondary?: string }).textSecondary ?? '#8E8E93'}1F`,
-                    },
-                  ]}
-                >
-                  <Ionicons
-                    name={includesSavedLists ? 'bookmarks-outline' : 'lock-closed-outline'}
-                    size={18}
-                    color={
-                      includesSavedLists
-                        ? (colors.success ?? '#34C759')
-                        : (colors as { textSecondary?: string }).textSecondary
-                    }
-                  />
+            <Text style={styles.body}>
+              Bring over your saved lists and reviews. Export your Maps data to Drive once, then
+              pick the archive here.
+            </Text>
+
+            <View style={styles.steps}>
+              <View style={styles.stepRow}>
+                <View style={styles.stepBadge}>
+                  <Text style={styles.stepNumber}>1</Text>
                 </View>
                 <View style={styles.flex}>
-                  <Text style={styles.featureText}>Saved lists</Text>
-                  <Text style={styles.featureSub} numberOfLines={1}>
-                    {includesSavedLists
-                      ? 'Starred places · Home & Work'
-                      : 'Enable restricted scopes in this build'}
-                  </Text>
+                  <Text style={styles.stepTitle}>Create a Takeout</Text>
+                  <Text style={styles.stepSub}>Choose Maps · Saved and Reviews</Text>
+                </View>
+              </View>
+              <View style={styles.stepRow}>
+                <View style={styles.stepBadge}>
+                  <Text style={styles.stepNumber}>2</Text>
+                </View>
+                <View style={styles.flex}>
+                  <Text style={styles.stepTitle}>Save it to Google Drive</Text>
+                  <Text style={styles.stepSub}>Google places the ZIP in My Drive</Text>
+                </View>
+              </View>
+              <View style={styles.stepRow}>
+                <View style={styles.stepBadge}>
+                  <Text style={styles.stepNumber}>3</Text>
+                </View>
+                <View style={styles.flex}>
+                  <Text style={styles.stepTitle}>Pick it here</Text>
+                  <Text style={styles.stepSub}>Lists, places and reviews import on-device</Text>
                 </View>
               </View>
             </View>
 
-            {config.ready ? (
+            {driveConfig.ready ? (
               <>
+                <Button title="Choose from Google Drive" onPress={() => void handleDrivePick()} />
                 <Button
-                  title={includesSavedLists ? 'Connect Google' : 'Connect Google (Reviews)'}
-                  onPress={handleConnectGoogle}
+                  title="Open Google Takeout"
+                  onPress={openGoogleTakeout}
+                  variant="outline"
+                  size="sm"
                 />
                 <View style={styles.privacyRow}>
                   <Ionicons name="shield-checkmark-outline" size={14} color={colors.primary} />
-                  <Text style={styles.privacyText} numberOfLines={2}>
-                    Uses Google's Data Portability API. The grant is revoked after import.
+                  <Text style={styles.privacyText}>
+                    Google only shares the file you pick. It is read on-device and never stored.
                   </Text>
                 </View>
-                <Text style={styles.regionNote}>
-                  Available only in some countries. If Google says it isn't available, use the
-                  Takeout file option below.
-                </Text>
               </>
             ) : (
               <View style={styles.setupBox}>
                 <View style={styles.setupRow}>
                   <Ionicons name="warning-outline" size={18} color={colors.warning ?? '#FF9500'} />
-                  <Text style={styles.setupText}>Google sign-in isn't set up in this build</Text>
+                  <Text style={styles.setupText}>
+                    {driveConfig.reason ?? 'Google Drive import is not set up in this build.'}
+                  </Text>
                 </View>
                 <Pressable onPress={showSetupHelp} style={styles.setupLink}>
                   <Text style={styles.setupLinkText}>Show setup steps</Text>
@@ -544,10 +449,10 @@ export function GoogleMapsImportFlow() {
                 <View style={styles.fallbackTitleRow}>
                   <Text style={styles.cardTitle}>Have a Takeout file?</Text>
                   <View style={styles.offlinePill}>
-                    <Text style={styles.offlineText}>OFFLINE</Text>
+                    <Text style={styles.offlineText}>FALLBACK</Text>
                   </View>
                 </View>
-                <Text style={styles.body}>ZIP, CSV or GeoJSON · no Google sign-in needed</Text>
+                <Text style={styles.body}>ZIP, CSV or GeoJSON · works offline</Text>
               </View>
             </View>
             <Button title="Choose file" onPress={handlePickFile} variant="outline" size="sm" />
@@ -605,9 +510,9 @@ export function GoogleMapsImportFlow() {
                 />
               </View>
             ) : null}
-            {phase === 'polling' ? (
+            {phase === 'authorizing' ? (
               <Text style={styles.hint}>
-                Keep this screen open. You'll still be able to switch to file import if it fails.
+                Sign in and choose your Takeout archive. Nothing is uploaded to Polaris.
               </Text>
             ) : null}
           </View>
@@ -620,7 +525,12 @@ export function GoogleMapsImportFlow() {
         <>
           <Text style={styles.title}>Review import</Text>
           <Text style={styles.body}>
-            {candidates.length} parsed · {source === 'google_portability' ? 'Google' : 'File'}
+            {candidates.length} parsed ·{' '}
+            {source === 'google_drive'
+              ? 'Google Drive'
+              : source === 'google_portability'
+                ? 'Google'
+                : 'File'}
           </Text>
           {error ? <Text style={styles.error}>{error}</Text> : null}
 
@@ -864,12 +774,6 @@ export function GoogleMapsImportFlow() {
                 {batch.createdListNames.join(', ')}
               </Text>
             ) : null}
-            {batch.authorizationReset ? (
-              <View style={styles.resetRow}>
-                <Ionicons name="shield-checkmark" size={14} color={colors.success ?? '#34C759'} />
-                <Text style={styles.resetText}>Google grant revoked</Text>
-              </View>
-            ) : null}
           </View>
           <View style={styles.card}>
             <Button
@@ -967,6 +871,20 @@ function createStyles(colors: {
       paddingHorizontal: 2,
     },
     privacyText: { ...typography.caption, color: colors.textSecondary, flex: 1 },
+    driveTitleRow: { flexDirection: 'row', alignItems: 'center', gap: spacing.xs },
+    steps: { gap: spacing.sm },
+    stepRow: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm },
+    stepBadge: {
+      width: 26,
+      height: 26,
+      borderRadius: 13,
+      backgroundColor: primaryTint,
+      alignItems: 'center',
+      justifyContent: 'center',
+    },
+    stepNumber: { ...typography.caption, color: colors.primary, fontWeight: '700' },
+    stepTitle: { ...typography.body, color: colors.text, fontWeight: '600' },
+    stepSub: { ...typography.caption, color: colors.textSecondary },
     setupBox: {
       backgroundColor: `${colors.warning ?? '#FF9500'}14`,
       borderRadius: borderRadius.md,

@@ -5,7 +5,12 @@
  * previews the user can edit, and batch records are what let us undo an import.
  */
 
-export type GoogleImportSource = 'google_portability' | 'takeout_zip' | 'csv' | 'geojson';
+export type GoogleImportSource =
+  | 'google_portability'
+  | 'google_drive'
+  | 'takeout_zip'
+  | 'csv'
+  | 'geojson';
 
 export type ImportMergeStrategy = 'skipDuplicates' | 'mergeNotesAndReviews' | 'overwrite';
 

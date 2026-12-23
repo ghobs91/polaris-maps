@@ -111,6 +111,32 @@ export function createRequestHandler(options = {}) {
         return;
       }
 
+      if (method === 'POST' && path === '/api/import/google/drive/download') {
+        const body = await readJsonBody(req);
+        const upstream = await worker.driveDownload(body);
+        res.writeHead(200, {
+          'content-type': upstream.response.headers.get('content-type') || 'application/zip',
+          'cache-control': 'no-store',
+        });
+        if (!upstream.response.body) {
+          res.end(Buffer.alloc(0));
+          await upstream.revoke();
+          return;
+        }
+        const reader = upstream.response.body.getReader();
+        try {
+          for (;;) {
+            const { done, value } = await reader.read();
+            if (done) break;
+            res.write(Buffer.from(value));
+          }
+        } finally {
+          res.end();
+          await upstream.revoke();
+        }
+        return;
+      }
+
       return sendJson(res, 404, { error: { code: 'NOT_FOUND', message: 'Not found' } });
     } catch (error) {
       if (error instanceof ScopeNotAllowedError || error instanceof ResourceNotAllowedError) {

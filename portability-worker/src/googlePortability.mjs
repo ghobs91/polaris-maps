@@ -12,7 +12,9 @@
 
 import crypto from 'node:crypto';
 import {
+  DRIVE_FILE_SCOPE,
   REVIEWS_SCOPE,
+  assertAllowedDriveScopes,
   assertAllowedScopes,
   assertResourcesMatchScopes,
   resolveAllowedScopes,
@@ -21,6 +23,9 @@ import {
 
 const GOOGLE_API_BASE = 'https://dataportability.googleapis.com/v1';
 const GOOGLE_TOKEN_URL = 'https://oauth2.googleapis.com/token';
+const GOOGLE_DRIVE_API_BASE = 'https://www.googleapis.com/drive/v3';
+const GOOGLE_REVOKE_URL = 'https://oauth2.googleapis.com/revoke';
+const DRIVE_FILE_ID_PATTERN = /^[A-Za-z0-9._-]{1,512}$/;
 
 const NORMALIZED_STATES = {
   IN_PROGRESS: 'IN_PROGRESS',
@@ -96,6 +101,12 @@ export function createPortabilityWorker(options = {}) {
     GOOGLE_API_BASE
   ).replace(/\/$/, '');
   const tokenUrl = env.GOOGLE_OAUTH_TOKEN_URL ?? GOOGLE_TOKEN_URL;
+  const driveApiBase = (
+    options.driveApiBase ??
+    env.GOOGLE_DRIVE_API_BASE ??
+    GOOGLE_DRIVE_API_BASE
+  ).replace(/\/$/, '');
+  const revokeUrl = env.GOOGLE_OAUTH_REVOKE_URL ?? GOOGLE_REVOKE_URL;
   const jobTtlMs = Number(options.jobTtlMs ?? env.JOB_TTL_MS ?? 15 * 60 * 1000);
   const now = options.now ?? Date.now;
   /** @type {Map<string, any>} */
@@ -355,6 +366,60 @@ export function createPortabilityWorker(options = {}) {
         throw new WorkerError(502, 'GOOGLE_UPSTREAM_ERROR', 'Archive download failed');
       }
       return response;
+    },
+
+    /**
+     * Exchange the one-time Picker authorization code and stream a Drive file
+     * (typically the user's Takeout ZIP). The access token never leaves this
+     * closure; `revoke()` invalidates it after the body has been consumed.
+     * Only the non-restricted `drive.file` scope is accepted — Google Picker
+     * grants access solely to the file the user selected.
+     */
+    async driveDownload(body) {
+      const requestedScopes =
+        Array.isArray(body?.scopes) && body.scopes.length > 0
+          ? body.scopes
+          : [typeof body?.scope === 'string' ? body.scope : DRIVE_FILE_SCOPE];
+      const scopes = assertAllowedDriveScopes(requestedScopes, env);
+      const fileId = typeof body?.fileId === 'string' ? body.fileId.trim() : '';
+      if (!fileId || !DRIVE_FILE_ID_PATTERN.test(fileId)) {
+        throw new WorkerError(400, 'INVALID_FILE_ID', 'A Google Drive file must be selected');
+      }
+
+      const token = await exchangeCode({
+        code: body?.code,
+        redirectUri: body?.redirectUri,
+        codeVerifier: typeof body?.codeVerifier === 'string' ? body.codeVerifier : undefined,
+      });
+
+      const response = await fetchImpl(
+        `${driveApiBase}/files/${encodeURIComponent(fileId)}?alt=media`,
+        {
+          method: 'GET',
+          headers: { authorization: `Bearer ${token.accessToken}` },
+        },
+      );
+      if (!response.ok) {
+        await upstreamJson(response, 'Google Drive download failed');
+        throw new WorkerError(502, 'GOOGLE_UPSTREAM_ERROR', 'Google Drive download failed');
+      }
+
+      let revoked = false;
+      const revoke = async () => {
+        if (revoked) return;
+        revoked = true;
+        try {
+          await fetchImpl(revokeUrl, {
+            method: 'POST',
+            headers: { 'content-type': 'application/x-www-form-urlencoded' },
+            body: new URLSearchParams({ token: token.accessToken }).toString(),
+          });
+        } catch {
+          // Best-effort revocation; the token is short-lived and never stored.
+        }
+      };
+
+      return { response, fileId, scopes, revoke };
     },
 
     /** Snapshot for tests/diagnostics — deliberately unrelated to secrets. */

@@ -19,6 +19,16 @@ export const GOOGLE_STARRED_PLACES_SCOPE =
 export const GOOGLE_ALIASED_PLACES_SCOPE =
   'https://www.googleapis.com/auth/dataportability.maps.aliased_places';
 
+/**
+ * Non-restricted scope for the Google Drive Picker import route. The picker
+ * grants access only to the file the user selects; broader Drive scopes are
+ * Restricted and are rejected by the guard below.
+ */
+export const GOOGLE_DRIVE_FILE_SCOPE = 'https://www.googleapis.com/auth/drive.file';
+
+/** Scopes explicitly marked non-restricted for the Drive import route. */
+export const NON_RESTRICTED_GOOGLE_DRIVE_SCOPES: readonly string[] = [GOOGLE_DRIVE_FILE_SCOPE];
+
 /** Restricted-scope saved-list scopes, available only after explicit opt-in. */
 export const SAVED_PLACES_GOOGLE_SCOPES: readonly string[] = [
   GOOGLE_STARRED_PLACES_SCOPE,
@@ -48,6 +58,49 @@ function normalizeScope(scope: string): string {
   const trimmed = scope.trim();
   if (!trimmed) return '';
   return trimmed.startsWith('https://') ? trimmed : `https://www.googleapis.com/auth/${trimmed}`;
+}
+
+/**
+ * Resolve the Drive scope allowlist from deployment config. Only the compiled
+ * non-restricted `drive.file` scope is known; config may narrow but never widen
+ * it. Unknown/broader scopes throw so a misconfigured build fails closed.
+ */
+export function getAllowedGoogleDriveScopes(): readonly string[] {
+  const raw = process.env.EXPO_PUBLIC_GOOGLE_DRIVE_SCOPE_ALLOWLIST;
+  if (!raw) return NON_RESTRICTED_GOOGLE_DRIVE_SCOPES;
+  const configured = raw.split(',').map(normalizeScope).filter(Boolean);
+  for (const scope of configured) {
+    if (!NON_RESTRICTED_GOOGLE_DRIVE_SCOPES.includes(scope)) {
+      throw new GoogleScopeError(
+        scope,
+        'Drive import only allows the non-restricted drive.file scope',
+      );
+    }
+  }
+  return configured.length > 0 ? NON_RESTRICTED_GOOGLE_DRIVE_SCOPES : [];
+}
+
+export function assertAllowedGoogleDriveScopes(scopes: readonly string[]): void {
+  if (!Array.isArray(scopes) || scopes.length === 0) {
+    throw new GoogleScopeError('', 'the drive.file scope is required');
+  }
+  const allowlist = getAllowedGoogleDriveScopes();
+  for (const scope of scopes) {
+    const normalized = normalizeScope(scope);
+    if (
+      normalized !== GOOGLE_DRIVE_FILE_SCOPE ||
+      !allowlist.some((allowed) => normalizeScope(allowed) === normalized)
+    ) {
+      throw new GoogleScopeError(
+        scope,
+        'only the non-restricted drive.file scope is allowed for Drive import',
+      );
+    }
+  }
+}
+
+export function isGoogleDriveImportEnabled(): boolean {
+  return process.env.EXPO_PUBLIC_ENABLE_GOOGLE_DRIVE_IMPORT !== '0';
 }
 
 export function areGoogleRestrictedScopesEnabled(): boolean {

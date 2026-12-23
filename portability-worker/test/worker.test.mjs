@@ -14,6 +14,9 @@ import {
   REVIEWS_SCOPE,
   STARRED_PLACES_SCOPE,
   ALIASED_PLACES_SCOPE,
+  DRIVE_FILE_SCOPE,
+  resolveAllowedDriveScopes,
+  assertAllowedDriveScopes,
 } from '../src/scopeGuard.mjs';
 
 const baseEnv = {
@@ -46,6 +49,32 @@ test('scope guard allows only the reviews scope', () => {
   assert.deepEqual(resolveAllowedScopes(baseEnv), [REVIEWS_SCOPE]);
   assert.deepEqual(assertAllowedScopes([REVIEWS_SCOPE], baseEnv), [REVIEWS_SCOPE]);
   assert.deepEqual(assertAllowedResources(undefined), ['maps.reviews']);
+});
+
+test('Drive scope guard only allows non-restricted drive.file', () => {
+  assert.deepEqual(resolveAllowedDriveScopes(baseEnv), [DRIVE_FILE_SCOPE]);
+  assert.deepEqual(assertAllowedDriveScopes([DRIVE_FILE_SCOPE], baseEnv), [DRIVE_FILE_SCOPE]);
+  assert.throws(() => assertAllowedDriveScopes(['openid'], baseEnv), ScopeNotAllowedError);
+  assert.throws(
+    () => assertAllowedDriveScopes(['https://www.googleapis.com/auth/drive.readonly'], baseEnv),
+    ScopeNotAllowedError,
+  );
+  assert.throws(
+    () => assertAllowedDriveScopes(['https://www.googleapis.com/auth/drive'], baseEnv),
+    ScopeNotAllowedError,
+  );
+  assert.throws(
+    () =>
+      resolveAllowedDriveScopes({
+        ...baseEnv,
+        GOOGLE_DRIVE_SCOPE_ALLOWLIST: 'https://www.googleapis.com/auth/drive.readonly',
+      }),
+    ScopeNotAllowedError,
+  );
+  assert.throws(
+    () => assertAllowedDriveScopes([DRIVE_FILE_SCOPE, 'openid'], baseEnv),
+    ScopeNotAllowedError,
+  );
 });
 
 test('scope guard rejects restricted scopes and unknown scopes', () => {
@@ -320,6 +349,106 @@ test('reset works with a short-lived access token when no job is tracked', async
     calls.find((call) => call.url.includes('authorization:reset')).init.headers.authorization,
     'Bearer direct-token',
   );
+});
+
+test('driveDownload exchanges code, streams selected file and revokes token', async () => {
+  const { fetchImpl, calls } = mockFetch([
+    [
+      'oauth2.googleapis.com/token',
+      () => jsonResponse(200, { access_token: 'drive-secret-token', expires_in: 3600 }),
+    ],
+    [
+      'www.googleapis.com/drive/v3/files/',
+      () =>
+        new Response('PK-drive-zip-bytes', {
+          status: 200,
+          headers: { 'content-type': 'application/zip' },
+        }),
+    ],
+    ['oauth2.googleapis.com/revoke', () => new Response(null, { status: 200 })],
+  ]);
+  const worker = createPortabilityWorker({
+    env: { ...baseEnv, GOOGLE_OAUTH_CLIENT_SECRET: '' },
+    fetchImpl,
+  });
+  const result = await worker.driveDownload({
+    code: 'picker-code',
+    codeVerifier: 'verifier-123',
+    redirectUri: baseEnv.GOOGLE_OAUTH_REDIRECT_URI,
+    fileId: 'drive_file-123',
+  });
+
+  assert.equal(result.fileId, 'drive_file-123');
+  assert.deepEqual(result.scopes, [DRIVE_FILE_SCOPE]);
+  assert.equal(await result.response.text(), 'PK-drive-zip-bytes');
+  assert.equal(JSON.stringify(result).includes('drive-secret-token'), false);
+
+  const tokenCall = calls.find((call) => call.url.includes('oauth2.googleapis.com/token'));
+  const tokenParams = new URLSearchParams(tokenCall.init.body);
+  assert.equal(tokenParams.get('code'), 'picker-code');
+  assert.equal(tokenParams.get('code_verifier'), 'verifier-123');
+  assert.equal(tokenParams.has('client_secret'), false);
+
+  const driveCall = calls.find((call) => call.url.includes('/drive/v3/files/'));
+  assert.equal(driveCall.url, 'https://www.googleapis.com/drive/v3/files/drive_file-123?alt=media');
+  assert.equal(driveCall.init.headers.authorization, 'Bearer drive-secret-token');
+
+  await result.revoke();
+  const revokeCall = calls.find((call) => call.url.includes('oauth2.googleapis.com/revoke'));
+  assert.ok(revokeCall);
+  assert.equal(new URLSearchParams(revokeCall.init.body).get('token'), 'drive-secret-token');
+  assert.equal(revokeCall.url.includes('drive-secret-token'), false);
+});
+
+test('driveDownload rejects broader Drive scopes and invalid file ids before fetch', async () => {
+  const { fetchImpl, calls } = mockFetch([]);
+  const worker = createPortabilityWorker({ env: baseEnv, fetchImpl });
+  await assert.rejects(
+    () =>
+      worker.driveDownload({
+        accessToken: 'token',
+        scopes: ['https://www.googleapis.com/auth/drive.readonly'],
+        fileId: 'abc',
+      }),
+    ScopeNotAllowedError,
+  );
+  await assert.rejects(
+    () => worker.driveDownload({ accessToken: 'token', fileId: '../bad' }),
+    WorkerError,
+  );
+  assert.equal(calls.length, 0);
+});
+
+test('HTTP worker streams Drive downloads and revokes the access token', async () => {
+  const { fetchImpl, calls } = mockFetch([
+    [
+      'oauth2.googleapis.com/token',
+      () => jsonResponse(200, { access_token: 'http-drive-token', expires_in: 3600 }),
+    ],
+    ['www.googleapis.com/drive/v3/files/', () => new Response('takeout-bytes', { status: 200 })],
+    ['oauth2.googleapis.com/revoke', () => new Response(null, { status: 200 })],
+  ]);
+  const server = startServer({ env: baseEnv, fetchImpl, port: 0 });
+  if (!server.listening) await once(server, 'listening');
+  const port = server.address().port;
+  const origin = `http://127.0.0.1:${port}`;
+  try {
+    const response = await fetch(`${origin}/api/import/google/drive/download`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({
+        code: 'picker-code',
+        codeVerifier: 'verifier-123',
+        redirectUri: baseEnv.GOOGLE_OAUTH_REDIRECT_URI,
+        fileId: 'drive-file-1',
+      }),
+    });
+    assert.equal(response.status, 200);
+    assert.equal(await response.text(), 'takeout-bytes');
+    assert.ok(calls.some((call) => call.url.includes('oauth2.googleapis.com/revoke')));
+  } finally {
+    server.close();
+  }
 });
 
 test('jobs expire after TTL', async () => {

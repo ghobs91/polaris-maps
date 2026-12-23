@@ -8,18 +8,24 @@ local Takeout / CSV / GeoJSON path works with no network or account.
 ## Modules
 
 - `types.ts` — candidates, plans, batch records, counts.
+- `googleDrive.ts` — primary Google Drive delivery route: system-browser
+  Google Picker OAuth (PKCE, `drive.file` only), worker download, no token or
+  file persistence. Feature flag: `EXPO_PUBLIC_ENABLE_GOOGLE_DRIVE_IMPORT`.
 - `scopeGuard.ts` — compiled scope/resource allowlist and deployment allowlist
-  guard. Reviews (`maps.reviews`) are enabled by default. Saved lists use
-  restricted scopes (`maps.starred_places`, `maps.aliased_places`) and require
-  `EXPO_PUBLIC_GOOGLE_IMPORT_ENABLE_RESTRICTED_SCOPES=1`; the env allowlist can
-  only narrow, never widen, the compiled scopes. Each scope maps 1:1 to its
-  Data Portability resource.
-- `portabilityClient.ts` — `GooglePortabilityClient` protocol + polling, multi
-  archive-part download, and post-import `resetAuthorization`.
+  guard. Drive import allows only the non-restricted
+  `https://www.googleapis.com/auth/drive.file` scope; broader Drive scopes are
+  rejected. Legacy Data Portability scopes are hidden (reviews
+  `maps.reviews` is enabled by default; saved-list restricted scopes require
+  `EXPO_PUBLIC_GOOGLE_IMPORT_ENABLE_RESTRICTED_SCOPES=1`, and the env allowlist
+  can only narrow, never widen). Each Data Portability scope maps 1:1 to its
+  resource.
+- `portabilityClient.ts` — legacy/hidden `GooglePortabilityClient` protocol +
+  polling, multi archive-part download, and post-import `resetAuthorization`.
   Enabled only when `EXPO_PUBLIC_ENABLE_GOOGLE_PORTABILITY_IMPORT=1`.
 - `googleOAuth.ts` — authorization-code consent URL (PKCE), reversed-client-id
-  redirect derivation for iOS OAuth clients, and custom-scheme redirect parsing
-  (client id is public; token exchange happens in the worker).
+  redirect derivation for iOS OAuth clients, Google Picker auth URL
+  (`trigger_onepick=true`, `drive.file` alone), and custom-scheme redirect
+  parsing (client id is public; token exchange happens in the worker).
 - `parsers.ts` — `Reviews.json` GeoJSON, Data Portability saved-list GeoJSON
   (singular `property` and lat/lng object coordinates), Takeout `Saved/*.csv`
   (RFC 4180, multiline notes, short/long URLs), legacy JSON; captures
@@ -41,17 +47,22 @@ local Takeout / CSV / GeoJSON path works with no network or account.
 
 ## Privacy invariants
 
-- OAuth tokens, authorization codes and raw archive ZIPs are never persisted
-  after import completes; the worker revokes the grant with
-  `authorization:reset` after success, failure or cancellation.
-- Restricted saved-list scopes are only requested when the build explicitly
-  opts in via `EXPO_PUBLIC_GOOGLE_IMPORT_ENABLE_RESTRICTED_SCOPES=1` and the
-  scopes survive the allowlist guard. Builds without the opt-in request only
-  `maps.reviews`.
+- Google Drive import requests only `drive.file` and cannot be combined with
+  any other scope. OAuth access tokens, authorization codes, PKCE verifiers,
+  and raw archive ZIPs are never persisted after import completes; the worker
+  revokes the Drive token immediately after streaming the file. The legacy
+  Data Portability worker revokes the grant with `authorization:reset` after
+  success, failure or cancellation.
+- Legacy restricted saved-list scopes are only requested when the build
+  explicitly opts in via `EXPO_PUBLIC_GOOGLE_IMPORT_ENABLE_RESTRICTED_SCOPES=1`
+  and the scopes survive the allowlist guard. Builds without the opt-in request
+  only non-restricted scopes. The shipped import UI uses the Drive route with
+  the local Takeout fallback.
 - No telemetry or third-party analytics are added.
 
 ## Tests
 
+- `__tests__/unit/googleDriveImport.test.ts`
 - `__tests__/unit/googleMapsImport*.test.ts`
 - `__tests__/integration/googlePortabilityWorker.test.ts`
 - `portability-worker/test/worker.test.mjs`

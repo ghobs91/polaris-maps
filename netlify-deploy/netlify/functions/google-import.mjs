@@ -115,6 +115,51 @@ export default async function handler(req) {
       });
     }
 
+    if (method === 'POST' && path === '/api/import/google/drive/download') {
+      const body = await readJsonBody(req);
+      const upstream = await worker.driveDownload(body);
+      const headers = {
+        'content-type': upstream.response.headers.get('content-type') || 'application/zip',
+        'cache-control': 'no-store',
+        ...corsHeaders(),
+      };
+      if (!upstream.response.body) {
+        await upstream.revoke();
+        return new Response(null, { status: 200, headers });
+      }
+      const reader = upstream.response.body.getReader();
+      let revoked = false;
+      const revokeOnce = async () => {
+        if (revoked) return;
+        revoked = true;
+        await upstream.revoke();
+      };
+      const stream = new ReadableStream({
+        async pull(controller) {
+          try {
+            const { done, value } = await reader.read();
+            if (done) {
+              await revokeOnce();
+              controller.close();
+              return;
+            }
+            controller.enqueue(value);
+          } catch (error) {
+            await revokeOnce();
+            controller.error(error);
+          }
+        },
+        async cancel(reason) {
+          try {
+            await reader.cancel(reason);
+          } finally {
+            await revokeOnce();
+          }
+        },
+      });
+      return new Response(stream, { status: 200, headers });
+    }
+
     return jsonResponse(404, { error: { code: 'NOT_FOUND', message: 'Not found' } });
   } catch (error) {
     if (error instanceof ScopeNotAllowedError || error instanceof ResourceNotAllowedError) {

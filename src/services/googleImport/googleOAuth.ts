@@ -1,6 +1,11 @@
 import * as Crypto from 'expo-crypto';
 import * as WebBrowser from 'expo-web-browser';
-import { GOOGLE_REVIEWS_SCOPE, assertAllowedGoogleScopes } from './scopeGuard';
+import {
+  GOOGLE_DRIVE_FILE_SCOPE,
+  GOOGLE_REVIEWS_SCOPE,
+  assertAllowedGoogleDriveScopes,
+  assertAllowedGoogleScopes,
+} from './scopeGuard';
 
 const GOOGLE_AUTH_ENDPOINT = 'https://accounts.google.com/o/oauth2/v2/auth';
 const APP_RETURN_URI = 'app.polarismaps.app:/oauth/google-import';
@@ -47,6 +52,10 @@ function randomState(): string {
     return `${Crypto.randomUUID().replace(/-/g, '')}`;
   }
   return `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 12)}`;
+}
+
+export function generateGoogleOAuthState(): string {
+  return randomState();
 }
 
 /** Generate a high-entropy RFC 7636 verifier (base64url characters, 64 chars). */
@@ -125,10 +134,49 @@ export function buildGoogleReviewsAuthUrl(options: GoogleAuthUrlOptions): string
   return buildGoogleImportAuthUrl({ ...options, scopes: [GOOGLE_REVIEWS_SCOPE] });
 }
 
+/**
+ * Build the Google Drive Picker OAuth URL. Mobile/desktop Picker requires
+ * `drive.file` alone (no other scopes mixed in), `prompt=consent`, and
+ * `trigger_onepick=true`; after the user picks a file Google redirects back
+ * with `picked_file_ids` plus the authorization code. No API key or Picker JS
+ * is required on the device.
+ */
+export function buildGoogleDrivePickerAuthUrl(options: GoogleAuthUrlOptions): string {
+  const scopes = [GOOGLE_DRIVE_FILE_SCOPE];
+  assertAllowedGoogleDriveScopes(scopes);
+  const params = new URLSearchParams({
+    client_id: options.clientId,
+    redirect_uri: options.redirectUri,
+    response_type: 'code',
+    scope: scopes.join(' '),
+    include_granted_scopes: 'false',
+    access_type: 'offline',
+    prompt: 'consent',
+    trigger_onepick: 'true',
+    allow_multiple: 'false',
+    state: options.state,
+  });
+  if (options.codeChallenge) {
+    params.set('code_challenge', options.codeChallenge);
+    params.set('code_challenge_method', 'S256');
+  }
+  return `${GOOGLE_AUTH_ENDPOINT}?${params.toString()}`;
+}
+
 export interface ParsedGoogleAuthRedirect {
   code?: string;
   state?: string;
   error?: string;
+  pickedFileIds?: string[];
+}
+
+function parsePickedFileIds(value: string | null | undefined): string[] | undefined {
+  if (!value) return undefined;
+  const ids = value
+    .split(',')
+    .map((id) => id.trim())
+    .filter(Boolean);
+  return ids.length > 0 ? ids : undefined;
 }
 
 export function parseGoogleAuthRedirect(url: string): ParsedGoogleAuthRedirect {
@@ -139,6 +187,7 @@ export function parseGoogleAuthRedirect(url: string): ParsedGoogleAuthRedirect {
       code: query.get('code') ?? undefined,
       state: query.get('state') ?? undefined,
       error: query.get('error') ?? undefined,
+      pickedFileIds: parsePickedFileIds(query.get('picked_file_ids')),
     };
   } catch {
     // Custom-scheme redirects (app.polarismaps.app:/...) are parsed by hand
@@ -156,6 +205,7 @@ export function parseGoogleAuthRedirect(url: string): ParsedGoogleAuthRedirect {
       code: params.get('code'),
       state: params.get('state'),
       error: params.get('error'),
+      pickedFileIds: parsePickedFileIds(params.get('picked_file_ids')),
     };
   }
 }

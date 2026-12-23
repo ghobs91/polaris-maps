@@ -1,17 +1,29 @@
 # Google Maps import — ephemeral portability worker
 
-Stateless/short-lived Node bridge between Polaris Maps and Google's Data
-Portability API. It owns the OAuth client secret (if any) and the Data
-Portability calls so the iOS binary contains no token-exchange or archive-job
-logic. OAuth access tokens and signed archive URLs stay in a short-lived job
-store (15-minute TTL, no logging): process memory for the standalone server, or
-Netlify Blobs for the included Functions adapter. The app downloads archive
-bytes through the worker and the worker calls `authorization:reset` after the
-import.
+Stateless/short-lived Node bridge for the Polaris Maps Google import. The
+shipped import UI uses **Google Drive delivery**: the user exports Takeout to
+Google Drive and picks the ZIP in Google Picker in the system browser. The
+app requests only the non-restricted `drive.file` scope (no CASA / Restricted
+scope assessment), sends the one-time authorization code to this worker, and
+the worker exchanges it and streams the selected file back. Parsing,
+normalization, deduplication and undo happen on-device; the token is revoked
+immediately and never logged or persisted.
 
-## Scopes and resources
+The same worker also retains a **hidden/legacy Data Portability bridge** for
+reviews (and optionally restricted saved-list scopes). It keeps OAuth access
+tokens and signed archive URLs in a short-lived job store (15-minute TTL, no
+logging): process memory for the standalone server, or Netlify Blobs for the
+included Functions adapter.
 
-Each OAuth scope maps 1:1 to a Data Portability resource:
+## Scope policy
+
+- **Google Drive route (primary):** only
+  `https://www.googleapis.com/auth/drive.file` is allowed. Broader Drive scopes
+  (`drive`, `drive.readonly`) are rejected by the scope guard and by the
+  worker. Deployment config can narrow the allowlist via
+  `GOOGLE_DRIVE_SCOPE_ALLOWLIST` but can never widen it.
+- **Legacy Data Portability route (hidden in app):** each OAuth scope maps 1:1
+  to a Data Portability resource:
 
 | OAuth scope                                                           | Resource              | Status                                         |
 | --------------------------------------------------------------------- | --------------------- | ---------------------------------------------- |
@@ -41,6 +53,19 @@ regions/accounts. The on-device Takeout / CSV / GeoJSON importer in the app is
 the fallback and needs none of this.
 
 ## HTTP API
+
+### Google Drive delivery (primary)
+
+- `POST /api/import/google/drive/download` — body:
+  `{ code, codeVerifier, redirectUri, fileId, scopes? }`. The worker exchanges
+  the one-time Picker code (PKCE; no client secret for the iOS client), fetches
+  the selected file with `GET https://www.googleapis.com/drive/v3/files/{fileId}?alt=media`,
+  streams the bytes back with `cache-control: no-store`, and revokes the access
+  token (`POST https://oauth2.googleapis.com/revoke`) when the stream finishes,
+  is cancelled, or fails. File ids are validated; tokens are never logged or
+  included in responses.
+
+### Legacy Data Portability bridge (hidden)
 
 - `POST /api/import/google/initiate` — body:
   `{ code, codeVerifier, redirectUri, scopes?, resources?, startTime?, endTime? }`
@@ -73,45 +98,53 @@ startup line.
 | `GOOGLE_OAUTH_CLIENT_ID`                 | yes                           | OAuth client that issued the app's authorization code                          |
 | `GOOGLE_OAUTH_CLIENT_SECRET`             | only for confidential clients | Omit for an iOS/public client using PKCE                                       |
 | `GOOGLE_OAUTH_REDIRECT_URI`              | recommended                   | Fallback if the app does not send `redirectUri`; must match the app's redirect |
-| `GOOGLE_IMPORT_ENABLE_RESTRICTED_SCOPES` | no                            | Set `1` to allow `maps.starred_places` + `maps.aliased_places`                 |
-| `GOOGLE_IMPORT_SCOPE_ALLOWLIST`          | no                            | Comma-separated scopes to narrow the compiled allowlist (e.g. reviews only)    |
+| `GOOGLE_DRIVE_SCOPE_ALLOWLIST`           | no                            | Must be empty or `https://www.googleapis.com/auth/drive.file` (narrow only)    |
+| `GOOGLE_IMPORT_ENABLE_RESTRICTED_SCOPES` | no                            | Legacy only: `1` allows `maps.starred_places` + `maps.aliased_places`          |
+| `GOOGLE_IMPORT_SCOPE_ALLOWLIST`          | no                            | Legacy only: comma-separated scopes to narrow the compiled allowlist           |
 | `ALLOWED_ORIGIN`                         | no                            | CORS origin if a browser client is ever used                                   |
 | `JOB_TTL_MS`                             | no                            | In-memory job expiry, default 15 minutes                                       |
 
-## Google Cloud OAuth setup (one-time)
+## Google Cloud setup (one-time)
 
-1. Create/select a Google Cloud project and enable the **Data Portability
-   API** (`dataportability.googleapis.com`) and billing (required for Data
-   Portability). Confirm Data Portability is available for your region/account;
-   otherwise use the in-app Takeout fallback.
-2. Configure the **OAuth consent screen** (External):
-   - Add `https://www.googleapis.com/auth/dataportability.maps.reviews` for
-     reviews.
-   - For saved lists, also add `...dataportability.maps.starred_places` and
-     `...dataportability.maps.aliased_places`. These are restricted scopes and
-     require Google's verification + CASA assessment before broad release; add
-     test users while the app is in Testing.
+### Primary: Google Drive delivery (non-restricted)
+
+1. Create/select a Google Cloud project and enable both the **Google Picker
+   API** (`picker.googleapis.com`) and the **Google Drive API**
+   (`drive.googleapis.com`). Billing is not required for this flow.
+2. On the **OAuth consent screen**, add the scope
+   `https://www.googleapis.com/auth/drive.file`. It is non-restricted; do **not**
+   add `drive` or `drive.readonly` (those require Restricted-scope review).
+   While the app is in Testing, add your own account as a test user.
 3. Create an **iOS OAuth client** with bundle ID `com.polarismaps.app`. Use its
-   client ID as both:
-   - the app's `EXPO_PUBLIC_GOOGLE_OAUTH_CLIENT_ID`, and
-   - the worker's `GOOGLE_OAUTH_CLIENT_ID`.
-     Google only accepts a reversed-client-id custom scheme for iOS OAuth clients;
-     the redirect URI is
-     `com.googleusercontent.apps.<client-id-without-.apps.googleusercontent.com>:/oauth2redirect`.
-     The app derives this automatically from its client ID when
-     `EXPO_PUBLIC_GOOGLE_OAUTH_REDIRECT_URI` is unset, and the matching reversed
-     scheme must be registered in the app's URL schemes (`app.json`). Do **not**
-     use `app.polarismaps.app:/oauth/google-import` with an iOS client — Google
-     returns `Error 400: redirect_uri_mismatch`.
-     If you use a confidential web client instead, register its HTTPS/custom
-     redirect in Google Cloud, make sure the client that issues the code is the
-     same client the worker exchanges it with, and keep its secret only on the
-     worker (`GOOGLE_OAUTH_CLIENT_SECRET`).
-4. Put the worker URL in `EXPO_PUBLIC_GOOGLE_PORTABILITY_API_URL`, enable the
-   feature with `EXPO_PUBLIC_ENABLE_GOOGLE_PORTABILITY_IMPORT=1`, and (for saved
-   lists) set `EXPO_PUBLIC_GOOGLE_IMPORT_ENABLE_RESTRICTED_SCOPES=1` in `.env`
-   before building the app. Restart Metro / rebuild the native app after
-   changing `EXPO_PUBLIC_*` values.
+   client ID as `EXPO_PUBLIC_GOOGLE_OAUTH_CLIENT_ID` (app) and
+   `GOOGLE_OAUTH_CLIENT_ID` (worker). The redirect URI is Google's
+   reversed-client-id scheme:
+   `com.googleusercontent.apps.<client-id-without-.apps.googleusercontent.com>:/oauth2redirect`.
+   The matching scheme is already registered in `app.json`. No client secret is
+   needed for the iOS client (the app uses PKCE and the worker exchanges the
+   one-time code).
+4. Put the worker URL in `EXPO_PUBLIC_GOOGLE_IMPORT_API_URL` and enable the
+   route with `EXPO_PUBLIC_ENABLE_GOOGLE_DRIVE_IMPORT=1` in `.env` before
+   building the app. Optionally narrow the compiled allowlist with
+   `EXPO_PUBLIC_GOOGLE_DRIVE_SCOPE_ALLOWLIST=https://www.googleapis.com/auth/drive.file`.
+   Restart Metro / rebuild the native app after changing `EXPO_PUBLIC_*` values.
+5. Users export Takeout to Google Drive (Maps → Saved and Reviews), then pick
+   the ZIP in the in-app flow. The local Takeout / CSV / GeoJSON fallback needs
+   no Google account or network access and remains available below the Drive
+   card.
+
+### Legacy/hidden: Data Portability (reviews; restricted saved lists opt-in)
+
+1. Enable the **Data Portability API** (`dataportability.googleapis.com`) and
+   billing (required for Data Portability). Confirm Data Portability is
+   available for your region/account; otherwise use the Drive or Takeout
+   fallback.
+2. Configure the OAuth consent screen and add the desired Data Portability
+   scopes. Saved-list scopes (`maps.starred_places` + `maps.aliased_places`)
+   are Restricted and require Google verification + a CASA security assessment
+   before broad release; test users only while in Testing.
+3. Deploy the worker with the same client ID and redirect URI as the app. The
+   Data Portability flow is not shown in the shipped import UI.
 
 ## Deploying the worker
 
@@ -136,8 +169,11 @@ survives cold starts and different function instances. The function needs
 variables as the standalone worker (set them in the Netlify project's
 production context). Deploy with the Netlify CLI from `netlify-deploy/`, keeping
 `node_modules/` out of the static publish directory. Point
-`EXPO_PUBLIC_GOOGLE_PORTABILITY_API_URL` at `https://app.polarismaps.app` and do
-not commit `.env`.
+`EXPO_PUBLIC_GOOGLE_IMPORT_API_URL` (and the legacy
+`EXPO_PUBLIC_GOOGLE_PORTABILITY_API_URL`) at `https://app.polarismaps.app` and do
+not commit `.env`. The production Netlify env sets `GOOGLE_OAUTH_CLIENT_ID`,
+`GOOGLE_OAUTH_REDIRECT_URI`, `GOOGLE_DRIVE_SCOPE_ALLOWLIST` and a reviews-only
+legacy `GOOGLE_IMPORT_SCOPE_ALLOWLIST` with no restricted-scope opt-in.
 
 Local run:
 
@@ -154,5 +190,7 @@ cd portability-worker && node --test test/*.test.mjs
 ```
 
 App-side mocked HTTP tests live in
-`__tests__/integration/googlePortabilityWorker.test.ts`; scope/parser/pipeline
-tests live in `__tests__/unit/googleMapsImport*.test.ts`.
+`__tests__/integration/googlePortabilityWorker.test.ts`; Drive OAuth,
+scope-guard, parser and pipeline tests live in
+`__tests__/unit/googleDriveImport.test.ts` and
+`__tests__/unit/googleMapsImport*.test.ts`.
