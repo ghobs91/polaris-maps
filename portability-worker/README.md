@@ -95,11 +95,18 @@ startup line.
    client ID as both:
    - the app's `EXPO_PUBLIC_GOOGLE_OAUTH_CLIENT_ID`, and
    - the worker's `GOOGLE_OAUTH_CLIENT_ID`.
-     The app's registered redirect is
-     `app.polarismaps.app:/oauth/google-import` (custom URI scheme, already in
-     `app.json`). If you use a confidential web client instead, make sure the
-     client that issues the code is the same client the worker exchanges it with,
-     and keep its secret only on the worker (`GOOGLE_OAUTH_CLIENT_SECRET`).
+     Google only accepts a reversed-client-id custom scheme for iOS OAuth clients;
+     the redirect URI is
+     `com.googleusercontent.apps.<client-id-without-.apps.googleusercontent.com>:/oauth2redirect`.
+     The app derives this automatically from its client ID when
+     `EXPO_PUBLIC_GOOGLE_OAUTH_REDIRECT_URI` is unset, and the matching reversed
+     scheme must be registered in the app's URL schemes (`app.json`). Do **not**
+     use `app.polarismaps.app:/oauth/google-import` with an iOS client — Google
+     returns `Error 400: redirect_uri_mismatch`.
+     If you use a confidential web client instead, register its HTTPS/custom
+     redirect in Google Cloud, make sure the client that issues the code is the
+     same client the worker exchanges it with, and keep its secret only on the
+     worker (`GOOGLE_OAUTH_CLIENT_SECRET`).
 4. Put the worker URL in `EXPO_PUBLIC_GOOGLE_PORTABILITY_API_URL`, enable the
    feature with `EXPO_PUBLIC_ENABLE_GOOGLE_PORTABILITY_IMPORT=1`, and (for saved
    lists) set `EXPO_PUBLIC_GOOGLE_IMPORT_ENABLE_RESTRICTED_SCOPES=1` in `.env`

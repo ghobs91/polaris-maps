@@ -17,8 +17,9 @@ local Takeout / CSV / GeoJSON path works with no network or account.
 - `portabilityClient.ts` — `GooglePortabilityClient` protocol + polling, multi
   archive-part download, and post-import `resetAuthorization`.
   Enabled only when `EXPO_PUBLIC_ENABLE_GOOGLE_PORTABILITY_IMPORT=1`.
-- `googleOAuth.ts` — authorization-code consent URL (PKCE), custom-scheme
-  redirect parsing (client id is public; token exchange happens in the worker).
+- `googleOAuth.ts` — authorization-code consent URL (PKCE), reversed-client-id
+  redirect derivation for iOS OAuth clients, and custom-scheme redirect parsing
+  (client id is public; token exchange happens in the worker).
 - `parsers.ts` — `Reviews.json` GeoJSON, Data Portability saved-list GeoJSON
   (singular `property` and lat/lng object coordinates), Takeout `Saved/*.csv`
   (RFC 4180, multiline notes, short/long URLs), legacy JSON; captures
