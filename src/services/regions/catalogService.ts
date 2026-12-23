@@ -116,49 +116,75 @@ export async function fetchAndSeedCatalog(): Promise<void> {
   }
 
   // 2. If online, fetch fresh catalog
-  if (!isOnline()) return;
+  await refreshCatalog();
+}
+
+/**
+ * Fetch the published catalog from the network and seed the local DB.
+ *
+ * Split out of `fetchAndSeedCatalog` so a download that failed checksum
+ * verification can force a refresh mid-flight: published pack assets can be
+ * replaced under an existing release URL, leaving a cached catalog with a
+ * stale md5. Returns true only when a fresh catalog was fetched and seeded.
+ *
+ * `force` skips the connectivity gate for callers that just had a successful
+ * HTTP transfer (the OS connectivity snapshot can lag behind the network).
+ */
+export async function refreshCatalog(options: { force?: boolean } = {}): Promise<boolean> {
+  if (!options.force && !isOnline()) return false;
 
   if (!isRegionCatalogConfigured()) {
     // A cached catalog still works; a placeholder origin can never be fetched.
     logDiagnostic('regions', 'warn', 'region catalog origin is a placeholder', {
       url: REGION_CATALOG_URL,
     });
-    return;
+    return false;
   }
 
   try {
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), 10_000);
 
-    const res = await fetch(REGION_CATALOG_URL, {
-      signal: controller.signal,
-      headers: { Accept: 'application/json' },
-    });
-    clearTimeout(timer);
-
-    if (!res.ok) {
-      // A 404 here means no pack release is published at this origin, so every
-      // install falls back to live third-party tiles — exactly the load profile
-      // the region packs exist to remove. Say so instead of failing quietly.
-      logDiagnostic('regions', 'warn', `region catalog fetch failed: HTTP ${res.status}`, {
-        url: REGION_CATALOG_URL,
-        hint:
-          res.status === 404
-            ? 'no region-pack release published at this origin; running on live tiles'
-            : undefined,
+    try {
+      const res = await fetch(REGION_CATALOG_URL, {
+        signal: controller.signal,
+        headers: { Accept: 'application/json' },
       });
-      return;
+
+      if (!res.ok) {
+        // A 404 here means no pack release is published at this origin, so every
+        // install falls back to live third-party tiles — exactly the load profile
+        // the region packs exist to remove. Say so instead of failing quietly.
+        logDiagnostic('regions', 'warn', `region catalog fetch failed: HTTP ${res.status}`, {
+          url: REGION_CATALOG_URL,
+          hint:
+            res.status === 404
+              ? 'no region-pack release published at this origin; running on live tiles'
+              : undefined,
+        });
+        return false;
+      }
+
+      const raw = await res.text();
+      const manifest: CatalogManifest = JSON.parse(raw);
+
+      // Cache the raw JSON in MMKV
+      storage.set(MMKV_CATALOG_KEY, raw);
+
+      await seedFromManifest(manifest);
+      return true;
+    } finally {
+      clearTimeout(timer);
     }
-
-    const raw = await res.text();
-    const manifest: CatalogManifest = JSON.parse(raw);
-
-    // Cache the raw JSON in MMKV
-    storage.set(MMKV_CATALOG_KEY, raw);
-
-    await seedFromManifest(manifest);
-  } catch {
-    // Network error — silently use cached version
+  } catch (error) {
+    // Network error — keep using the cached version, but leave a trace: this
+    // silently swallowing is how a stale catalog stayed invisible during
+    // checksum-mismatch debugging.
+    logDiagnostic('regions', 'warn', 'region catalog refresh failed', {
+      url: REGION_CATALOG_URL,
+      error: error instanceof Error ? error.message : String(error),
+    });
+    return false;
   }
 }
 

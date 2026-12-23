@@ -57,6 +57,8 @@ import { shouldTryPeerDownload } from './peerDownloadPolicy';
 import { shouldSeedLocallyOnDevice } from './relaySeedingPolicy';
 import { getRelayCoverage, isRegionRelayCovered } from '../relay/relayAnnouncements';
 import { getConnectivity } from './connectivityService';
+import { getRegionById } from './regionRepository';
+import { refreshCatalog } from './catalogService';
 
 /** Cached OpenFreeMap tile URL template resolved from TileJSON. */
 let cachedTileUrlTemplate: string | null = null;
@@ -216,6 +218,15 @@ export async function downloadRegion(
   region: Region,
   onProgress?: ProgressCallback,
   signal?: AbortSignal,
+): Promise<void> {
+  return downloadRegionAttempt(region, onProgress, signal, false);
+}
+
+async function downloadRegionAttempt(
+  region: Region,
+  onProgress: ProgressCallback | undefined,
+  signal: AbortSignal | undefined,
+  catalogRetried: boolean,
 ): Promise<void> {
   if (!isFeatureEnabled('regionDownloads')) {
     throw new Error('Offline downloads are temporarily unavailable. Please try again later.');
@@ -544,6 +555,29 @@ export async function downloadRegion(
     // completed non-conformantly, which this also covers.)
     await FileSystem.deleteAsync(destDir, { idempotent: true }).catch(() => {});
 
+    // A checksum mismatch can mean the cached catalog is stale: pack assets are
+    // published on a moving release tag, so replacing a file under the same URL
+    // leaves the old md5 in an install's cached catalog. Refresh the catalog
+    // once and retry with the freshly-published metadata; if the checksum did
+    // not change, keep the failure.
+    if (isChecksumMismatch(error) && !catalogRetried && !signal?.aborted) {
+      logDiagnostic('regions', 'warn', `checksum mismatch for ${region.id}; refreshing catalog`, {
+        message: (error as Error).message,
+      });
+      const refreshed = await refreshCatalog({ force: true });
+      if (refreshed) {
+        const freshRegion = await getRegionById(region.id);
+        if (
+          freshRegion &&
+          freshRegion.downloadStatus !== 'complete' &&
+          JSON.stringify(freshRegion.assets ?? []) !== JSON.stringify(region.assets ?? [])
+        ) {
+          logDiagnostic('regions', 'info', `retrying ${region.id} with refreshed catalog metadata`);
+          return downloadRegionAttempt(freshRegion, onProgress, signal, true);
+        }
+      }
+    }
+
     await db.runAsync('UPDATE regions SET download_status = ?, last_updated = ? WHERE id = ?', [
       'failed',
       Math.floor(Date.now() / 1000),
@@ -852,6 +886,26 @@ export function packSourceChoiceFor(regionId: string): PackSourceChoice {
  * mirror that serves the wrong bytes is rejected and demoted rather than
  * expanded into the region directory.
  */
+/** A downloaded asset's bytes did not match the catalog's expected md5. */
+export class ChecksumMismatchError extends Error {
+  constructor(
+    public readonly assetName: string,
+    public readonly expected: string,
+    public readonly actual: string,
+  ) {
+    super(`checksum mismatch for ${assetName} (expected ${expected}, got ${actual})`);
+    this.name = 'ChecksumMismatchError';
+  }
+}
+
+function isChecksumMismatch(error: unknown): boolean {
+  return (
+    error instanceof ChecksumMismatchError ||
+    (error instanceof Error &&
+      (error.name === 'ChecksumMismatchError' || /checksum mismatch/i.test(error.message)))
+  );
+}
+
 function verifierFor(asset: RegionAsset): ((path: string) => Promise<void>) | undefined {
   if (!asset.md5) return undefined;
   const expected = asset.md5.toLowerCase();
@@ -859,9 +913,7 @@ function verifierFor(asset: RegionAsset): ((path: string) => Promise<void>) | un
     const info = await FileSystem.getInfoAsync(path, { md5: true });
     const actual = (info as { md5?: string }).md5?.toLowerCase();
     if (!actual || actual !== expected) {
-      throw new Error(
-        `checksum mismatch for ${asset.name} (expected ${expected}, got ${actual ?? 'none'})`,
-      );
+      throw new ChecksumMismatchError(asset.name, expected, actual ?? 'none');
     }
   };
 }

@@ -2,7 +2,11 @@
  * Tests for the region catalog service.
  */
 
-import { getCatalogIds, fetchAndSeedCatalog } from '../../src/services/regions/catalogService';
+import {
+  getCatalogIds,
+  fetchAndSeedCatalog,
+  refreshCatalog,
+} from '../../src/services/regions/catalogService';
 
 // Mock MMKV storage
 const mockStorage = new Map<string, string>();
@@ -21,7 +25,7 @@ jest.mock('../../src/services/regions/connectivityService', () => ({
 // Mock app config (its module uses syntax the Jest transform cannot parse here;
 // the catalog service only needs the URL constant).
 jest.mock('../../src/constants/config', () => ({
-  REGION_CATALOG_URL: 'https://cdn.example.com/regions/catalog.json',
+  REGION_CATALOG_URL: 'https://packs.polarismaps.org/catalog.json',
 }));
 
 // Mock region repository
@@ -170,5 +174,66 @@ describe('fetchAndSeedCatalog', () => {
     // The malformed entry is skipped, not fatal: the good one still seeds.
     expect(upsertedRegions.map((r) => r.id)).toEqual(['us-california']);
     expect(diagnostics).toContain('skipping malformed catalog region');
+  });
+});
+
+describe('refreshCatalog', () => {
+  const originalFetch = global.fetch;
+
+  afterEach(() => {
+    global.fetch = originalFetch;
+  });
+
+  it('fetches and seeds a fresh catalog even when connectivity reports offline', async () => {
+    const manifest = {
+      version: '1',
+      updated_at: '2026-12-22T09:57:21.740Z',
+      regions: [
+        {
+          id: 'north-america-us-new-jersey',
+          name: 'New Jersey',
+          version: '1',
+          bounds: { minLat: 38.9, maxLat: 41.4, minLng: -75.6, maxLng: -73.9 },
+          assets: [
+            {
+              name: 'tiles.pmtiles',
+              url: 'https://github.com/example/releases/download/x/tiles.pmtiles',
+              gzip: false,
+              md5: '5301070865e3099ac34d3aee6bf3f0b5',
+              sizeBytes: 20441550,
+            },
+          ],
+        },
+      ],
+    };
+    global.fetch = jest.fn().mockResolvedValue({
+      ok: true,
+      status: 200,
+      text: async () => JSON.stringify(manifest),
+    }) as unknown as typeof fetch;
+
+    const refreshed = await refreshCatalog({ force: true });
+
+    expect(refreshed).toBe(true);
+    expect(upsertedRegions).toHaveLength(1);
+    expect(upsertedRegions[0].assets[0].md5).toBe('5301070865e3099ac34d3aee6bf3f0b5');
+    expect(JSON.parse(mockStorage.get('region_catalog_v1') ?? '{}').updated_at).toBe(
+      '2026-12-22T09:57:21.740Z',
+    );
+  });
+
+  it('returns false and keeps the cached catalog when the fetch fails', async () => {
+    mockStorage.set('region_catalog_v1', '{"version":"1","updated_at":"old","regions":[]}');
+    global.fetch = jest.fn().mockResolvedValue({
+      ok: false,
+      status: 404,
+      text: async () => '',
+    }) as unknown as typeof fetch;
+
+    const refreshed = await refreshCatalog({ force: true });
+
+    expect(refreshed).toBe(false);
+    expect(upsertedRegions).toHaveLength(0);
+    expect(mockStorage.get('region_catalog_v1')).toContain('"old"');
   });
 });
