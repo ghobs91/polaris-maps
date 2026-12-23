@@ -1,5 +1,15 @@
 import React, { useCallback, useMemo, useRef, useState } from 'react';
-import { Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
+import {
+  ActivityIndicator,
+  Alert,
+  Pressable,
+  ScrollView,
+  StyleSheet,
+  Text,
+  TextInput,
+  View,
+} from 'react-native';
+import { Ionicons } from '@expo/vector-icons';
 import * as DocumentPicker from 'expo-document-picker';
 import * as FileSystem from 'expo-file-system/legacy';
 
@@ -13,8 +23,7 @@ import type {
   ImportMergeStrategy,
   GoogleImportSource,
 } from '../../services/googleImport/types';
-import { parseImportFile } from '../../services/googleImport/fileImport';
-import { parseTakeoutZip } from '../../services/googleImport/fileImport';
+import { parseImportFile, parseTakeoutZipParts } from '../../services/googleImport/fileImport';
 import {
   ImportCancelledError,
   resolveCandidateCoordinates,
@@ -27,33 +36,42 @@ import {
 } from '../../services/googleImport/importPipeline';
 import { getLastImportBatch } from '../../services/googleImport/batchStore';
 import {
-  getPortabilityUnavailableReason,
   createGooglePortabilityClient,
+  fetchGooglePortabilityArchives,
+  getGoogleImportConfigurationStatus,
   pollGooglePortabilityJob,
 } from '../../services/googleImport/portabilityClient';
 import type { GooglePortabilityJobState } from '../../services/googleImport/portabilityClient';
 import {
-  authorizeGoogleReviews,
+  authorizeGoogleImport,
   GoogleAuthCancelledError,
 } from '../../services/googleImport/googleOAuth';
 
 type Phase = 'source' | 'authorizing' | 'polling' | 'reading' | 'resolving' | 'preview' | 'summary';
 
-const STRATEGIES: { value: ImportMergeStrategy; label: string; hint: string }[] = [
+const STRATEGIES: {
+  value: ImportMergeStrategy;
+  label: string;
+  hint: string;
+  icon: keyof typeof Ionicons.glyphMap;
+}[] = [
   {
     value: 'skipDuplicates',
     label: 'Skip duplicates',
-    hint: 'Keep your existing saved places and ignore matches.',
+    hint: 'Keep existing places',
+    icon: 'play-skip-forward-outline',
   },
   {
     value: 'mergeNotesAndReviews',
-    label: 'Merge notes & reviews',
-    hint: 'Combine notes and reviews into the existing saved place.',
+    label: 'Merge',
+    hint: 'Combine notes & reviews',
+    icon: 'git-merge-outline',
   },
   {
     value: 'overwrite',
     label: 'Overwrite',
-    hint: 'Replace existing saved place fields with imported data.',
+    hint: 'Use imported details',
+    icon: 'refresh-outline',
   },
 ];
 
@@ -69,10 +87,9 @@ function parseManualCoords(input: string): { lat: number; lng: number } | null {
 /**
  * One-time Google Maps migration flow.
  *
- * Two source paths share one normalization/preview/apply pipeline:
- *  - OAuth Data Portability (reviews only; requires a configured worker and
- *    regional eligibility, behind ENABLE_GOOGLE_PORTABILITY_IMPORT);
- *  - local Takeout ZIP / Saved CSV / GeoJSON, always available offline.
+ * Primary path: Google Data Portability (reviews plus, when restricted scopes
+ * are enabled in the build, Starred places and Home/Work labels).
+ * Fallback: on-device Takeout ZIP / Saved CSV / GeoJSON import.
  */
 export function GoogleMapsImportFlow() {
   const { colors } = useTheme();
@@ -91,12 +108,14 @@ export function GoogleMapsImportFlow() {
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [batch, setBatch] = useState<ImportBatchRecord | null>(null);
+  const [authorizationReset, setAuthorizationReset] = useState(false);
   const [pinInputs, setPinInputs] = useState<Record<string, string>>({});
-  const [showFileHint, setShowFileHint] = useState(false);
   const abortRef = useRef<AbortController | null>(null);
 
   const lastBatch = useMemo(() => getLastImportBatch(), [phase, batch]);
-  const portabilityUnavailable = useMemo(() => getPortabilityUnavailableReason(), []);
+  const config = useMemo(() => getGoogleImportConfigurationStatus(), [phase, batch]);
+  const requestedScopes = config.allowedScopes;
+  const includesSavedLists = config.categories.savedLists;
   const sourceListNames = useMemo(() => {
     const names: string[] = [];
     const seen = new Set<string>();
@@ -137,16 +156,14 @@ export function GoogleMapsImportFlow() {
     setJobState(null);
     setProgress({ done: 0, total: 0 });
     setPinInputs({});
-    setShowFileHint(false);
+    setAuthorizationReset(false);
     setPreserveSourceLists(true);
   }, []);
 
   const resolveAndPreview = useCallback(
     async (nextSource: GoogleImportSource, parsedCandidates: ImportCandidate[]) => {
       if (parsedCandidates.length === 0) {
-        setError(
-          'That file had no saved places or reviews we could read. Try another Takeout file.',
-        );
+        setError('No places or reviews found. Try another Takeout file.');
         setPhase('source');
         return;
       }
@@ -166,7 +183,7 @@ export function GoogleMapsImportFlow() {
         setPhase('preview');
       } catch (e) {
         if (e instanceof ImportCancelledError) {
-          setNotice('Import cancelled before anything was saved.');
+          setNotice('Import cancelled. Nothing was saved.');
         } else {
           setError((e as Error).message || 'Could not resolve place coordinates.');
         }
@@ -209,9 +226,27 @@ export function GoogleMapsImportFlow() {
     }
   }, [resolveAndPreview]);
 
+  const showSetupHelp = useCallback(() => {
+    const lines = [
+      'App (.env before build):',
+      'EXPO_PUBLIC_ENABLE_GOOGLE_PORTABILITY_IMPORT=1',
+      'EXPO_PUBLIC_GOOGLE_OAUTH_CLIENT_ID=<iOS client id>',
+      'EXPO_PUBLIC_GOOGLE_PORTABILITY_API_URL=<worker URL>',
+      'EXPO_PUBLIC_GOOGLE_IMPORT_ENABLE_RESTRICTED_SCOPES=1 (saved lists)',
+      '',
+      'Worker:',
+      'GOOGLE_OAUTH_CLIENT_ID, GOOGLE_OAUTH_CLIENT_SECRET,',
+      'GOOGLE_OAUTH_REDIRECT_URI, GOOGLE_IMPORT_ENABLE_RESTRICTED_SCOPES=1',
+      '',
+      'Or import a Takeout ZIP / CSV / GeoJSON file now — no setup needed.',
+    ];
+    Alert.alert('Set up Google import', lines.join('\n'));
+  }, []);
+
   const handleConnectGoogle = useCallback(async () => {
-    if (portabilityUnavailable) {
-      setError(portabilityUnavailable);
+    const current = getGoogleImportConfigurationStatus();
+    if (!current.ready) {
+      setError(current.reason ?? 'Google sign-in is not configured in this build.');
       return;
     }
     resetFlowState();
@@ -219,12 +254,19 @@ export function GoogleMapsImportFlow() {
     abortRef.current = controller;
     setPhase('authorizing');
     let jobId: string | null = null;
+    let resetOk = false;
     let parsedSource: GoogleImportSource | null = null;
     let parsedCandidates: ImportCandidate[] = [];
     try {
-      const { code, redirectUri } = await authorizeGoogleReviews();
+      const { code, redirectUri, codeVerifier } = await authorizeGoogleImport(requestedScopes);
       const client = createGooglePortabilityClient();
-      const started = await client.initiate({ code, redirectUri, signal: controller.signal });
+      const started = await client.initiate({
+        code,
+        redirectUri,
+        codeVerifier,
+        scopes: requestedScopes,
+        signal: controller.signal,
+      });
       jobId = started.jobId;
       setJobState(started.state);
       setPhase('polling');
@@ -236,25 +278,33 @@ export function GoogleMapsImportFlow() {
         setJobState(terminal.state);
         if (terminal.state === 'COMPLETE') {
           setPhase('reading');
-          const bytes = await client.fetchArchive(terminal, { signal: controller.signal });
-          const parsed = parseTakeoutZip(bytes);
+          const archives = await fetchGooglePortabilityArchives(client, terminal, {
+            signal: controller.signal,
+          });
+          const parsed = parseTakeoutZipParts(archives, 'google_portability');
           parsedSource = parsed.source;
           parsedCandidates = parsed.candidates;
         } else if (terminal.state === 'CANCELLED') {
-          setNotice('Google export was cancelled. You can import a Takeout file instead.');
+          setNotice('Google export was cancelled. Try a Takeout file instead.');
         } else {
           setError(
             terminal.message ||
-              'Google could not prepare your reviews export. Try importing a Takeout file instead.',
+              'Google could not prepare your export. Try importing a Takeout file instead.',
           );
         }
       } finally {
         // Revoke the Data Portability grant after success, failure or cancel.
         if (jobId) {
-          await client.resetAuthorization({ jobId }).catch(() => undefined);
+          try {
+            await client.resetAuthorization({ jobId });
+            resetOk = true;
+          } catch {
+            resetOk = false;
+          }
         }
         abortRef.current = null;
       }
+      if (resetOk) setAuthorizationReset(true);
       if (parsedSource) {
         await resolveAndPreview(parsedSource, parsedCandidates);
       } else if (!controller.signal.aborted) {
@@ -266,13 +316,12 @@ export function GoogleMapsImportFlow() {
         setNotice('Google connection cancelled. Nothing was imported.');
       } else {
         setError(
-          `${(e as Error).message || 'Google import failed.'} — you can import a Takeout / CSV / GeoJSON file instead.`,
+          `${(e as Error).message || 'Google import failed.'} You can import a Takeout file instead.`,
         );
-        setShowFileHint(true);
       }
       setPhase('source');
     }
-  }, [portabilityUnavailable, resetFlowState, resolveAndPreview]);
+  }, [requestedScopes, resetFlowState, resolveAndPreview]);
 
   const handleCancelWork = useCallback(() => {
     abortRef.current?.abort();
@@ -302,11 +351,11 @@ export function GoogleMapsImportFlow() {
   }, []);
 
   const handleApply = useCallback(() => {
-    const record = applyImportPlan(plan);
+    const record = applyImportPlan(plan, { authorizationReset });
     setBatch(record);
     setPhase('summary');
     setNotice(null);
-  }, [plan]);
+  }, [plan, authorizationReset]);
 
   const handleUndo = useCallback((batchId: string) => {
     const undone = undoImportBatch(batchId);
@@ -326,6 +375,23 @@ export function GoogleMapsImportFlow() {
     phase === 'authorizing' || phase === 'polling' || phase === 'reading' || phase === 'resolving';
   const importableCount = plan.counts.imported + plan.counts.merged;
 
+  const resolveLabel =
+    phase === 'authorizing'
+      ? 'Connecting to Google'
+      : phase === 'polling'
+        ? 'Preparing your Google export'
+        : phase === 'reading'
+          ? 'Reading your export'
+          : 'Finding place locations';
+  const resolveSub =
+    phase === 'polling'
+      ? `Google is building the archive${jobState ? ` · ${jobState}` : ''}`
+      : phase === 'reading'
+        ? 'Downloading and parsing on-device'
+        : phase === 'resolving'
+          ? `${progress.done} of ${progress.total} places checked`
+          : 'Finish signing in to continue';
+
   return (
     <ScrollView
       style={styles.screen}
@@ -334,90 +400,169 @@ export function GoogleMapsImportFlow() {
     >
       {phase === 'source' && (
         <>
-          <Text style={styles.title}>Import from Google Maps</Text>
-          <Text style={styles.body}>
-            Bring your Google Maps reviews and saved places into Polaris Maps. Import runs on this
-            device; Polaris never stores your Google password or keeps OAuth tokens after the
-            import.
-          </Text>
+          <View style={styles.hero}>
+            <View style={styles.heroIcon}>
+              <Ionicons name="logo-google" size={26} color="#FFFFFF" />
+            </View>
+            <View style={styles.flex}>
+              <Text style={styles.title}>Move from Google Maps</Text>
+              <Text style={styles.body}>Saved lists, places and reviews in a few taps.</Text>
+            </View>
+          </View>
 
           {notice ? <Text style={styles.notice}>{notice}</Text> : null}
           {error ? <Text style={styles.error}>{error}</Text> : null}
 
-          <View style={styles.card}>
-            <Text style={styles.cardTitle}>Connect Google (Reviews)</Text>
-            <Text style={styles.cardBody}>
-              Requests only your Maps reviews using Google's Data Portability API. Google Maps
-              Starred places and Home/Work labels are restricted scopes and are not requested via
-              OAuth — import those with a Takeout file below.
-            </Text>
-            {portabilityUnavailable ? (
-              <Text style={styles.hint}>{portabilityUnavailable}</Text>
-            ) : null}
-            <Button
-              title="Connect Google (Reviews)"
-              onPress={handleConnectGoogle}
-              disabled={Boolean(portabilityUnavailable)}
-            />
+          <View style={styles.primaryCard}>
+            <View style={styles.cardHeader}>
+              <Text style={styles.cardTitle}>Google account</Text>
+              <View style={styles.recommendedPill}>
+                <Text style={styles.recommendedText}>RECOMMENDED</Text>
+              </View>
+            </View>
+
+            <View style={styles.featureList}>
+              <View style={styles.featureRow}>
+                <View style={[styles.featureIcon, { backgroundColor: `${colors.primary}1F` }]}>
+                  <Ionicons name="star-half-outline" size={18} color={colors.primary} />
+                </View>
+                <Text style={styles.featureText}>Reviews & ratings</Text>
+              </View>
+              <View style={styles.featureRow}>
+                <View
+                  style={[
+                    styles.featureIcon,
+                    {
+                      backgroundColor: includesSavedLists
+                        ? `${colors.success ?? '#34C759'}1F`
+                        : `${(colors as { textSecondary?: string }).textSecondary ?? '#8E8E93'}1F`,
+                    },
+                  ]}
+                >
+                  <Ionicons
+                    name={includesSavedLists ? 'bookmarks-outline' : 'lock-closed-outline'}
+                    size={18}
+                    color={
+                      includesSavedLists
+                        ? (colors.success ?? '#34C759')
+                        : (colors as { textSecondary?: string }).textSecondary
+                    }
+                  />
+                </View>
+                <View style={styles.flex}>
+                  <Text style={styles.featureText}>Saved lists</Text>
+                  <Text style={styles.featureSub} numberOfLines={1}>
+                    {includesSavedLists
+                      ? 'Starred places · Home & Work'
+                      : 'Enable restricted scopes in this build'}
+                  </Text>
+                </View>
+              </View>
+            </View>
+
+            {config.ready ? (
+              <>
+                <Button
+                  title={includesSavedLists ? 'Connect Google' : 'Connect Google (Reviews)'}
+                  onPress={handleConnectGoogle}
+                />
+                <View style={styles.privacyRow}>
+                  <Ionicons name="shield-checkmark-outline" size={14} color={colors.primary} />
+                  <Text style={styles.privacyText} numberOfLines={2}>
+                    Uses Google's Data Portability API. The grant is revoked after import.
+                  </Text>
+                </View>
+              </>
+            ) : (
+              <View style={styles.setupBox}>
+                <View style={styles.setupRow}>
+                  <Ionicons name="warning-outline" size={18} color={colors.warning ?? '#FF9500'} />
+                  <Text style={styles.setupText}>Google sign-in isn't set up in this build</Text>
+                </View>
+                <Pressable onPress={showSetupHelp} style={styles.setupLink}>
+                  <Text style={styles.setupLinkText}>Show setup steps</Text>
+                  <Ionicons name="chevron-forward" size={14} color={colors.primary} />
+                </Pressable>
+              </View>
+            )}
           </View>
 
-          <View style={styles.card}>
-            <Text style={styles.cardTitle}>Import Takeout / CSV / GeoJSON File</Text>
-            <Text style={styles.cardBody}>
-              Works offline, with no Google account or regional eligibility. Pick a Google Takeout
-              ZIP (Reviews.json, Saved/*.csv, *.geojson), a saved-places CSV, or a GeoJSON export.
-            </Text>
-            <Button title="Choose File" onPress={handlePickFile} variant="outline" />
-            {showFileHint ? (
-              <Button
-                title="Choose a Takeout / CSV / GeoJSON file"
-                onPress={handlePickFile}
-                size="sm"
-              />
-            ) : null}
+          <View style={styles.fallbackCard}>
+            <View style={styles.fallbackHeader}>
+              <View style={styles.fallbackIcon}>
+                <Ionicons name="cloud-upload-outline" size={22} color={colors.primary} />
+              </View>
+              <View style={styles.flex}>
+                <View style={styles.fallbackTitleRow}>
+                  <Text style={styles.cardTitle}>Have a Takeout file?</Text>
+                  <View style={styles.offlinePill}>
+                    <Text style={styles.offlineText}>OFFLINE</Text>
+                  </View>
+                </View>
+                <Text style={styles.body}>ZIP, CSV or GeoJSON · no Google sign-in needed</Text>
+              </View>
+            </View>
+            <Button title="Choose file" onPress={handlePickFile} variant="outline" size="sm" />
           </View>
 
           {lastBatch ? (
-            <View style={styles.card}>
-              <Text style={styles.cardTitle}>Last import</Text>
-              <Text style={styles.cardBody}>
-                {lastBatch.counts.imported} added · {lastBatch.counts.merged} merged ·{' '}
-                {lastBatch.counts.unresolved} without coordinates · {lastBatch.counts.skipped}{' '}
-                skipped
-              </Text>
-              <Button
-                title="Undo last import"
+            <View style={styles.lastCard}>
+              <View style={styles.lastIcon}>
+                <Ionicons name="time-outline" size={18} color={colors.textSecondary} />
+              </View>
+              <View style={styles.flex}>
+                <Text style={styles.rowTitle}>Last import</Text>
+                <Text style={styles.rowMeta} numberOfLines={1}>
+                  {lastBatch.counts.imported} added · {lastBatch.counts.merged} merged ·{' '}
+                  {lastBatch.counts.unresolved} no location · {lastBatch.counts.skipped} skipped
+                </Text>
+              </View>
+              <Pressable
                 onPress={() => handleUndo(lastBatch.importBatchId)}
-                variant="outline"
-              />
+                style={styles.undoLink}
+                accessibilityRole="button"
+              >
+                <Text style={styles.undoText}>Undo</Text>
+              </Pressable>
             </View>
           ) : null}
+
+          <View style={styles.footerRow}>
+            <Ionicons name="lock-closed-outline" size={13} color={colors.textSecondary} />
+            <Text style={styles.footerText}>
+              Imports run on-device. Google tokens are never saved.
+            </Text>
+          </View>
         </>
       )}
 
       {busy && (
         <>
-          <Text style={styles.title}>
-            {phase === 'authorizing'
-              ? 'Connecting to Google…'
-              : phase === 'polling'
-                ? 'Preparing your Google reviews export…'
-                : phase === 'reading'
-                  ? 'Reading your archive…'
-                  : 'Matching coordinates…'}
-          </Text>
-          {phase === 'polling' ? (
-            <Text style={styles.body}>
-              Export status: {jobState ?? 'IN_PROGRESS'}. You can leave this screen open while
-              Google prepares the archive; we will reset the grant as soon as it finishes.
-            </Text>
-          ) : null}
-          {phase === 'resolving' ? (
-            <Text style={styles.body}>
-              {progress.done} of {progress.total} places checked. Missing coordinates are looked up
-              one at a time; you can cancel and finish later.
-            </Text>
-          ) : null}
+          <View style={styles.progressCard}>
+            <View style={styles.progressIcon}>
+              <ActivityIndicator size="large" color={colors.primary} />
+            </View>
+            <Text style={styles.title}>{resolveLabel}</Text>
+            <Text style={styles.body}>{resolveSub}</Text>
+            {phase === 'resolving' && progress.total > 0 ? (
+              <View style={styles.progressTrack}>
+                <View
+                  style={[
+                    styles.progressFill,
+                    {
+                      width: `${Math.round((progress.done / progress.total) * 100)}%`,
+                      backgroundColor: colors.primary,
+                    },
+                  ]}
+                />
+              </View>
+            ) : null}
+            {phase === 'polling' ? (
+              <Text style={styles.hint}>
+                Keep this screen open. You'll still be able to switch to file import if it fails.
+              </Text>
+            ) : null}
+          </View>
           {notice ? <Text style={styles.notice}>{notice}</Text> : null}
           <Button title="Cancel" onPress={handleCancelWork} variant="outline" />
         </>
@@ -425,29 +570,72 @@ export function GoogleMapsImportFlow() {
 
       {phase === 'preview' && (
         <>
-          <Text style={styles.title}>Preview import</Text>
+          <Text style={styles.title}>Review import</Text>
           <Text style={styles.body}>
-            {candidates.length} parsed · {plan.counts.imported} new · {plan.counts.merged} merged ·{' '}
-            {plan.counts.skipped} duplicates skipped · {plan.counts.unresolved} need a location
+            {candidates.length} parsed · {source === 'google_portability' ? 'Google' : 'File'}
           </Text>
           {error ? <Text style={styles.error}>{error}</Text> : null}
 
-          <Text style={styles.sectionTitle}>Sample items</Text>
-          <View style={styles.card}>
-            {candidates.slice(0, 5).map((candidate) => (
-              <View key={candidate.id} style={styles.row}>
-                <Text style={styles.rowTitle} numberOfLines={1}>
-                  {candidate.name}
-                </Text>
-                <Text style={styles.rowMeta} numberOfLines={1}>
-                  {candidate.address ?? candidate.googleMapsUrl ?? 'No address'}
-                  {candidate.rating ? ` · ${candidate.rating}★` : ''}
-                </Text>
-              </View>
-            ))}
+          <View style={styles.statsRow}>
+            <View style={styles.statCard}>
+              <Text style={[styles.statValue, { color: colors.success ?? '#34C759' }]}>
+                {plan.counts.imported}
+              </Text>
+              <Text style={styles.statLabel}>New</Text>
+            </View>
+            <View style={styles.statCard}>
+              <Text style={[styles.statValue, { color: colors.primary }]}>
+                {plan.counts.merged}
+              </Text>
+              <Text style={styles.statLabel}>Merged</Text>
+            </View>
+            <View style={styles.statCard}>
+              <Text style={styles.statValue}>{plan.counts.skipped}</Text>
+              <Text style={styles.statLabel}>Skipped</Text>
+            </View>
+            <View style={styles.statCard}>
+              <Text style={[styles.statValue, { color: colors.warning ?? '#FF9500' }]}>
+                {plan.counts.unresolved}
+              </Text>
+              <Text style={styles.statLabel}>No location</Text>
+            </View>
           </View>
 
-          <Text style={styles.sectionTitle}>Duplicates</Text>
+          {candidates.length > 0 ? (
+            <>
+              <Text style={styles.sectionTitle}>Sample</Text>
+              <View style={styles.card}>
+                {candidates.slice(0, 4).map((candidate) => (
+                  <View key={candidate.id} style={styles.sampleRow}>
+                    <View style={styles.sampleIcon}>
+                      <Ionicons
+                        name={candidate.rating ? 'star' : 'location-outline'}
+                        size={15}
+                        color={colors.primary}
+                      />
+                    </View>
+                    <View style={styles.flex}>
+                      <Text style={styles.rowTitle} numberOfLines={1}>
+                        {candidate.name}
+                      </Text>
+                      <Text style={styles.rowMeta} numberOfLines={1}>
+                        {candidate.sourceListName ??
+                          candidate.address ??
+                          candidate.googleMapsUrl ??
+                          'No address'}
+                        {candidate.rating ? ` · ${candidate.rating}★` : ''}
+                      </Text>
+                    </View>
+                  </View>
+                ))}
+                {candidates.length > 4 ? (
+                  <Text style={styles.hint}>+ {candidates.length - 4} more</Text>
+                ) : null}
+              </View>
+            </>
+          ) : null}
+
+          <Text style={styles.sectionTitle}>If a place already exists</Text>
           <View style={styles.card}>
             {STRATEGIES.map((option) => {
               const selected = strategy === option.value;
@@ -459,8 +647,12 @@ export function GoogleMapsImportFlow() {
                   accessibilityState={{ selected }}
                   style={[styles.optionRow, selected && styles.optionRowSelected]}
                 >
-                  <View style={[styles.radio, selected && styles.radioSelected]} />
-                  <View style={styles.optionText}>
+                  <Ionicons
+                    name={selected ? 'radio-button-on' : 'radio-button-off'}
+                    size={20}
+                    color={selected ? colors.primary : colors.textSecondary}
+                  />
+                  <View style={styles.flex}>
                     <Text style={styles.rowTitle}>{option.label}</Text>
                     <Text style={styles.rowMeta}>{option.hint}</Text>
                   </View>
@@ -477,26 +669,26 @@ export function GoogleMapsImportFlow() {
                   onPress={() => setPreserveSourceLists((value) => !value)}
                   accessibilityRole="checkbox"
                   accessibilityState={{ checked: preserveSourceLists }}
-                  style={[styles.optionRow, preserveSourceLists && styles.optionRowSelected]}
+                  style={styles.optionRow}
                 >
-                  <View style={[styles.radio, preserveSourceLists && styles.radioSelected]} />
-                  <View style={styles.optionText}>
-                    <Text style={styles.rowTitle}>Keep Google Maps lists separate</Text>
-                    <Text style={styles.rowMeta} numberOfLines={3}>
-                      {sourceListNames.join(', ')}
+                  <Ionicons
+                    name={preserveSourceLists ? 'checkbox' : 'square-outline'}
+                    size={20}
+                    color={preserveSourceLists ? colors.primary : colors.textSecondary}
+                  />
+                  <View style={styles.flex}>
+                    <Text style={styles.rowTitle}>Keep lists separate</Text>
+                    <Text style={styles.rowMeta} numberOfLines={2}>
+                      {sourceListNames.join(' · ')}
                     </Text>
                   </View>
                 </Pressable>
-                <Text style={styles.hint}>
-                  Existing lists with the same name are reused; new lists stay separate in Polaris
-                  Maps and can be undone with this import.
-                </Text>
               </View>
             </>
           ) : null}
 
           <Text style={styles.sectionTitle}>
-            {preserveActive ? 'Fallback list for unsorted places' : 'Save to list'}
+            {preserveActive ? 'Fallback list' : 'Save to list'}
           </Text>
           <View style={styles.card}>
             <View style={styles.chips}>
@@ -508,7 +700,7 @@ export function GoogleMapsImportFlow() {
                     onPress={() => setTargetListId(list.id)}
                     style={[styles.chip, selected && styles.chipSelected]}
                   >
-                    <Text style={styles.chipText}>
+                    <Text style={[styles.chipText, selected && styles.chipTextSelected]}>
                       {list.emoji ?? '📍'} {list.name}
                     </Text>
                   </Pressable>
@@ -518,7 +710,11 @@ export function GoogleMapsImportFlow() {
                 onPress={() => setTargetListId(undefined)}
                 style={[styles.chip, targetListId === undefined && styles.chipSelected]}
               >
-                <Text style={styles.chipText}>+ New list</Text>
+                <Text
+                  style={[styles.chipText, targetListId === undefined && styles.chipTextSelected]}
+                >
+                  + New list
+                </Text>
               </Pressable>
             </View>
             {targetListId === undefined ? (
@@ -536,13 +732,27 @@ export function GoogleMapsImportFlow() {
             <>
               <Text style={styles.sectionTitle}>Needs a location ({plan.unresolved.length})</Text>
               <Text style={styles.hint}>
-                These rows had no coordinates or had [0, 0]. Enter coordinates manually to include
-                them, or skip them — they will not be imported without a location.
+                Enter coordinates or skip. Unresolved places won't be imported.
               </Text>
               {plan.unresolved.map((candidate) => (
-                <View key={candidate.id} style={styles.card}>
-                  <Text style={styles.rowTitle}>{candidate.name}</Text>
-                  <Text style={styles.rowMeta}>{candidate.address ?? 'No address'}</Text>
+                <View key={candidate.id} style={styles.unresolvedCard}>
+                  <View style={styles.unresolvedHeader}>
+                    <View style={styles.unresolvedIcon}>
+                      <Ionicons
+                        name="alert-circle-outline"
+                        size={18}
+                        color={colors.warning ?? '#FF9500'}
+                      />
+                    </View>
+                    <View style={styles.flex}>
+                      <Text style={styles.rowTitle} numberOfLines={1}>
+                        {candidate.name}
+                      </Text>
+                      <Text style={styles.rowMeta} numberOfLines={1}>
+                        {candidate.address ?? candidate.googleMapsUrl ?? 'No address'}
+                      </Text>
+                    </View>
+                  </View>
                   <TextInput
                     style={styles.input}
                     value={pinInputs[candidate.id] ?? ''}
@@ -555,7 +765,7 @@ export function GoogleMapsImportFlow() {
                   />
                   <View style={styles.buttonRow}>
                     <Button
-                      title="Use coordinates"
+                      title="Use location"
                       onPress={() => handleApplyPin(candidate.id)}
                       size="sm"
                     />
@@ -571,24 +781,19 @@ export function GoogleMapsImportFlow() {
             </>
           ) : null}
 
-          <View style={styles.buttonRow}>
+          <View style={styles.actionRow}>
             <Button title="Back" onPress={handleStartOver} variant="ghost" />
-            <Button
-              title={`Import ${importableCount} place${importableCount === 1 ? '' : 's'}`}
-              onPress={handleApply}
-              disabled={importableCount === 0}
-            />
+            <View style={styles.flex}>
+              <Button
+                title={`Import ${importableCount} place${importableCount === 1 ? '' : 's'}`}
+                onPress={handleApply}
+                disabled={importableCount === 0}
+              />
+            </View>
           </View>
-          {plan.counts.unresolved > 0 ? (
-            <Text style={styles.hint}>
-              {plan.counts.unresolved} item{plan.counts.unresolved === 1 ? '' : 's'} without
-              coordinates will be left out of this import.
-            </Text>
-          ) : null}
           {preserveActive ? (
             <Text style={styles.hint}>
-              Places with a Google Maps list go to a matching list; others go to the fallback list
-              above.
+              Named Google lists are preserved; other places use the fallback list.
             </Text>
           ) : null}
         </>
@@ -596,23 +801,34 @@ export function GoogleMapsImportFlow() {
 
       {phase === 'summary' && batch && (
         <>
-          <Text style={styles.title}>Import complete</Text>
-          <Text style={styles.body}>
-            {batch.counts.imported} added · {batch.counts.merged} merged · {batch.counts.unresolved}{' '}
-            unresolved · {batch.counts.skipped} skipped
-          </Text>
-          <Text style={styles.hint}>
-            Source: {batch.source}
-            {batch.authorizationReset ? ' · Google grant reset' : ''}
-          </Text>
-          {batch.createdListNames && batch.createdListNames.length > 0 ? (
-            <Text style={styles.hint}>
-              {batch.createdListNames.length === 1 ? 'List created' : 'Lists created'}:{' '}
-              {batch.createdListNames.join(', ')}
+          <View style={styles.successCard}>
+            <View style={styles.successIcon}>
+              <Ionicons name="checkmark" size={32} color="#FFFFFF" />
+            </View>
+            <Text style={styles.title}>Import complete</Text>
+            <Text style={styles.body}>
+              {batch.counts.imported} added · {batch.counts.merged} merged ·{' '}
+              {batch.counts.unresolved} unresolved · {batch.counts.skipped} skipped
             </Text>
-          ) : null}
+            {batch.createdListNames && batch.createdListNames.length > 0 ? (
+              <Text style={styles.hint} numberOfLines={2}>
+                {batch.createdListNames.length === 1 ? 'List created' : 'Lists created'}:{' '}
+                {batch.createdListNames.join(', ')}
+              </Text>
+            ) : null}
+            {batch.authorizationReset ? (
+              <View style={styles.resetRow}>
+                <Ionicons name="shield-checkmark" size={14} color={colors.success ?? '#34C759'} />
+                <Text style={styles.resetText}>Google grant revoked</Text>
+              </View>
+            ) : null}
+          </View>
           <View style={styles.card}>
-            <Button title="Undo this import" onPress={() => handleUndo(batch.importBatchId)} />
+            <Button
+              title="Undo this import"
+              onPress={() => handleUndo(batch.importBatchId)}
+              variant="outline"
+            />
             <Button title="Done" onPress={handleStartOver} variant="ghost" />
           </View>
         </>
@@ -630,18 +846,31 @@ function createStyles(colors: {
   surface?: string;
   card?: string;
   error?: string;
+  warning?: string;
+  success?: string;
 }) {
   const cardBg =
     colors.surface ?? colors.card ?? (colors.background === '#000000' ? '#1C1C1E' : '#FFFFFF');
+  const primaryTint = `${colors.primary}14`;
   return StyleSheet.create({
     screen: { flex: 1, backgroundColor: colors.background },
-    content: { padding: spacing.md, paddingBottom: spacing.xxl, gap: spacing.sm },
+    content: { padding: spacing.md, paddingBottom: spacing.xxl, gap: spacing.md },
+    flex: { flex: 1 },
+    hero: { flexDirection: 'row', alignItems: 'center', gap: spacing.md, paddingTop: spacing.xs },
+    heroIcon: {
+      width: 52,
+      height: 52,
+      borderRadius: 16,
+      backgroundColor: colors.primary,
+      alignItems: 'center',
+      justifyContent: 'center',
+    },
     title: { ...typography.h2, color: colors.text },
     body: { ...typography.body, color: colors.textSecondary },
     hint: { ...typography.caption, color: colors.textSecondary },
     notice: { ...typography.body, color: colors.primary },
     error: { ...typography.body, color: colors.error ?? '#FF453A' },
-    sectionTitle: { ...typography.h3, color: colors.text, marginTop: spacing.sm },
+    sectionTitle: { ...typography.h3, color: colors.text, marginTop: spacing.xs },
     card: {
       backgroundColor: cardBg,
       borderRadius: borderRadius.lg,
@@ -650,15 +879,171 @@ function createStyles(colors: {
       padding: spacing.md,
       gap: spacing.sm,
     },
-    cardTitle: { ...typography.h3, color: colors.text },
-    cardBody: { ...typography.body, color: colors.textSecondary },
-    row: {
-      paddingVertical: spacing.xs,
-      borderBottomWidth: StyleSheet.hairlineWidth,
-      borderBottomColor: colors.border,
+    primaryCard: {
+      backgroundColor: cardBg,
+      borderRadius: borderRadius.xl ?? 20,
+      borderWidth: 1.5,
+      borderColor: colors.primary,
+      padding: spacing.md,
+      gap: spacing.md,
     },
+    cardHeader: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
+    cardTitle: { ...typography.h3, color: colors.text },
+    recommendedPill: {
+      backgroundColor: primaryTint,
+      paddingHorizontal: spacing.sm,
+      paddingVertical: 3,
+      borderRadius: 999,
+    },
+    recommendedText: {
+      fontSize: 10,
+      fontWeight: '700',
+      letterSpacing: 0.6,
+      color: colors.primary,
+    },
+    featureList: { gap: spacing.sm },
+    featureRow: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm },
+    featureIcon: {
+      width: 34,
+      height: 34,
+      borderRadius: 10,
+      alignItems: 'center',
+      justifyContent: 'center',
+    },
+    featureText: { ...typography.body, color: colors.text, fontWeight: '600' },
+    featureSub: { ...typography.caption, color: colors.textSecondary },
+    privacyRow: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: spacing.xs,
+      paddingHorizontal: 2,
+    },
+    privacyText: { ...typography.caption, color: colors.textSecondary, flex: 1 },
+    setupBox: {
+      backgroundColor: `${colors.warning ?? '#FF9500'}14`,
+      borderRadius: borderRadius.md,
+      padding: spacing.sm,
+      gap: spacing.xs,
+    },
+    setupRow: { flexDirection: 'row', alignItems: 'center', gap: spacing.xs },
+    setupText: { ...typography.body, color: colors.text, fontWeight: '600', flex: 1 },
+    setupLink: { flexDirection: 'row', alignItems: 'center', gap: 2, marginLeft: 26 },
+    setupLinkText: { ...typography.caption, color: colors.primary, fontWeight: '600' },
+    fallbackCard: {
+      backgroundColor: cardBg,
+      borderRadius: borderRadius.lg,
+      borderWidth: StyleSheet.hairlineWidth,
+      borderColor: colors.border,
+      padding: spacing.md,
+      gap: spacing.sm,
+    },
+    fallbackHeader: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm },
+    fallbackIcon: {
+      width: 42,
+      height: 42,
+      borderRadius: 12,
+      backgroundColor: primaryTint,
+      alignItems: 'center',
+      justifyContent: 'center',
+    },
+    fallbackTitleRow: { flexDirection: 'row', alignItems: 'center', gap: spacing.xs },
+    offlinePill: {
+      borderWidth: StyleSheet.hairlineWidth,
+      borderColor: colors.border,
+      borderRadius: 999,
+      paddingHorizontal: 6,
+      paddingVertical: 1,
+    },
+    offlineText: {
+      fontSize: 9,
+      fontWeight: '700',
+      letterSpacing: 0.4,
+      color: colors.textSecondary,
+    },
+    lastCard: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: spacing.sm,
+      backgroundColor: cardBg,
+      borderRadius: borderRadius.lg,
+      borderWidth: StyleSheet.hairlineWidth,
+      borderColor: colors.border,
+      paddingHorizontal: spacing.md,
+      paddingVertical: spacing.sm,
+    },
+    lastIcon: {
+      width: 32,
+      height: 32,
+      borderRadius: 10,
+      backgroundColor: `${colors.textSecondary}1A`,
+      alignItems: 'center',
+      justifyContent: 'center',
+    },
+    undoLink: { paddingHorizontal: spacing.sm, paddingVertical: 4 },
+    undoText: { ...typography.body, color: colors.primary, fontWeight: '600' },
+    footerRow: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'center',
+      gap: spacing.xs,
+      paddingTop: spacing.xs,
+    },
+    footerText: { ...typography.caption, color: colors.textSecondary },
+    progressCard: {
+      alignItems: 'center',
+      gap: spacing.sm,
+      backgroundColor: cardBg,
+      borderRadius: borderRadius.xl ?? 20,
+      borderWidth: StyleSheet.hairlineWidth,
+      borderColor: colors.border,
+      padding: spacing.lg,
+      marginTop: spacing.lg,
+    },
+    progressIcon: {
+      width: 64,
+      height: 64,
+      borderRadius: 32,
+      backgroundColor: primaryTint,
+      alignItems: 'center',
+      justifyContent: 'center',
+    },
+    progressTrack: {
+      width: '100%',
+      height: 6,
+      borderRadius: 3,
+      backgroundColor: `${colors.textSecondary}26`,
+      overflow: 'hidden',
+    },
+    progressFill: { height: 6, borderRadius: 3 },
+    statsRow: { flexDirection: 'row', gap: spacing.xs },
+    statCard: {
+      flex: 1,
+      backgroundColor: cardBg,
+      borderRadius: borderRadius.md,
+      borderWidth: StyleSheet.hairlineWidth,
+      borderColor: colors.border,
+      alignItems: 'center',
+      paddingVertical: spacing.sm,
+      paddingHorizontal: 2,
+    },
+    statValue: { ...typography.h3, color: colors.text },
+    statLabel: { fontSize: 10, fontWeight: '600', color: colors.textSecondary, marginTop: 2 },
     rowTitle: { ...typography.body, color: colors.text, fontWeight: '600' },
     rowMeta: { ...typography.caption, color: colors.textSecondary },
+    sampleRow: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: spacing.sm,
+      paddingVertical: spacing.xs,
+    },
+    sampleIcon: {
+      width: 28,
+      height: 28,
+      borderRadius: 8,
+      backgroundColor: primaryTint,
+      alignItems: 'center',
+      justifyContent: 'center',
+    },
     optionRow: {
       flexDirection: 'row',
       alignItems: 'center',
@@ -666,15 +1051,6 @@ function createStyles(colors: {
       paddingVertical: spacing.xs,
     },
     optionRowSelected: { opacity: 1 },
-    optionText: { flex: 1 },
-    radio: {
-      width: 20,
-      height: 20,
-      borderRadius: 10,
-      borderWidth: 2,
-      borderColor: colors.border,
-    },
-    radioSelected: { borderColor: colors.primary, backgroundColor: colors.primary },
     chips: { flexDirection: 'row', flexWrap: 'wrap', gap: spacing.xs },
     chip: {
       paddingHorizontal: spacing.sm,
@@ -682,9 +1058,11 @@ function createStyles(colors: {
       borderRadius: borderRadius.full ?? 999,
       borderWidth: 1,
       borderColor: colors.border,
+      backgroundColor: cardBg,
     },
-    chipSelected: { borderColor: colors.primary },
+    chipSelected: { borderColor: colors.primary, backgroundColor: primaryTint },
     chipText: { ...typography.caption, color: colors.text },
+    chipTextSelected: { color: colors.primary, fontWeight: '600' },
     input: {
       borderWidth: 1,
       borderColor: colors.border,
@@ -692,8 +1070,47 @@ function createStyles(colors: {
       paddingHorizontal: spacing.sm,
       paddingVertical: spacing.xs,
       color: colors.text,
+      backgroundColor: colors.background,
     },
     buttonRow: { flexDirection: 'row', gap: spacing.sm, flexWrap: 'wrap', alignItems: 'center' },
+    unresolvedCard: {
+      backgroundColor: cardBg,
+      borderRadius: borderRadius.lg,
+      borderWidth: StyleSheet.hairlineWidth,
+      borderColor: colors.border,
+      padding: spacing.md,
+      gap: spacing.sm,
+    },
+    unresolvedHeader: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm },
+    unresolvedIcon: {
+      width: 30,
+      height: 30,
+      borderRadius: 9,
+      backgroundColor: `${colors.warning ?? '#FF9500'}1A`,
+      alignItems: 'center',
+      justifyContent: 'center',
+    },
+    actionRow: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm },
+    successCard: {
+      alignItems: 'center',
+      gap: spacing.sm,
+      backgroundColor: cardBg,
+      borderRadius: borderRadius.xl ?? 20,
+      borderWidth: StyleSheet.hairlineWidth,
+      borderColor: colors.border,
+      padding: spacing.lg,
+      marginTop: spacing.lg,
+    },
+    successIcon: {
+      width: 64,
+      height: 64,
+      borderRadius: 32,
+      backgroundColor: colors.success ?? '#34C759',
+      alignItems: 'center',
+      justifyContent: 'center',
+    },
+    resetRow: { flexDirection: 'row', alignItems: 'center', gap: spacing.xs },
+    resetText: { ...typography.caption, color: colors.success ?? '#34C759', fontWeight: '600' },
   });
 }
 

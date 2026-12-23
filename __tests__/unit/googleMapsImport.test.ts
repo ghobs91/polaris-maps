@@ -22,7 +22,7 @@ import {
   parseSavedCsv,
   parseCsvRecords,
 } from '../../src/services/googleImport/parsers';
-import { parseImportFile } from '../../src/services/googleImport/fileImport';
+import { parseImportFile, parseTakeoutZipParts } from '../../src/services/googleImport/fileImport';
 import { extractCoordsFromGoogleMapsUrl } from '../../src/services/googleImport/coords';
 import {
   resolveCandidateCoordinates,
@@ -39,7 +39,10 @@ import { clearImportBatches, getLastImportBatch } from '../../src/services/googl
 import {
   assertAllowedGoogleScopes,
   getAllowedGoogleImportScopes,
+  resourcesForGoogleScopes,
+  GOOGLE_ALIASED_PLACES_SCOPE,
   GOOGLE_REVIEWS_SCOPE,
+  GOOGLE_STARRED_PLACES_SCOPE,
   GoogleScopeError,
 } from '../../src/services/googleImport/scopeGuard';
 import { createGooglePortabilityClient } from '../../src/services/googleImport/portabilityClient';
@@ -383,6 +386,62 @@ describe('Google Maps import: parsers', () => {
     });
     expect(standalone.candidates[0].sourceListName).toBe('Weekend Trips');
   });
+
+  it('parses Data Portability starred & aliased saved-list JSON across archive parts', () => {
+    const starred = JSON.stringify({
+      type: 'FeatureCollection',
+      features: [
+        {
+          type: 'Feature',
+          geometry: { type: 'Point', coordinates: { latitude: 37.7765, longitude: -122.4241 } },
+          property: {
+            name: 'Tartine Bakery',
+            address: '600 Guerrero St, San Francisco',
+            google_maps_url: 'https://maps.google.com/?cid=123',
+          },
+        },
+        {
+          type: 'Feature',
+          geometry: { type: 'Point', coordinates: { latLng: { latitude: 0, longitude: 0 } } },
+          property: { name: 'Zero Starred' },
+        },
+      ],
+    });
+    const aliased = JSON.stringify({
+      type: 'FeatureCollection',
+      features: [
+        {
+          type: 'Feature',
+          geometry: { type: 'Point', coordinates: { latitude: 40.7128, longitude: -74.006 } },
+          property: { type: 'WORK', address: '1 Market St, New York' },
+        },
+      ],
+    });
+    const part1 = makeStoredZip([{ path: 'Takeout/Maps/Starred places.json', text: starred }]);
+    const part2 = makeStoredZip([{ path: 'Takeout/Maps/aliased_places.json', text: aliased }]);
+    const parsed = parseTakeoutZipParts(
+      [part1, new Uint8Array([1, 2, 3]), part2],
+      'google_portability',
+    );
+
+    expect(parsed.source).toBe('google_portability');
+    expect(parsed.candidates).toHaveLength(3);
+    expect(parsed.candidates.every((c) => c.source === 'google_portability')).toBe(true);
+    const tartine = parsed.candidates.find((c) => c.name === 'Tartine Bakery');
+    expect(tartine).toMatchObject({
+      lat: 37.7765,
+      lng: -122.4241,
+      sourceListName: 'Starred places',
+    });
+    expect(tartine?.needsReview).toBeUndefined();
+    expect(parsed.candidates.find((c) => c.name === 'Zero Starred')?.needsReview).toBe(true);
+    expect(parsed.candidates.find((c) => c.name === 'Work')).toMatchObject({
+      lat: 40.7128,
+      lng: -74.006,
+      address: '1 Market St, New York',
+      sourceListName: 'Home & Work',
+    });
+  });
 });
 
 describe('Google Maps import: dedupe, merge and undo', () => {
@@ -582,6 +641,7 @@ describe('Google Maps import: dedupe, merge and undo', () => {
 
 const GOOGLE_ENV_KEYS = [
   'EXPO_PUBLIC_ENABLE_GOOGLE_PORTABILITY_IMPORT',
+  'EXPO_PUBLIC_GOOGLE_IMPORT_ENABLE_RESTRICTED_SCOPES',
   'EXPO_PUBLIC_GOOGLE_IMPORT_SCOPE_ALLOWLIST',
   'EXPO_PUBLIC_GOOGLE_PORTABILITY_API_URL',
 ] as const;
@@ -656,5 +716,54 @@ describe('Google Maps import: scope guard and worker client', () => {
       'https://www.googleapis.com/auth/dataportability.maps.starred_places';
     expect(getAllowedGoogleImportScopes()).toEqual([]);
     expect(() => assertAllowedGoogleScopes([GOOGLE_REVIEWS_SCOPE])).toThrow(GoogleScopeError);
+  });
+
+  it('allows saved-list scopes only with explicit build opt-in and maps them to resources', () => {
+    process.env.EXPO_PUBLIC_GOOGLE_IMPORT_ENABLE_RESTRICTED_SCOPES = '1';
+    expect(getAllowedGoogleImportScopes()).toEqual([
+      GOOGLE_REVIEWS_SCOPE,
+      GOOGLE_STARRED_PLACES_SCOPE,
+      GOOGLE_ALIASED_PLACES_SCOPE,
+    ]);
+    expect(() =>
+      assertAllowedGoogleScopes([GOOGLE_STARRED_PLACES_SCOPE, GOOGLE_ALIASED_PLACES_SCOPE]),
+    ).not.toThrow();
+    expect(
+      resourcesForGoogleScopes([
+        GOOGLE_REVIEWS_SCOPE,
+        GOOGLE_STARRED_PLACES_SCOPE,
+        GOOGLE_ALIASED_PLACES_SCOPE,
+      ]),
+    ).toEqual(['maps.reviews', 'maps.starred_places', 'maps.aliased_places']);
+  });
+
+  it('sends PKCE verifier and saved-list resources to initiate', async () => {
+    process.env.EXPO_PUBLIC_ENABLE_GOOGLE_PORTABILITY_IMPORT = '1';
+    process.env.EXPO_PUBLIC_GOOGLE_IMPORT_ENABLE_RESTRICTED_SCOPES = '1';
+    const fetchImpl = jest.fn().mockResolvedValue({
+      ok: true,
+      status: 200,
+      json: async () => ({ jobId: 'job-saved', state: 'IN_PROGRESS' }),
+    });
+    const client = createGooglePortabilityClient({
+      baseUrl: 'https://worker.example',
+      fetchImpl: fetchImpl as unknown as typeof fetch,
+    });
+    const started = await client.initiate({
+      code: 'auth-code',
+      codeVerifier: 'pkce-verifier',
+      redirectUri: 'app.polarismaps.app:/oauth/google-import',
+      scopes: [GOOGLE_STARRED_PLACES_SCOPE, GOOGLE_ALIASED_PLACES_SCOPE],
+    });
+    expect(started.jobId).toBe('job-saved');
+    const init = fetchImpl.mock.calls[0][1] as RequestInit;
+    const body = JSON.parse(init.body as string);
+    expect(body).toMatchObject({
+      code: 'auth-code',
+      codeVerifier: 'pkce-verifier',
+      resources: ['maps.starred_places', 'maps.aliased_places'],
+      scopes: [GOOGLE_STARRED_PLACES_SCOPE, GOOGLE_ALIASED_PLACES_SCOPE],
+    });
+    expect(body).not.toHaveProperty('accessType');
   });
 });

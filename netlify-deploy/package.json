@@ -1,0 +1,7 @@
+{
+  "name": "polaris-maps-site",
+  "private": true,
+  "dependencies": {
+    "@netlify/blobs": "^11.1.15"
+  }
+}

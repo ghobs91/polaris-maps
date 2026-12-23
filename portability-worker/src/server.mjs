@@ -88,7 +88,8 @@ export function createRequestHandler(options = {}) {
 
       const downloadMatch = path.match(/^\/api\/import\/google\/archive\/([^/]+)\/download$/);
       if (method === 'GET' && downloadMatch) {
-        const upstream = await worker.download(decodeURIComponent(downloadMatch[1]));
+        const part = url.searchParams.get('part') ?? '0';
+        const upstream = await worker.download(decodeURIComponent(downloadMatch[1]), part);
         res.writeHead(200, {
           'content-type': upstream.headers.get('content-type') || 'application/zip',
           'cache-control': 'no-store',

@@ -2,17 +2,20 @@
  * Client protocol for the ephemeral Google Data Portability worker.
  *
  * The iOS binary never calls Google's Data Portability API directly. It only
- * talks to a short-lived proxy (`portability-worker/`), which
- * performs OAuth token exchange, `portabilityArchive:initiate`,
- * `portabilityArchiveState` polling and `resetAuthorization`. Builds that
- * disable `ENABLE_GOOGLE_PORTABILITY_IMPORT` can ship without any of this: the
- * fallback Takeout / CSV / GeoJSON importer does not depend on it.
+ * talks to a short-lived proxy (`portability-worker/`), which performs OAuth
+ * token exchange, `portabilityArchive:initiate`, `portabilityArchiveState`
+ * polling and authorization reset. Builds that disable
+ * `ENABLE_GOOGLE_PORTABILITY_IMPORT` can ship without any of this: the fallback
+ * Takeout / CSV / GeoJSON importer does not depend on it.
  */
 
 import {
   GOOGLE_REVIEWS_SCOPE,
   assertAllowedGoogleScopes,
+  getAllowedGoogleImportScopes,
+  getEnabledGoogleImportCategories,
   isGooglePortabilityImportEnabled,
+  resourcesForGoogleScopes,
 } from './scopeGuard';
 
 export type GooglePortabilityJobState = 'IN_PROGRESS' | 'COMPLETE' | 'FAILED' | 'CANCELLED';
@@ -20,6 +23,8 @@ export type GooglePortabilityJobState = 'IN_PROGRESS' | 'COMPLETE' | 'FAILED' | 
 export interface GooglePortabilityInitiateRequest {
   /** OAuth authorization code; exchanged by the worker, never stored. */
   code?: string;
+  /** PKCE verifier matching the authorization URL's code_challenge. */
+  codeVerifier?: string;
   /** Short-lived access token when the caller already completed OAuth. */
   accessToken?: string;
   redirectUri?: string;
@@ -27,6 +32,7 @@ export interface GooglePortabilityInitiateRequest {
   /** Optional inclusive date bounds supported by Data Portability. */
   startTime?: string;
   endTime?: string;
+  /** @deprecated Google treats this as a response field, not a request field. */
   accessType?: string;
   signal?: AbortSignal;
 }
@@ -37,6 +43,8 @@ export interface GooglePortabilityStatus {
   message?: string;
   /** Worker-relative short-lived URL; the Google signed URL is never exposed. */
   downloadUrl?: string;
+  /** Worker-relative URLs for multi-part archives (all parts must be read). */
+  downloadUrls?: string[];
   expiresAt?: number;
 }
 
@@ -112,6 +120,7 @@ export function createGooglePortabilityClient(
       const scopes = request.scopes ?? [GOOGLE_REVIEWS_SCOPE];
       // Runtime guard: restricted or unconfigured scopes never leave the app.
       assertAllowedGoogleScopes(scopes);
+      const resources = resourcesForGoogleScopes(scopes);
       if (!request.code && !request.accessToken) {
         throw new Error('Google authorization is required before starting an import.');
       }
@@ -122,13 +131,13 @@ export function createGooglePortabilityClient(
         signal: request.signal,
         body: JSON.stringify({
           scopes,
-          resources: ['maps.reviews'],
+          resources,
           code: request.code,
+          codeVerifier: request.codeVerifier,
           accessToken: request.accessToken,
           redirectUri: request.redirectUri,
           startTime: request.startTime,
           endTime: request.endTime,
-          accessType: request.accessType,
         }),
       });
       if (!response.ok) {
@@ -160,13 +169,24 @@ export function createGooglePortabilityClient(
         state?: unknown;
         message?: string;
         downloadUrl?: string;
+        downloadUrls?: unknown;
         expiresAt?: number;
       };
+      const downloadUrls = Array.isArray(json.downloadUrls)
+        ? json.downloadUrls.filter(
+            (url): url is string => typeof url === 'string' && url.length > 0,
+          )
+        : undefined;
+      const downloadUrl =
+        typeof json.downloadUrl === 'string' && json.downloadUrl
+          ? json.downloadUrl
+          : downloadUrls?.[0];
       return {
         jobId: json.jobId ?? jobId,
         state: normalizeJobState(json.state),
         ...(json.message ? { message: json.message } : {}),
-        ...(json.downloadUrl ? { downloadUrl: json.downloadUrl } : {}),
+        ...(downloadUrl ? { downloadUrl } : {}),
+        ...(downloadUrls && downloadUrls.length > 0 ? { downloadUrls } : {}),
         ...(typeof json.expiresAt === 'number' ? { expiresAt: json.expiresAt } : {}),
       };
     },
@@ -201,6 +221,29 @@ export function createGooglePortabilityClient(
       return new Uint8Array(buffer);
     },
   };
+}
+
+/** Download every archive part exposed by a COMPLETE job. */
+export async function fetchGooglePortabilityArchives(
+  client: GooglePortabilityClient,
+  status: GooglePortabilityStatus,
+  options: { signal?: AbortSignal } = {},
+): Promise<Uint8Array[]> {
+  const urls =
+    status.downloadUrls && status.downloadUrls.length > 0
+      ? status.downloadUrls
+      : status.downloadUrl
+        ? [status.downloadUrl]
+        : [];
+  const archives: Uint8Array[] = [];
+  for (const downloadUrl of urls) {
+    const part = await client.fetchArchive(
+      { ...status, downloadUrl, downloadUrls: undefined },
+      options,
+    );
+    archives.push(part);
+  }
+  return archives;
 }
 
 export interface PollGooglePortabilityOptions {
@@ -255,15 +298,18 @@ export interface RunGooglePortabilityImportOptions extends PollGooglePortability
 
 export interface GooglePortabilityRunResult {
   status: GooglePortabilityStatus;
+  /** First archive part (kept for single-part consumers). */
   archive?: Uint8Array;
-  /** True when the worker confirmed `resetAuthorization` after the run. */
+  /** All archive parts; parse every part when Google splits the export. */
+  archives: Uint8Array[];
+  /** True when the worker confirmed authorization reset after the run. */
   authorizationReset: boolean;
 }
 
 /**
- * Initiate -> poll -> download with guaranteed `resetAuthorization` in the
- * finally path (success, FAILED, CANCELLED, abort, or download error). The raw
- * archive is returned to the caller and never persisted here.
+ * Initiate -> poll -> download every part with guaranteed authorization reset
+ * in the finally path (success, FAILED, CANCELLED, abort, or download error).
+ * The raw archives are returned to the caller and never persisted here.
  */
 export async function runGooglePortabilityImport(
   client: GooglePortabilityClient,
@@ -272,7 +318,7 @@ export async function runGooglePortabilityImport(
 ): Promise<GooglePortabilityRunResult> {
   let jobId: string | undefined;
   let status: GooglePortabilityStatus | undefined;
-  let archive: Uint8Array | undefined;
+  let archives: Uint8Array[] = [];
   let failure: unknown;
   let failed = false;
   try {
@@ -283,7 +329,7 @@ export async function runGooglePortabilityImport(
       status = await pollGooglePortabilityJob(client, jobId, options);
     }
     if (status.state === 'COMPLETE') {
-      archive = await client.fetchArchive(status, { signal: options.signal });
+      archives = await fetchGooglePortabilityArchives(client, status, { signal: options.signal });
     }
   } catch (error) {
     failure = error;
@@ -303,23 +349,56 @@ export async function runGooglePortabilityImport(
     }
   }
   if (failed) throw failure;
-  return { status: status!, archive, authorizationReset };
+  return {
+    status: status!,
+    archive: archives[0],
+    archives,
+    authorizationReset,
+  };
+}
+
+export interface GoogleImportConfigurationStatus {
+  ready: boolean;
+  enabled: boolean;
+  apiUrlConfigured: boolean;
+  oauthClientConfigured: boolean;
+  allowedScopes: readonly string[];
+  categories: { reviews: boolean; savedLists: boolean };
+  reason: string | null;
+}
+
+/** Detailed build/runtime configuration for the in-app import entry point. */
+export function getGoogleImportConfigurationStatus(): GoogleImportConfigurationStatus {
+  const enabled = isGooglePortabilityImportEnabled();
+  const apiUrlConfigured = Boolean(process.env.EXPO_PUBLIC_GOOGLE_PORTABILITY_API_URL?.trim());
+  const oauthClientConfigured = Boolean(process.env.EXPO_PUBLIC_GOOGLE_OAUTH_CLIENT_ID?.trim());
+  const allowedScopes = getAllowedGoogleImportScopes();
+  const categories = getEnabledGoogleImportCategories();
+  let reason: string | null = null;
+  if (!enabled) {
+    reason =
+      'Google sign-in is off in this build (EXPO_PUBLIC_ENABLE_GOOGLE_PORTABILITY_IMPORT=1).';
+  } else if (!oauthClientConfigured) {
+    reason = 'This build has no Google OAuth client id (EXPO_PUBLIC_GOOGLE_OAUTH_CLIENT_ID).';
+  } else if (!apiUrlConfigured) {
+    reason = 'This build has no portability worker URL (EXPO_PUBLIC_GOOGLE_PORTABILITY_API_URL).';
+  } else if (allowedScopes.length === 0) {
+    reason = 'No Google import scopes are allowed in this build.';
+  }
+  return {
+    ready: reason === null,
+    enabled,
+    apiUrlConfigured,
+    oauthClientConfigured,
+    allowedScopes,
+    categories,
+    reason,
+  };
 }
 
 /** Small helper the UI uses to explain why the OAuth path is unavailable. */
 export function getPortabilityUnavailableReason(): string | null {
-  if (!isPortabilityConfigured()) {
-    return 'Google Data Portability import is not configured in this build. Use the Takeout / CSV / GeoJSON importer instead.';
-  }
-  return null;
-}
-
-function isPortabilityConfigured(): boolean {
-  try {
-    if (!isGooglePortabilityImportEnabled()) return false;
-    assertAllowedGoogleScopes([GOOGLE_REVIEWS_SCOPE]);
-    return Boolean(process.env.EXPO_PUBLIC_GOOGLE_PORTABILITY_API_URL);
-  } catch {
-    return false;
-  }
+  const status = getGoogleImportConfigurationStatus();
+  if (status.ready) return null;
+  return `${status.reason ?? 'Google Data Portability import is not configured.'} Meanwhile, Takeout / CSV / GeoJSON file import works offline.`;
 }

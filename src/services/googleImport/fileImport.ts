@@ -29,22 +29,48 @@ function listNameFromCsvPath(path: string): string | undefined {
   return cleanSourceListName(decoded);
 }
 
+/**
+ * Data Portability exports for `maps.starred_places` / `maps.aliased_places`
+ * don't always carry a list property; derive a sensible Polaris list name from
+ * the archive filename so saved lists stay grouped.
+ */
+function defaultListNameFromJsonPath(path: string): string | undefined {
+  const lower = path.toLowerCase();
+  if (/(^|[/\\_.\s-])starred/.test(lower) || lower.includes('starred_places')) {
+    return 'Starred places';
+  }
+  if (lower.includes('aliased_places') || lower.includes('aliased places')) {
+    return 'Home & Work';
+  }
+  return undefined;
+}
+
 function isInterestingTakeoutEntry(path: string): boolean {
   const lower = path.toLowerCase();
   if (lower.endsWith('/')) return false;
   if (lower.endsWith('reviews.json')) return true;
   if (lower.endsWith('.geojson')) return true;
   if (lower.includes('/saved/') && lower.endsWith('.csv')) return true;
-  if (lower.endsWith('.csv') && lower.includes('saved')) return true;
+  if (lower.endsWith('.csv') && (lower.includes('saved') || lower.includes('/maps/'))) return true;
+  if (lower.endsWith('.json')) {
+    const base = lower.split(/[\\/]/).pop() ?? '';
+    if (/(starred|aliased|saved|places|favorites|lists)/.test(base)) {
+      return true;
+    }
+  }
   return false;
 }
 
 /**
- * Parse a Google Takeout ZIP on-device. Only Takeout entries that can carry
- * places or reviews are inflated (`Reviews.json`, `Saved/*.csv`, `*.geojson`);
- * everything else stays compressed and untouched.
+ * Parse a Google Takeout / Data Portability ZIP on-device. Only entries that
+ * can carry places, saved lists or reviews are considered (`Reviews.json`,
+ * `Saved/*.csv`, `*.geojson`, Maps saved-places JSON); everything else is
+ * ignored.
  */
-export function parseTakeoutZip(zipBytes: Uint8Array): ParsedImportFile {
+export function parseTakeoutZip(
+  zipBytes: Uint8Array,
+  source: GoogleImportSource = 'takeout_zip',
+): ParsedImportFile {
   const entries = readZipEntries(zipBytes);
   const candidates: ImportCandidate[] = [];
   const seen: string[] = [];
@@ -54,29 +80,23 @@ export function parseTakeoutZip(zipBytes: Uint8Array): ParsedImportFile {
     if (entry.data.length > MAX_ENTRY_BYTES) continue;
     seen.push(entry.path);
     const text = utf8Decode(entry.data);
+    const lower = entry.path.toLowerCase();
     try {
-      if (entry.path.toLowerCase().endsWith('reviews.json')) {
-        candidates.push(...parseReviewsFile(text, 'takeout_zip'));
-      } else if (entry.path.toLowerCase().endsWith('.csv')) {
-        candidates.push(...parseSavedCsv(text, 'takeout_zip', listNameFromCsvPath(entry.path)));
+      if (lower.endsWith('reviews.json')) {
+        candidates.push(...parseReviewsFile(text, source));
+      } else if (lower.endsWith('.csv')) {
+        candidates.push(...parseSavedCsv(text, source, listNameFromCsvPath(entry.path)));
       } else {
-        candidates.push(...parseJsonOrGeoJson(text, 'takeout_zip'));
+        candidates.push(
+          ...parseJsonOrGeoJson(text, source, defaultListNameFromJsonPath(entry.path)),
+        );
       }
     } catch {
-      // One malformed Takeout entry must not abort the whole archive.
+      // One malformed entry must not abort the whole archive.
     }
   }
 
-  return { source: 'takeout_zip', candidates, entries: seen };
-}
-
-export interface ImportFileInput {
-  filename?: string;
-  /** UTF-8 text for CSV / JSON / GeoJSON. */
-  text?: string;
-  /** Base64 bytes for ZIP (or any binary file). */
-  base64?: string;
-  bytes?: Uint8Array;
+  return { source, candidates, entries: seen };
 }
 
 function looksLikeZip(bytes: Uint8Array): boolean {
@@ -87,6 +107,55 @@ function looksLikeZip(bytes: Uint8Array): boolean {
     bytes[2] === 0x03 &&
     bytes[3] === 0x04
   );
+}
+
+/**
+ * Parse every archive part returned by a Data Portability job. Google can
+ * split a large export across multiple ZIPs; failures in one part should not
+ * discard the others, so malformed parts are skipped and surfaced via
+ * `entries` only for parts that parsed.
+ */
+export function parseTakeoutZipParts(
+  parts: readonly Uint8Array[],
+  source: GoogleImportSource = 'google_portability',
+): ParsedImportFile {
+  const candidates: ImportCandidate[] = [];
+  const entries: string[] = [];
+  for (const part of parts) {
+    if (!part || part.length === 0) continue;
+    try {
+      if (looksLikeZip(part)) {
+        const parsed = parseTakeoutZip(part, source);
+        candidates.push(...parsed.candidates);
+        entries.push(...(parsed.entries ?? []));
+      } else {
+        const text = utf8Decode(part);
+        if (!text.trim()) continue;
+        // Raw non-ZIP parts are only accepted when they are readable JSON/CSV;
+        // arbitrary binary payloads otherwise look like one garbage CSV row.
+        if (/[\u0000-\u0008\u000E-\u001F]/.test(text)) continue;
+        if (/^[\s]*[[{]/.test(text)) {
+          candidates.push(...parseJsonOrGeoJson(text, source));
+          entries.push('archive.json');
+        } else if (/^\s*(title|name|note|url|link|comment|address)\b/im.test(text)) {
+          candidates.push(...parseSavedCsv(text, source));
+          entries.push('archive.csv');
+        }
+      }
+    } catch {
+      // Skip a corrupt archive part; the caller can retry or use a file.
+    }
+  }
+  return { source, candidates, entries };
+}
+
+export interface ImportFileInput {
+  filename?: string;
+  /** UTF-8 text for CSV / JSON / GeoJSON. */
+  text?: string;
+  /** Base64 bytes for ZIP (or any binary file). */
+  base64?: string;
+  bytes?: Uint8Array;
 }
 
 /**

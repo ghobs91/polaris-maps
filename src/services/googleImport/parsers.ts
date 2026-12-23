@@ -67,6 +67,43 @@ function coordinateFields(
 }
 
 /**
+ * Read coordinates from any shape Google exports use: GeoJSON `[lon, lat]`
+ * arrays, Data Portability `{latitude, longitude}` objects, `{lat, lng}` and
+ * nested `latLng` objects. Invalid or `[0, 0]` values are rejected upstream by
+ * `isValidLatLng` and flagged `needsReview` instead of dropped.
+ */
+function coordsFromGeometry(coords: unknown): { lat: number; lng: number } | undefined {
+  if (Array.isArray(coords) && coords.length >= 2) {
+    return normalizeLatLng(coords[1], coords[0]) ?? undefined;
+  }
+  if (coords && typeof coords === 'object') {
+    const obj = coords as Record<string, unknown>;
+    const nested = obj.latLng ?? obj.latlng ?? obj.location;
+    if (nested && nested !== coords && typeof nested === 'object') {
+      const inner = coordsFromGeometry(nested);
+      if (inner) return inner;
+    }
+    return (
+      normalizeLatLng(
+        obj.latitude ?? obj.lat ?? obj.Latitude,
+        obj.longitude ?? obj.lng ?? obj.lon ?? obj.Longitude,
+      ) ?? undefined
+    );
+  }
+  return undefined;
+}
+
+function featureProps(feature: unknown): Record<string, unknown> | undefined {
+  if (!feature || typeof feature !== 'object') return undefined;
+  const record = feature as Record<string, unknown>;
+  const singular = record.property;
+  if (singular && typeof singular === 'object') return singular as Record<string, unknown>;
+  const plural = record.properties;
+  if (plural && typeof plural === 'object') return plural as Record<string, unknown>;
+  return record;
+}
+
+/**
  * Parse Google Data Portability `maps.reviews` GeoJSON (same shape as Takeout
  * `Reviews.json`). Unlike the older review-only parser, entries whose
  * coordinates are missing or `[0, 0]` are kept with `needsReview: true` so the
@@ -95,15 +132,16 @@ export function parseReviewsGeoJson(
     const feature = raw as {
       geometry?: { type?: string; coordinates?: unknown };
       properties?: Record<string, unknown>;
+      property?: Record<string, unknown>;
     };
-    const props = feature?.properties;
+    const props = featureProps(raw);
     if (!props) continue;
 
     const location = (props.location ?? {}) as { name?: unknown; address?: unknown };
-    const name = textField(location.name ?? props.name ?? props.title, 500);
+    const name = textField(props.name ?? location.name ?? props.title ?? props.place_name, 500);
     if (!name) continue;
 
-    const address = textField(location.address ?? props.address, 500);
+    const address = textField(props.address ?? location.address, 500);
     const googleMapsUrl = textField(
       props.google_maps_url ?? props.googleMapsUrl ?? props.url,
       2000,
@@ -112,13 +150,10 @@ export function parseReviewsGeoJson(
 
     let lat: number | undefined;
     let lng: number | undefined;
-    if (Array.isArray(coords) && coords.length >= 2) {
-      // GeoJSON order is [longitude, latitude].
-      const parsed = normalizeLatLng(coords[1], coords[0]);
-      if (parsed) {
-        lat = parsed.lat;
-        lng = parsed.lng;
-      }
+    const parsedCoords = coordsFromGeometry(coords);
+    if (parsedCoords) {
+      lat = parsedCoords.lat;
+      lng = parsedCoords.lng;
     }
     if (lat === undefined || lng === undefined) {
       const fromUrl = extractCoordsFromGoogleMapsUrl(googleMapsUrl);
@@ -319,16 +354,26 @@ interface GenericFeature {
     location?: { lat?: unknown; lng?: unknown };
   };
   properties?: Record<string, unknown>;
+  property?: Record<string, unknown>;
   [key: string]: unknown;
 }
 
 function parseGenericFeature(
   feature: GenericFeature,
   source: GoogleImportSource,
+  defaultListName?: string,
 ): ImportCandidate | null {
-  const props = (feature.properties ?? feature) as Record<string, unknown>;
+  const props = featureProps(feature) ?? (feature as Record<string, unknown>);
   const location = (props.location ?? {}) as Record<string, unknown>;
-  const name = textField(props.name ?? props.title ?? props.Name ?? location.name, 500);
+  const aliasType = textField(props.type ?? props.alias_type ?? props.aliasType, 40);
+  const aliasName =
+    aliasType && /^(home|work)$/i.test(aliasType)
+      ? `${aliasType[0].toUpperCase()}${aliasType.slice(1).toLowerCase()}`
+      : undefined;
+  const name = textField(
+    props.name ?? props.title ?? props.Name ?? props.label ?? location.name ?? aliasName,
+    500,
+  );
   if (!name) return null;
 
   const url = textField(
@@ -344,17 +389,14 @@ function parseGenericFeature(
   const reviewText = textField(props.review_text_published ?? props.reviewText, 2000);
   const rating = parseRating(props.five_star_rating_published ?? props.rating ?? props.star_rating);
   const createdAt = parseEpochSeconds(props.date ?? props.createdAt ?? props.created_at);
-  const sourceListName = sourceListNameFromProps(props);
+  const sourceListName = sourceListNameFromProps(props) ?? cleanSourceListName(defaultListName);
 
   let lat: number | undefined;
   let lng: number | undefined;
-  const coords = feature.geometry?.coordinates;
-  if (Array.isArray(coords) && coords.length >= 2) {
-    const parsed = normalizeLatLng(coords[1], coords[0]);
-    if (parsed) {
-      lat = parsed.lat;
-      lng = parsed.lng;
-    }
+  const parsedCoords = coordsFromGeometry(feature.geometry?.coordinates);
+  if (parsedCoords) {
+    lat = parsedCoords.lat;
+    lng = parsedCoords.lng;
   }
   if (lat === undefined && feature.geometry?.location) {
     const parsed = normalizeLatLng(feature.geometry.location.lat, feature.geometry.location.lng);
@@ -418,6 +460,7 @@ function parseGenericFeature(
 export function parseLegacyJson(
   jsonText: string,
   source: GoogleImportSource = 'geojson',
+  defaultListName?: string,
 ): ImportCandidate[] {
   let data: unknown;
   try {
@@ -438,7 +481,7 @@ export function parseLegacyJson(
   }
 
   return features
-    .map((feature) => parseGenericFeature(feature, source))
+    .map((feature) => parseGenericFeature(feature, source, defaultListName))
     .filter((candidate): candidate is ImportCandidate => candidate !== null);
 }
 
@@ -446,6 +489,7 @@ export function parseLegacyJson(
 export function parseJsonOrGeoJson(
   jsonText: string,
   source: GoogleImportSource,
+  defaultListName?: string,
 ): ImportCandidate[] {
   let data: unknown;
   try {
@@ -455,11 +499,13 @@ export function parseJsonOrGeoJson(
   }
   const features = Array.isArray((data as { features?: unknown })?.features)
     ? (data as { features: unknown[] }).features
-    : Array.isArray(data)
-      ? (data as unknown[])
-      : [];
+    : Array.isArray((data as { items?: unknown })?.items)
+      ? (data as { items: unknown[] }).items
+      : Array.isArray(data)
+        ? (data as unknown[])
+        : [];
   const looksLikeReviews = features.some((raw) => {
-    const props = (raw as { properties?: Record<string, unknown> })?.properties;
+    const props = featureProps(raw);
     return Boolean(
       props &&
       (props.five_star_rating_published !== undefined || props.review_text_published !== undefined),
@@ -467,7 +513,7 @@ export function parseJsonOrGeoJson(
   });
   return looksLikeReviews
     ? parseReviewsGeoJson(jsonText, source)
-    : parseLegacyJson(jsonText, source);
+    : parseLegacyJson(jsonText, source, defaultListName);
 }
 
 /** Parse a Maps/GeoJSON file where reviews have rating/review text. */

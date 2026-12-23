@@ -6,10 +6,14 @@ import { startServer } from '../src/server.mjs';
 import {
   assertAllowedResources,
   assertAllowedScopes,
+  assertResourcesMatchScopes,
   resolveAllowedScopes,
+  resourcesForScopes,
   ScopeNotAllowedError,
   ResourceNotAllowedError,
   REVIEWS_SCOPE,
+  STARRED_PLACES_SCOPE,
+  ALIASED_PLACES_SCOPE,
 } from '../src/scopeGuard.mjs';
 
 const baseEnv = {
@@ -77,6 +81,42 @@ test('scope guard rejects restricted scopes and unknown scopes', () => {
   );
 });
 
+test('restricted saved-list scopes require opt-in + allowlist and map 1:1 to resources', () => {
+  const restrictedEnv = {
+    ...baseEnv,
+    GOOGLE_IMPORT_ENABLE_RESTRICTED_SCOPES: '1',
+    GOOGLE_IMPORT_SCOPE_ALLOWLIST: [REVIEWS_SCOPE, STARRED_PLACES_SCOPE, ALIASED_PLACES_SCOPE].join(
+      ',',
+    ),
+  };
+  assert.deepEqual(resolveAllowedScopes(restrictedEnv), [
+    REVIEWS_SCOPE,
+    STARRED_PLACES_SCOPE,
+    ALIASED_PLACES_SCOPE,
+  ]);
+  assert.deepEqual(
+    assertAllowedScopes([STARRED_PLACES_SCOPE, ALIASED_PLACES_SCOPE], restrictedEnv),
+    [STARRED_PLACES_SCOPE, ALIASED_PLACES_SCOPE],
+  );
+  assert.deepEqual(
+    resourcesForScopes([STARRED_PLACES_SCOPE, ALIASED_PLACES_SCOPE], restrictedEnv),
+    ['maps.starred_places', 'maps.aliased_places'],
+  );
+  assert.deepEqual(
+    assertResourcesMatchScopes(
+      ['maps.starred_places', 'maps.aliased_places'],
+      [STARRED_PLACES_SCOPE, ALIASED_PLACES_SCOPE],
+      restrictedEnv,
+    ),
+    ['maps.starred_places', 'maps.aliased_places'],
+  );
+  assert.throws(
+    () => assertResourcesMatchScopes(['maps.reviews'], [STARRED_PLACES_SCOPE], restrictedEnv),
+    ResourceNotAllowedError,
+  );
+  assert.throws(() => assertAllowedScopes([STARRED_PLACES_SCOPE], baseEnv), ScopeNotAllowedError);
+});
+
 test('initiate rejects restricted scopes before calling Google', async () => {
   const { fetchImpl, calls } = mockFetch([]);
   const worker = createPortabilityWorker({ env: baseEnv, fetchImpl });
@@ -120,6 +160,58 @@ test('initiate exchanges code, requests only maps.reviews and hides tokens', asy
   assert.ok(initiateCall);
   assert.equal(initiateCall.init.headers.authorization, 'Bearer secret-token');
   assert.deepEqual(JSON.parse(initiateCall.init.body), { resources: ['maps.reviews'] });
+});
+
+test('initiate supports PKCE without a client secret and derives saved-list resources', async () => {
+  const restrictedEnv = {
+    ...baseEnv,
+    GOOGLE_OAUTH_CLIENT_SECRET: undefined,
+    GOOGLE_IMPORT_ENABLE_RESTRICTED_SCOPES: '1',
+  };
+  const { fetchImpl, calls } = mockFetch([
+    [
+      'oauth2.googleapis.com/token',
+      () => jsonResponse(200, { access_token: 'pkce-token', expires_in: 3600 }),
+    ],
+    ['portabilityArchive:initiate', () => jsonResponse(200, { archiveJobId: 'archive-saved' })],
+  ]);
+  const worker = createPortabilityWorker({ env: restrictedEnv, fetchImpl });
+  const result = await worker.initiate({
+    code: 'auth-code',
+    codeVerifier: 'verifier-123',
+    scopes: [STARRED_PLACES_SCOPE, ALIASED_PLACES_SCOPE],
+  });
+  assert.deepEqual(result.resources, ['maps.starred_places', 'maps.aliased_places']);
+  assert.deepEqual(result.scopes, [STARRED_PLACES_SCOPE, ALIASED_PLACES_SCOPE]);
+
+  const tokenCall = calls.find((call) => call.url.includes('oauth2.googleapis.com/token'));
+  const tokenParams = new URLSearchParams(tokenCall.init.body);
+  assert.equal(tokenParams.get('code_verifier'), 'verifier-123');
+  assert.equal(tokenParams.has('client_secret'), false);
+  const initiateCall = calls.find((call) => call.url.includes('portabilityArchive:initiate'));
+  assert.deepEqual(JSON.parse(initiateCall.init.body), {
+    resources: ['maps.starred_places', 'maps.aliased_places'],
+  });
+});
+
+test('initiate rejects resources that do not match the requested scopes', async () => {
+  const restrictedEnv = {
+    ...baseEnv,
+    GOOGLE_IMPORT_ENABLE_RESTRICTED_SCOPES: '1',
+  };
+  const worker = createPortabilityWorker({
+    env: restrictedEnv,
+    fetchImpl: mockFetch([]).fetchImpl,
+  });
+  await assert.rejects(
+    () =>
+      worker.initiate({
+        accessToken: 'token',
+        scopes: [STARRED_PLACES_SCOPE],
+        resources: ['maps.reviews'],
+      }),
+    ResourceNotAllowedError,
+  );
 });
 
 test('status polls IN_PROGRESS -> COMPLETE and exposes only a worker download path', async () => {
@@ -169,21 +261,65 @@ test('status normalizes FAILED and CANCELLED', async () => {
   assert.equal(cancelled.state, 'CANCELLED');
 });
 
-test('reset calls resetAuthorization with the stored token and drops the job', async () => {
+test('status exposes every archive URL part and downloads the requested part', async () => {
+  const { fetchImpl } = mockFetch([
+    ['portabilityArchive:initiate', () => jsonResponse(200, { archiveJobId: 'archive-parts' })],
+    [
+      '/portabilityArchiveState',
+      () =>
+        jsonResponse(200, {
+          state: 'COMPLETE',
+          urls: [
+            'https://storage.example/part-1?secret=1',
+            'https://storage.example/part-2?secret=2',
+          ],
+        }),
+    ],
+    ['storage.example/part-2', () => new Response('second-part', { status: 200 })],
+  ]);
+  const worker = createPortabilityWorker({ env: baseEnv, fetchImpl });
+  const { jobId } = await worker.initiate({ accessToken: 'token' });
+  const status = await worker.status(jobId);
+  assert.equal(status.state, 'COMPLETE');
+  assert.deepEqual(status.downloadUrls, [
+    `/api/import/google/archive/${jobId}/download?part=0`,
+    `/api/import/google/archive/${jobId}/download?part=1`,
+  ]);
+  assert.equal(JSON.stringify(status).includes('secret'), false);
+
+  const part = await worker.download(jobId, 1);
+  assert.equal(await part.text(), 'second-part');
+  await assert.rejects(() => worker.download(jobId, 2), WorkerError);
+});
+
+test('reset revokes authorization via authorization:reset with the stored token and drops the job', async () => {
   const { fetchImpl, calls } = mockFetch([
     ['portabilityArchive:initiate', () => jsonResponse(200, { archiveJobId: 'archive-9' })],
-    ['resetAuthorization', () => new Response(null, { status: 200 })],
+    ['authorization:reset', () => new Response(null, { status: 200 })],
   ]);
   const worker = createPortabilityWorker({ env: baseEnv, fetchImpl });
   const { jobId } = await worker.initiate({ accessToken: 'token-9' });
   const result = await worker.reset({ jobId });
   assert.deepEqual(result, { reset: true, jobId });
 
-  const resetCall = calls.find((call) => call.url.includes('resetAuthorization'));
+  const resetCall = calls.find((call) => call.url.includes('authorization:reset'));
   assert.ok(resetCall);
-  assert.equal(resetCall.url.includes('archive-9'), true);
+  assert.equal(resetCall.url, 'https://dataportability.googleapis.com/v1/authorization:reset');
   assert.equal(resetCall.init.headers.authorization, 'Bearer token-9');
   await assert.rejects(() => worker.status(jobId), WorkerError);
+});
+
+test('reset works with a short-lived access token when no job is tracked', async () => {
+  const { fetchImpl, calls } = mockFetch([
+    ['authorization:reset', () => new Response(null, { status: 200 })],
+  ]);
+  const worker = createPortabilityWorker({ env: baseEnv, fetchImpl });
+  const result = await worker.reset({ accessToken: 'direct-token' });
+  assert.deepEqual(result, { reset: true, jobId: null });
+  assert.equal(
+    calls.find((call) => call.url.includes('authorization:reset')).init.headers.authorization,
+    'Bearer direct-token',
+  );
 });
 
 test('jobs expire after TTL', async () => {
@@ -213,11 +349,11 @@ test('HTTP worker serves health, initiate, status and reset over real HTTP', asy
         state === 'COMPLETE'
           ? jsonResponse(200, {
               state: 'COMPLETE',
-              archiveDataUris: ['https://storage.example/signed?token=secret'],
+              urls: ['https://storage.example/signed?token=secret'],
             })
           : jsonResponse(200, { state }),
     ],
-    ['resetAuthorization', () => new Response(null, { status: 200 })],
+    ['authorization:reset', () => new Response(null, { status: 200 })],
   ]);
   const server = startServer({ env: baseEnv, fetchImpl, port: 0 });
   if (!server.listening) await once(server, 'listening');
