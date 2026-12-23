@@ -3,8 +3,7 @@ import * as WebBrowser from 'expo-web-browser';
 import { GOOGLE_REVIEWS_SCOPE, assertAllowedGoogleScopes } from './scopeGuard';
 
 const GOOGLE_AUTH_ENDPOINT = 'https://accounts.google.com/o/oauth2/v2/auth';
-const DEFAULT_REDIRECT_URI = 'app.polarismaps.app:/oauth/google-import';
-const DEFAULT_RETURN_URI = 'app.polarismaps.app:/oauth/google-import';
+const APP_RETURN_URI = 'app.polarismaps.app:/oauth/google-import';
 
 /** OAuth client id is public (no secret ever ships in the app). */
 export function getGoogleOAuthClientId(): string | null {
@@ -12,20 +11,35 @@ export function getGoogleOAuthClientId(): string | null {
   return value || null;
 }
 
+/**
+ * Google's iOS OAuth clients only accept a reversed-client-id custom URI
+ * scheme as their redirect URI (the path is configurable, `/oauth2redirect`
+ * is the Google Sign-In convention). Using the app's own scheme here produces
+ * `Error 400: redirect_uri_mismatch`.
+ */
+export function reversedGoogleOAuthScheme(clientId: string): string {
+  const id = clientId.trim().replace(/\.apps\.googleusercontent\.com$/i, '');
+  return `com.googleusercontent.apps.${id}`;
+}
+
 export function getGoogleOAuthRedirectUri(): string {
-  return process.env.EXPO_PUBLIC_GOOGLE_OAUTH_REDIRECT_URI?.trim() || DEFAULT_REDIRECT_URI;
+  const explicit = process.env.EXPO_PUBLIC_GOOGLE_OAUTH_REDIRECT_URI?.trim();
+  if (explicit) return explicit;
+  const clientId = getGoogleOAuthClientId();
+  return clientId ? `${reversedGoogleOAuthScheme(clientId)}:/oauth2redirect` : '';
 }
 
 /**
  * URL that ASWebAuthenticationSession watches for. When `redirect_uri` is an
  * HTTPS bridge page, it bounces back to this app scheme; when it is already
- * the app scheme, it matches the redirect URI directly.
+ * the app or reversed-client-id scheme, it matches the redirect URI directly.
  */
 export function getGoogleOAuthReturnUri(): string {
   const explicit = process.env.EXPO_PUBLIC_GOOGLE_OAUTH_RETURN_URI?.trim();
   if (explicit) return explicit;
   const redirectUri = getGoogleOAuthRedirectUri();
-  return /^https?:\/\//i.test(redirectUri) ? DEFAULT_RETURN_URI : redirectUri;
+  if (!redirectUri) return APP_RETURN_URI;
+  return /^https?:\/\//i.test(redirectUri) ? APP_RETURN_URI : redirectUri;
 }
 
 function randomState(): string {
@@ -176,6 +190,11 @@ export async function authorizeGoogleImport(
     );
   }
   const redirectUri = getGoogleOAuthRedirectUri();
+  if (!redirectUri) {
+    throw new Error(
+      'Google OAuth redirect URI is not configured. Set EXPO_PUBLIC_GOOGLE_OAUTH_CLIENT_ID (and optionally EXPO_PUBLIC_GOOGLE_OAUTH_REDIRECT_URI).',
+    );
+  }
   const returnUri = getGoogleOAuthReturnUri();
   const state = randomState();
   const codeVerifier = generatePkceCodeVerifier();

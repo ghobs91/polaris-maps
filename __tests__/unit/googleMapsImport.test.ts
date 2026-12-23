@@ -46,6 +46,10 @@ import {
   GoogleScopeError,
 } from '../../src/services/googleImport/scopeGuard';
 import { createGooglePortabilityClient } from '../../src/services/googleImport/portabilityClient';
+import {
+  getGoogleOAuthRedirectUri,
+  reversedGoogleOAuthScheme,
+} from '../../src/services/googleImport/googleOAuth';
 import type { ImportCandidate } from '../../src/services/googleImport/types';
 
 // eslint-disable-next-line @typescript-eslint/no-require-imports
@@ -644,6 +648,8 @@ const GOOGLE_ENV_KEYS = [
   'EXPO_PUBLIC_GOOGLE_IMPORT_ENABLE_RESTRICTED_SCOPES',
   'EXPO_PUBLIC_GOOGLE_IMPORT_SCOPE_ALLOWLIST',
   'EXPO_PUBLIC_GOOGLE_PORTABILITY_API_URL',
+  'EXPO_PUBLIC_GOOGLE_OAUTH_CLIENT_ID',
+  'EXPO_PUBLIC_GOOGLE_OAUTH_REDIRECT_URI',
 ] as const;
 
 describe('Google Maps import: scope guard and worker client', () => {
@@ -737,6 +743,21 @@ describe('Google Maps import: scope guard and worker client', () => {
     ).toEqual(['maps.reviews', 'maps.starred_places', 'maps.aliased_places']);
   });
 
+  it('derives the reversed-client-id redirect URI for iOS OAuth clients', () => {
+    delete process.env.EXPO_PUBLIC_GOOGLE_OAUTH_REDIRECT_URI;
+    process.env.EXPO_PUBLIC_GOOGLE_OAUTH_CLIENT_ID = '123456-abc.apps.googleusercontent.com';
+    expect(reversedGoogleOAuthScheme('123456-abc.apps.googleusercontent.com')).toBe(
+      'com.googleusercontent.apps.123456-abc',
+    );
+    expect(getGoogleOAuthRedirectUri()).toBe(
+      'com.googleusercontent.apps.123456-abc:/oauth2redirect',
+    );
+
+    process.env.EXPO_PUBLIC_GOOGLE_OAUTH_REDIRECT_URI =
+      'https://app.polarismaps.app/oauth/google-import';
+    expect(getGoogleOAuthRedirectUri()).toBe('https://app.polarismaps.app/oauth/google-import');
+  });
+
   it('sends PKCE verifier and saved-list resources to initiate', async () => {
     process.env.EXPO_PUBLIC_ENABLE_GOOGLE_PORTABILITY_IMPORT = '1';
     process.env.EXPO_PUBLIC_GOOGLE_IMPORT_ENABLE_RESTRICTED_SCOPES = '1';
@@ -752,7 +773,7 @@ describe('Google Maps import: scope guard and worker client', () => {
     const started = await client.initiate({
       code: 'auth-code',
       codeVerifier: 'pkce-verifier',
-      redirectUri: 'app.polarismaps.app:/oauth/google-import',
+      redirectUri: 'com.googleusercontent.apps.123456-abc:/oauth2redirect',
       scopes: [GOOGLE_STARRED_PLACES_SCOPE, GOOGLE_ALIASED_PLACES_SCOPE],
     });
     expect(started.jobId).toBe('job-saved');

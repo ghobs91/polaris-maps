@@ -62,7 +62,7 @@ describe('Google portability worker contract (mocked HTTP)', () => {
 
     const started = await client.initiate({
       code: 'oauth-code',
-      redirectUri: 'app.polarismaps.app:/oauth/google-import',
+      redirectUri: 'com.googleusercontent.apps.123456-abc:/oauth2redirect',
     });
 
     expect(started).toEqual({ jobId: 'job-1', state: 'IN_PROGRESS' });

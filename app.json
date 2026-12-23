@@ -5,7 +5,11 @@
     "version": "1.1",
     "orientation": "default",
     "icon": "./assets/icon.png",
-    "scheme": ["polaris-maps", "app.polarismaps.app"],
+    "scheme": [
+      "polaris-maps",
+      "app.polarismaps.app",
+      "com.googleusercontent.apps.823831656778-i67f540i7qeicehqej675g3fk04ap1s9"
+    ],
     "userInterfaceStyle": "automatic",
     "ios": {
       "supportsTablet": true,
