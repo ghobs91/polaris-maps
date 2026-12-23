@@ -1,104 +1,151 @@
-# Google Maps import worker
+# Google Maps import — ephemeral portability worker
 
-Ephemeral bridge between the Polaris Maps iOS app and Google's **Data Portability
-API**. It exists only because OAuth token exchange and the Data Portability calls
-(`portabilityArchive:initiate`, `portabilityArchiveState`,
-`resetAuthorization`) must not ship inside the iOS binary.
+Stateless/short-lived Node bridge between Polaris Maps and Google's Data
+Portability API. It owns the OAuth client secret (if any) and the Data
+Portability calls so the iOS binary contains no token-exchange or archive-job
+logic. OAuth access tokens and signed archive URLs stay in a short-lived job
+store (15-minute TTL, no logging): process memory for the standalone server, or
+Netlify Blobs for the included Functions adapter. The app downloads archive
+bytes through the worker and the worker calls `authorization:reset` after the
+import.
 
-- **Scope:** only `https://www.googleapis.com/auth/dataportability.maps.reviews`.
-  Restricted scopes (`dataportability.maps.starred_places`,
-  `dataportability.maps.aliased_places`, `dataportability.myactivity.maps`, …)
-  require Google's CASA assessment and are rejected before any Google call.
-- **Resources:** only `maps.reviews`.
-- **State:** jobs live in memory for `JOB_TTL_MS` (default 15 min). OAuth bearer
-  tokens and upstream signed archive URLs are never logged and never returned to
-  the app; the archive is streamed through the worker's download endpoint.
-- **No dependencies:** Node.js ≥ 22, built-in `http`/`fetch`.
+## Scopes and resources
 
-## Endpoints
+Each OAuth scope maps 1:1 to a Data Portability resource:
 
-| Method | Path                                         | Purpose                                                                                                                                                                                                                   |
-| ------ | -------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `POST` | `/api/import/google/initiate`                | Body `{ code, redirectUri }` (exchanged for a token) or `{ accessToken }`, plus optional `scopes`, `resources`, `accessType`, `startTime`, `endTime`. Calls `portabilityArchive:initiate` and returns `{ jobId, state }`. |
-| `GET`  | `/api/import/google/status/:jobId`           | Polls `portabilityArchiveState` and returns `{ jobId, state }` where `state` is `IN_PROGRESS`, `COMPLETE`, `FAILED` or `CANCELLED`. When complete, returns a worker-relative `downloadUrl`.                               |
-| `GET`  | `/api/import/google/archive/:jobId/download` | Streams the completed archive (proxying the upstream signed URL).                                                                                                                                                         |
-| `POST` | `/api/import/google/reset`                   | Body `{ jobId }` (or `{ archiveJobId, accessToken }`). Calls `resetAuthorization` and drops the job. Call this after success, failure or cancellation.                                                                    |
-| `GET`  | `/health`                                    | Liveness check.                                                                                                                                                                                                           |
+| OAuth scope                                                           | Resource              | Status                                         |
+| --------------------------------------------------------------------- | --------------------- | ---------------------------------------------- |
+| `https://www.googleapis.com/auth/dataportability.maps.reviews`        | `maps.reviews`        | Enabled by default (sensitive, non-restricted) |
+| `https://www.googleapis.com/auth/dataportability.maps.starred_places` | `maps.starred_places` | Restricted — explicit opt-in only              |
+| `https://www.googleapis.com/auth/dataportability.maps.aliased_places` | `maps.aliased_places` | Restricted — explicit opt-in only              |
 
-## Setup
+Restricted scopes are rejected unless **all** of these are true:
 
-1. Create a Google Cloud project and enable the **Data Portability API**.
-2. Configure the OAuth consent screen. Add only the
-   `.../auth/dataportability.maps.reviews` scope — never add Starred places or
-   Home/Work (`aliased_places`) scopes to the consent screen, and do not request
-   them from the app.
-3. Create an **iOS OAuth client ID** with bundle id `com.polarismaps.app` and
-   redirect URI `app.polarismaps.app:/oauth/google-import` (registered as a
-   custom-scheme redirect). Put the client ID in the app `.env` as
-   `EXPO_PUBLIC_GOOGLE_OAUTH_CLIENT_ID`; the client ID is public.
-4. Create a **Web OAuth client** (or use the same project) to obtain a client
-   id/secret for the worker's authorization-code exchange. The secret stays on
-   the worker.
-5. Configure the worker environment:
+- `GOOGLE_IMPORT_ENABLE_RESTRICTED_SCOPES=1` on the worker;
+- `GOOGLE_IMPORT_SCOPE_ALLOWLIST` (if set) includes the scope — it can only
+  narrow the compiled list, never add scopes;
+- the request's `resources` match the requested `scopes` (a caller cannot ask
+  for `maps.starred_places` under the reviews scope).
+
+The iOS app mirrors this guard in `src/services/googleImport/scopeGuard.ts`.
+Reviews-only builds need no worker opt-in; saved-list builds need the matching
+app opt-in (`EXPO_PUBLIC_GOOGLE_IMPORT_ENABLE_RESTRICTED_SCOPES=1`) so the
+consent screen requests the scopes the worker will accept.
+
+`dataportability.maps.starred_places` and `dataportability.maps.aliased_places`
+are Google **restricted** scopes. Before you ship saved-list OAuth import to
+the public (or leave Testing with external testers), Google requires OAuth app
+verification and a **CASA security assessment** for the app and any server that
+touches the data. Google Data Portability may also be unavailable in some
+regions/accounts. The on-device Takeout / CSV / GeoJSON importer in the app is
+the fallback and needs none of this.
+
+## HTTP API
+
+- `POST /api/import/google/initiate` — body:
+  `{ code, codeVerifier, redirectUri, scopes?, resources?, startTime?, endTime? }`
+  (or `{ accessToken, expiresIn?, ... }` for a server-side token). Exchanges the
+  authorization code (PKCE supported; `GOOGLE_OAUTH_CLIENT_SECRET` is optional
+  when `codeVerifier` is supplied) and calls
+  `https://dataportability.googleapis.com/v1/portabilityArchive:initiate` with
+  `resources` matching the scopes and optional RFC 3339 time bounds. Returns
+  `{ jobId, state, scopes, resources }`. `accessType` is an API response field,
+  not an initiate request field.
+- `GET /api/import/google/status/:jobId` — polls Google's archive-job
+  `portabilityArchiveState` and normalizes to `IN_PROGRESS`, `COMPLETE`,
+  `FAILED`, or `CANCELLED`, plus `archiveCount` (signed URLs are **not**
+  returned to the app).
+- `GET /api/import/google/archive/:jobId/download?part=N` — streams one archive
+  part (used by the app after `COMPLETE`; supports multi-part `urls` arrays).
+- `POST /api/import/google/reset` — body `{ jobId }` or `{ accessToken }`.
+  Calls Google's `POST /v1/authorization:reset` to revoke the grant cleanly;
+  the app calls this after both successful and failed/cancelled imports.
+- `GET /health` — `{ ok: true }` (no secrets).
+
+Errors never echo bearer tokens or signed URLs; the worker logs only a generic
+startup line.
+
+## Configuration
+
+| Variable                                 | Required                      | Notes                                                                          |
+| ---------------------------------------- | ----------------------------- | ------------------------------------------------------------------------------ |
+| `PORT`                                   | no                            | Default `8787`                                                                 |
+| `GOOGLE_OAUTH_CLIENT_ID`                 | yes                           | OAuth client that issued the app's authorization code                          |
+| `GOOGLE_OAUTH_CLIENT_SECRET`             | only for confidential clients | Omit for an iOS/public client using PKCE                                       |
+| `GOOGLE_OAUTH_REDIRECT_URI`              | recommended                   | Fallback if the app does not send `redirectUri`; must match the app's redirect |
+| `GOOGLE_IMPORT_ENABLE_RESTRICTED_SCOPES` | no                            | Set `1` to allow `maps.starred_places` + `maps.aliased_places`                 |
+| `GOOGLE_IMPORT_SCOPE_ALLOWLIST`          | no                            | Comma-separated scopes to narrow the compiled allowlist (e.g. reviews only)    |
+| `ALLOWED_ORIGIN`                         | no                            | CORS origin if a browser client is ever used                                   |
+| `JOB_TTL_MS`                             | no                            | In-memory job expiry, default 15 minutes                                       |
+
+## Google Cloud OAuth setup (one-time)
+
+1. Create/select a Google Cloud project and enable the **Data Portability
+   API** (`dataportability.googleapis.com`) and billing (required for Data
+   Portability). Confirm Data Portability is available for your region/account;
+   otherwise use the in-app Takeout fallback.
+2. Configure the **OAuth consent screen** (External):
+   - Add `https://www.googleapis.com/auth/dataportability.maps.reviews` for
+     reviews.
+   - For saved lists, also add `...dataportability.maps.starred_places` and
+     `...dataportability.maps.aliased_places`. These are restricted scopes and
+     require Google's verification + CASA assessment before broad release; add
+     test users while the app is in Testing.
+3. Create an **iOS OAuth client** with bundle ID `com.polarismaps.app`. Use its
+   client ID as both:
+   - the app's `EXPO_PUBLIC_GOOGLE_OAUTH_CLIENT_ID`, and
+   - the worker's `GOOGLE_OAUTH_CLIENT_ID`.
+     The app's registered redirect is
+     `app.polarismaps.app:/oauth/google-import` (custom URI scheme, already in
+     `app.json`). If you use a confidential web client instead, make sure the
+     client that issues the code is the same client the worker exchanges it with,
+     and keep its secret only on the worker (`GOOGLE_OAUTH_CLIENT_SECRET`).
+4. Put the worker URL in `EXPO_PUBLIC_GOOGLE_PORTABILITY_API_URL`, enable the
+   feature with `EXPO_PUBLIC_ENABLE_GOOGLE_PORTABILITY_IMPORT=1`, and (for saved
+   lists) set `EXPO_PUBLIC_GOOGLE_IMPORT_ENABLE_RESTRICTED_SCOPES=1` in `.env`
+   before building the app. Restart Metro / rebuild the native app after
+   changing `EXPO_PUBLIC_*` values.
+
+## Deploying the worker
+
+The worker is a plain Node 22 HTTP server (`node src/server.mjs`) with no
+dependencies, no persistent storage, and no database. Deploy `portability-worker/`
+as a small container or Node service (for example Cloud Run, Fly.io, Render,
+Railway, or a Node sidecar), set the environment variables above, expose HTTPS,
+and point `EXPO_PUBLIC_GOOGLE_PORTABILITY_API_URL` at it. Keep the service URL
+stable in the app's `.env`; the standalone server keeps short-lived in-memory
+jobs, so scale-to-zero is fine as long as a job's status/download calls hit a
+running instance (or use one instance / session affinity during an import).
+
+### Netlify Functions adapter
+
+`polaris-maps` also includes a serverless adapter in
+`netlify-deploy/netlify/functions/google-import.mjs`, mounted on the existing
+`app.polarismaps.app` site at `/api/import/google/*`. It uses the same scope
+guard and worker logic, but stores short-lived jobs in Netlify Blobs (strong
+consistency) instead of process memory so initiate → status → download → reset
+survives cold starts and different function instances. The function needs
+`@netlify/blobs` (`netlify-deploy/package.json`) and the same environment
+variables as the standalone worker (set them in the Netlify project's
+production context). Deploy with the Netlify CLI from `netlify-deploy/`, keeping
+`node_modules/` out of the static publish directory. Point
+`EXPO_PUBLIC_GOOGLE_PORTABILITY_API_URL` at `https://app.polarismaps.app` and do
+not commit `.env`.
+
+Local run:
 
 ```bash
-export GOOGLE_OAUTH_CLIENT_ID=...
-export GOOGLE_OAUTH_CLIENT_SECRET=...
-export GOOGLE_OAUTH_REDIRECT_URI=app.polarismaps.app:/oauth/google-import
-export PORT=8787
-# Optional: only narrows the compiled-in non-restricted review scope.
-# GOOGLE_IMPORT_SCOPE_ALLOWLIST=https://www.googleapis.com/auth/dataportability.maps.reviews
-# Optional: restrict CORS for a web wrapper.
-# ALLOWED_ORIGIN=https://app.polarismaps.app
-export JOB_TTL_MS=900000
-node src/server.mjs
+cd portability-worker
+GOOGLE_OAUTH_CLIENT_ID=... node src/server.mjs
+# or: pnpm --dir portability-worker start
 ```
-
-The app side is disabled unless all of these are set:
-
-```bash
-EXPO_PUBLIC_ENABLE_GOOGLE_PORTABILITY_IMPORT=1
-EXPO_PUBLIC_GOOGLE_PORTABILITY_API_URL=https://your-worker.example.com
-EXPO_PUBLIC_GOOGLE_OAUTH_CLIENT_ID=...
-```
-
-With `EXPO_PUBLIC_ENABLE_GOOGLE_PORTABILITY_IMPORT` unset, the iOS bundle compiles
-without the OAuth path; the Takeout / CSV / GeoJSON importer remains available.
-
-## Regional and eligibility caveats
-
-The Data Portability API is not available in every country/region and may reject
-a request with a regional/eligibility error. The app treats that as a normal
-error and offers a one-tap switch to the **local file importer**, which requires
-no Google account, no worker and no regional eligibility. Google may also take
-minutes to hours to prepare an archive; the app polls with a bounded retry
-window and lets the user cancel.
-
-## Local Takeout / CSV / GeoJSON fallback (always available)
-
-Users can export data with [Google Takeout](https://takeout.google.com/) (Maps →
-Saved places / Reviews) or export a Saved list CSV, then pick the file in
-**Settings → Import from Google Maps → Import Takeout / CSV / GeoJSON File**.
-The on-device pipeline supports:
-
-- Takeout ZIP containing `Reviews.json`, `Saved/*.csv`, and `*.geojson`;
-- standalone `Saved/*.csv` (quoted fields, commas, multiline notes, short and
-  long Maps URLs);
-- saved-list grouping from `Saved/<List>.csv` names (or standalone CSV
-  filenames), preserved as separate Polaris Maps lists in the preview with
-  same-name reuse, and fully removable via **Undo**;
-- GeoJSON review exports and legacy JSON exports.
-
-Rows without coordinates or with `[0, 0]` are resolved from `@lat,lng` /
-`!3d!4d` / query coordinates in the Maps URL, then via the local geocoder with
-rate limiting, caching and cancellation; leftovers go to a `needsReview` bucket
-where the user can enter a manual pin or skip them. Duplicate handling supports
-`skipDuplicates`, `mergeNotesAndReviews` and `overwrite`, and each import stores
-an idempotent batch record with an **Undo** action. OAuth tokens and raw archive
-ZIPs are discarded once normalization completes.
 
 ## Tests
 
 ```bash
-node --test test/
+cd portability-worker && node --test test/*.test.mjs
 ```
+
+App-side mocked HTTP tests live in
+`__tests__/integration/googlePortabilityWorker.test.ts`; scope/parser/pipeline
+tests live in `__tests__/unit/googleMapsImport*.test.ts`.
