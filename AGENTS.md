@@ -137,6 +137,7 @@ iOS local build/release workflow (Fastlane lanes, signing, TestFlight): see `doc
   worktree, before committing. `scripts/guard-detached-head.mjs` blocks such a
   commit (bypass: `POLARIS_ALLOW_DETACHED_COMMIT=1`).
 - Conventional Commits format for messages.
+- **Pushes go to both remotes.** Whenever the user asks to push `polaris-maps`, push to GitHub (`origin`) and Tangled (`tangled` → `git@tangled.org:andrew.bsky.social/polaris-maps`) — GitHub first, then Tangled, using the `push-github-tangled` skill flow. Report both results.
 - No PR template or branch-naming policy was found in the repository (see Known Unknowns).
 
 ## Safety Constraints
