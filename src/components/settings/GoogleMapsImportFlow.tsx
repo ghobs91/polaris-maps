@@ -25,7 +25,11 @@ import type {
   ImportMergeStrategy,
   GoogleImportSource,
 } from '../../services/googleImport/types';
-import { parseImportFile, parseTakeoutZip } from '../../services/googleImport/fileImport';
+import {
+  parseImportFile,
+  parseTakeoutZip,
+  parseTakeoutZipParts,
+} from '../../services/googleImport/fileImport';
 import {
   ImportCancelledError,
   resolveCandidateCoordinates,
@@ -42,7 +46,17 @@ import {
   downloadGoogleDrivePick,
   getGoogleDriveImportConfigurationStatus,
 } from '../../services/googleImport/googleDrive';
-import { GoogleAuthCancelledError } from '../../services/googleImport/googleOAuth';
+import {
+  GoogleAuthCancelledError,
+  authorizeGoogleImport,
+} from '../../services/googleImport/googleOAuth';
+import {
+  createGooglePortabilityClient,
+  getGoogleImportConfigurationStatus,
+  runGooglePortabilityImport,
+} from '../../services/googleImport/portabilityClient';
+import { getAllowedGoogleImportScopes } from '../../services/googleImport/scopeGuard';
+import { resolveGoogleDataPortabilityAvailability } from '../../services/googleImport/dataPortabilityAvailability';
 import {
   DEFAULT_GOOGLE_IMPORT_GUIDE_STATE,
   clearGuideState,
@@ -55,7 +69,14 @@ import {
   type GoogleImportGuideState,
 } from '../../services/googleImport/guidedImportState';
 
-type Phase = 'source' | 'authorizing' | 'reading' | 'resolving' | 'preview' | 'summary';
+type Phase =
+  | 'source'
+  | 'authorizing'
+  | 'portability'
+  | 'reading'
+  | 'resolving'
+  | 'preview'
+  | 'summary';
 
 const TAKEOUT_URL = 'https://takeout.google.com/';
 const GMAIL_URL = 'https://mail.google.com/';
@@ -109,6 +130,8 @@ export function GoogleMapsImportFlow() {
   const lists = usePlaceListStore((s) => s.lists);
 
   const [phase, setPhase] = useState<Phase>('source');
+  const [authMode, setAuthMode] = useState<'drive' | 'portability' | null>(null);
+  const [portabilityText, setPortabilityText] = useState<string | null>(null);
   const [source, setSource] = useState<GoogleImportSource>('takeout_zip');
   const [candidates, setCandidates] = useState<ImportCandidate[]>([]);
   const [strategy, setStrategy] = useState<ImportMergeStrategy>('skipDuplicates');
@@ -145,6 +168,10 @@ export function GoogleMapsImportFlow() {
 
   const lastBatch = useMemo(() => getLastImportBatch(), [phase, batch]);
   const driveConfig = useMemo(() => getGoogleDriveImportConfigurationStatus(), [phase, batch]);
+  const portabilityConfig = useMemo(() => getGoogleImportConfigurationStatus(), [phase, batch]);
+  const portabilityAvailability = useMemo(() => resolveGoogleDataPortabilityAvailability(), []);
+  const showConnectGoogle = portabilityAvailability.available && portabilityConfig.ready;
+  const portabilityCategories = portabilityConfig.categories;
   const sourceListNames = useMemo(() => {
     const names: string[] = [];
     const seen = new Set<string>();
@@ -179,6 +206,8 @@ export function GoogleMapsImportFlow() {
   const resetFlowState = useCallback(() => {
     abortRef.current?.abort();
     abortRef.current = null;
+    setAuthMode(null);
+    setPortabilityText(null);
     setCandidates([]);
     setError(null);
     setNotice(null);
@@ -311,7 +340,6 @@ export function GoogleMapsImportFlow() {
     ];
     Alert.alert('Set up Google Drive import', lines.join('\n'));
   }, []);
-
   const handleDrivePick = useCallback(async () => {
     const current = getGoogleDriveImportConfigurationStatus();
     if (!current.ready) {
@@ -321,6 +349,7 @@ export function GoogleMapsImportFlow() {
     resetFlowState();
     const controller = new AbortController();
     abortRef.current = controller;
+    setAuthMode('drive');
     setPhase('authorizing');
     try {
       const pick = await authorizeGoogleDriveFilePick();
@@ -348,6 +377,82 @@ export function GoogleMapsImportFlow() {
         setError(
           (e as Error).message ||
             'Google Drive import failed. You can choose a Takeout file instead.',
+        );
+      }
+      setPhase('source');
+    }
+  }, [resetFlowState, resolveAndPreview]);
+
+  const handleConnectGoogle = useCallback(async () => {
+    const current = getGoogleImportConfigurationStatus();
+    if (!current.ready) {
+      setError(current.reason ?? 'Google Data Portability import is not configured in this build.');
+      return;
+    }
+    resetFlowState();
+    const controller = new AbortController();
+    abortRef.current = controller;
+    setAuthMode('portability');
+    setPhase('authorizing');
+    try {
+      const scopes = getAllowedGoogleImportScopes();
+      const auth = await authorizeGoogleImport(scopes);
+      if (controller.signal.aborted) throw new ImportCancelledError();
+      setPhase('portability');
+      setPortabilityText('Starting your Google export…');
+      setNotice('Keep Polaris open while Google prepares a one-time copy of your Maps data.');
+      const client = createGooglePortabilityClient();
+      const run = await runGooglePortabilityImport(
+        client,
+        {
+          code: auth.code,
+          codeVerifier: auth.codeVerifier,
+          redirectUri: auth.redirectUri,
+          scopes: [...auth.scopes],
+        },
+        {
+          signal: controller.signal,
+          onUpdate: (status) => {
+            if (status.state === 'COMPLETE') {
+              setPortabilityText('Downloading your Google export…');
+            } else if (status.state === 'IN_PROGRESS') {
+              setPortabilityText('Google is preparing your export…');
+            } else if (status.state === 'FAILED') {
+              setPortabilityText(status.message ?? 'Google could not prepare your export.');
+            }
+          },
+        },
+      );
+      if (controller.signal.aborted) throw new ImportCancelledError();
+      if (run.status.state === 'CANCELLED') {
+        setNotice('Import cancelled. Your Google authorization was reset and nothing was saved.');
+        setPhase('source');
+        return;
+      }
+      if (run.status.state !== 'COMPLETE') {
+        throw new Error(
+          run.status.message ??
+            'Google could not prepare your export. You can use the Drive / Takeout route instead.',
+        );
+      }
+      if (run.archives.length === 0) {
+        throw new Error('Google returned an empty export. Try the Drive / Takeout route instead.');
+      }
+      setPhase('reading');
+      setNotice('Reading your Google export on-device…');
+      const parsed = parseTakeoutZipParts(run.archives, 'google_portability');
+      abortRef.current = null;
+      await resolveAndPreview(parsed.source, parsed.candidates);
+    } catch (e) {
+      abortRef.current = null;
+      if (controller.signal.aborted || e instanceof ImportCancelledError) {
+        setNotice('Import cancelled. Your Google authorization was reset and nothing was saved.');
+      } else if (e instanceof GoogleAuthCancelledError) {
+        setNotice('Google sign-in closed. Nothing was saved.');
+      } else {
+        setError(
+          (e as Error).message ||
+            'Google import failed. You can use the Drive / Takeout route instead.',
         );
       }
       setPhase('source');
@@ -423,21 +528,37 @@ export function GoogleMapsImportFlow() {
     </View>
   );
 
-  const busy = phase === 'authorizing' || phase === 'reading' || phase === 'resolving';
+  const busy =
+    phase === 'authorizing' ||
+    phase === 'portability' ||
+    phase === 'reading' ||
+    phase === 'resolving';
   const importableCount = plan.counts.imported + plan.counts.merged;
 
   const resolveLabel =
     phase === 'authorizing'
-      ? 'Choose your archive in Google Drive'
-      : phase === 'reading'
-        ? 'Downloading your Drive archive'
-        : 'Finding place locations';
+      ? authMode === 'portability'
+        ? 'Sign in with Google'
+        : 'Choose your archive in Google Drive'
+      : phase === 'portability'
+        ? 'Preparing your Google export'
+        : phase === 'reading'
+          ? authMode === 'portability'
+            ? 'Reading your Google export'
+            : 'Downloading your Drive archive'
+          : 'Finding place locations';
   const resolveSub =
-    phase === 'reading'
-      ? 'Reading and parsing on-device'
-      : phase === 'resolving'
-        ? `${progress.done} of ${progress.total} places checked`
-        : 'Sign in, then pick your Takeout ZIP';
+    phase === 'portability'
+      ? (portabilityText ?? 'Google is preparing your export…')
+      : phase === 'reading'
+        ? authMode === 'portability'
+          ? 'Parsing on-device — nothing is stored'
+          : 'Reading and parsing on-device'
+        : phase === 'resolving'
+          ? `${progress.done} of ${progress.total} places checked`
+          : authMode === 'portability'
+            ? 'Approve sharing your Google Maps data with Polaris'
+            : 'Sign in, then pick your Takeout ZIP';
 
   return (
     <ScrollView
@@ -460,6 +581,53 @@ export function GoogleMapsImportFlow() {
           {notice ? <Text style={styles.notice}>{notice}</Text> : null}
           {error ? <Text style={styles.error}>{error}</Text> : null}
 
+          {showConnectGoogle ? (
+            <>
+              <View style={styles.primaryCard}>
+                <View style={styles.cardHeader}>
+                  <View style={styles.connectTitleRow}>
+                    <View style={styles.connectIcon}>
+                      <Ionicons name="logo-google" size={20} color="#FFFFFF" />
+                    </View>
+                    <Text style={styles.cardTitle}>Connect Google</Text>
+                  </View>
+                  <View style={styles.recommendedPill}>
+                    <Text style={styles.recommendedText}>FASTEST</Text>
+                  </View>
+                </View>
+                <Text style={styles.body}>
+                  {portabilityCategories.reviews && portabilityCategories.savedLists
+                    ? 'Bring in your Google Maps reviews and saved lists directly — no Takeout steps.'
+                    : portabilityCategories.reviews
+                      ? 'Bring in your Google Maps reviews directly — no Takeout steps.'
+                      : 'Bring in your Google Maps saved lists directly — no Takeout steps.'}
+                </Text>
+                <View style={styles.scopeRow}>
+                  {portabilityCategories.reviews ? (
+                    <View style={styles.scopeChip}>
+                      <Ionicons name="star-outline" size={13} color={colors.primary} />
+                      <Text style={styles.scopeChipText}>Reviews & ratings</Text>
+                    </View>
+                  ) : null}
+                  {portabilityCategories.savedLists ? (
+                    <View style={styles.scopeChip}>
+                      <Ionicons name="bookmark-outline" size={13} color={colors.primary} />
+                      <Text style={styles.scopeChipText}>Saved lists & places</Text>
+                    </View>
+                  ) : null}
+                </View>
+                <Button title="Connect Google" onPress={() => void handleConnectGoogle()} />
+                <View style={styles.privacyRow}>
+                  <Ionicons name="shield-checkmark-outline" size={14} color={colors.primary} />
+                  <Text style={styles.privacyText}>
+                    Google sends a one-time copy. Polaris never stores your Google sign-in tokens.
+                  </Text>
+                </View>
+              </View>
+              <Text style={styles.sectionLabel}>Or use Google Drive / Takeout</Text>
+            </>
+          ) : null}
+
           <View style={styles.wizardCard}>
             <View style={styles.wizardHeader}>
               <View style={styles.stepPill}>
@@ -470,7 +638,7 @@ export function GoogleMapsImportFlow() {
                 hitSlop={8}
                 accessibilityRole="button"
               >
-                <Text style={styles.whyButtonText}>Why not automatic?</Text>
+                <Text style={styles.whyButtonText}>Why Takeout?</Text>
               </Pressable>
             </View>
 
@@ -485,9 +653,8 @@ export function GoogleMapsImportFlow() {
 
             {showWhy ? (
               <Text style={styles.whyText}>
-                Google doesn’t offer a free direct API for saved lists without restricted access.
-                Takeout builds one ZIP; Drive delivery lets you pick just that file, and Polaris
-                imports it on-device.
+                Prefer no Google sign-in? Takeout builds one ZIP; Drive delivery lets you pick just
+                that file, and Polaris imports it on-device.
               </Text>
             ) : null}
 
@@ -782,7 +949,15 @@ export function GoogleMapsImportFlow() {
             ) : null}
             {phase === 'authorizing' ? (
               <Text style={styles.hint}>
-                Sign in and choose your Takeout archive. Nothing is uploaded to Polaris.
+                {authMode === 'portability'
+                  ? 'Approve sharing your Google Maps data. Polaris never sees your password or keeps your tokens.'
+                  : 'Sign in and choose your Takeout archive. Nothing is uploaded to Polaris.'}
+              </Text>
+            ) : null}
+            {phase === 'portability' ? (
+              <Text style={styles.hint}>
+                Keep Polaris open. If you cancel, Polaris resets the Google authorization
+                automatically.
               </Text>
             ) : null}
           </View>
@@ -1108,6 +1283,34 @@ function createStyles(colors: {
       borderColor: colors.primary,
       padding: spacing.md,
       gap: spacing.md,
+    },
+    connectTitleRow: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm },
+    connectIcon: {
+      width: 38,
+      height: 38,
+      borderRadius: 12,
+      backgroundColor: colors.primary,
+      alignItems: 'center',
+      justifyContent: 'center',
+    },
+    scopeRow: { flexDirection: 'row', flexWrap: 'wrap', gap: spacing.xs },
+    scopeChip: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 5,
+      backgroundColor: primaryTint,
+      paddingHorizontal: spacing.sm,
+      paddingVertical: 5,
+      borderRadius: 999,
+    },
+    scopeChipText: { ...typography.caption, color: colors.primary, fontWeight: '600' },
+    sectionLabel: {
+      ...typography.caption,
+      color: colors.textSecondary,
+      fontWeight: '700',
+      letterSpacing: 0.5,
+      textTransform: 'uppercase',
+      marginTop: spacing.xs,
     },
     cardHeader: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
     cardTitle: { ...typography.h3, color: colors.text },

@@ -70,11 +70,13 @@ export interface GooglePortabilityClientOptions {
 }
 
 function resolveBaseUrl(baseUrl?: string): string {
-  const fromEnv = process.env.EXPO_PUBLIC_GOOGLE_PORTABILITY_API_URL;
+  const fromEnv =
+    process.env.EXPO_PUBLIC_GOOGLE_PORTABILITY_API_URL ??
+    process.env.EXPO_PUBLIC_GOOGLE_IMPORT_API_URL;
   const value = (baseUrl ?? fromEnv ?? '').trim().replace(/\/+$/, '');
   if (!value) {
     throw new Error(
-      'Google portability worker is not configured (set EXPO_PUBLIC_GOOGLE_PORTABILITY_API_URL).',
+      'Google portability worker is not configured (set EXPO_PUBLIC_GOOGLE_PORTABILITY_API_URL or EXPO_PUBLIC_GOOGLE_IMPORT_API_URL).',
     );
   }
   return value;
@@ -370,7 +372,13 @@ export interface GoogleImportConfigurationStatus {
 /** Detailed build/runtime configuration for the in-app import entry point. */
 export function getGoogleImportConfigurationStatus(): GoogleImportConfigurationStatus {
   const enabled = isGooglePortabilityImportEnabled();
-  const apiUrlConfigured = Boolean(process.env.EXPO_PUBLIC_GOOGLE_PORTABILITY_API_URL?.trim());
+  const apiUrlConfigured = Boolean(
+    (
+      process.env.EXPO_PUBLIC_GOOGLE_PORTABILITY_API_URL ??
+      process.env.EXPO_PUBLIC_GOOGLE_IMPORT_API_URL ??
+      ''
+    ).trim(),
+  );
   const oauthClientConfigured = Boolean(process.env.EXPO_PUBLIC_GOOGLE_OAUTH_CLIENT_ID?.trim());
   const allowedScopes = getAllowedGoogleImportScopes();
   const categories = getEnabledGoogleImportCategories();
@@ -381,7 +389,8 @@ export function getGoogleImportConfigurationStatus(): GoogleImportConfigurationS
   } else if (!oauthClientConfigured) {
     reason = 'This build has no Google OAuth client id (EXPO_PUBLIC_GOOGLE_OAUTH_CLIENT_ID).';
   } else if (!apiUrlConfigured) {
-    reason = 'This build has no portability worker URL (EXPO_PUBLIC_GOOGLE_PORTABILITY_API_URL).';
+    reason =
+      'This build has no portability worker URL (set EXPO_PUBLIC_GOOGLE_PORTABILITY_API_URL or EXPO_PUBLIC_GOOGLE_IMPORT_API_URL).';
   } else if (allowedScopes.length === 0) {
     reason = 'No Google import scopes are allowed in this build.';
   }
