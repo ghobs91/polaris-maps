@@ -9,11 +9,13 @@ the worker exchanges it and streams the selected file back. Parsing,
 normalization, deduplication and undo happen on-device; the token is revoked
 immediately and never logged or persisted.
 
-The same worker also retains a **hidden/legacy Data Portability bridge** for
-reviews (and optionally restricted saved-list scopes). It keeps OAuth access
-tokens and signed archive URLs in a short-lived job store (15-minute TTL, no
-logging): process memory for the standalone server, or Netlify Blobs for the
-included Functions adapter.
+The same worker also provides the **Data Portability bridge** used by the
+in-app **Connect Google** route (shown only in countries where Google's Data
+Portability feature is available). It supports reviews and, with an explicit
+restricted-scope opt-in, saved-list scopes. It keeps OAuth access tokens and
+signed archive URLs in a short-lived job store (15-minute TTL, no logging):
+process memory for the standalone server, or Netlify Blobs for the included
+Functions adapter.
 
 ## Scope policy
 
@@ -22,8 +24,8 @@ included Functions adapter.
   (`drive`, `drive.readonly`) are rejected by the scope guard and by the
   worker. Deployment config can narrow the allowlist via
   `GOOGLE_DRIVE_SCOPE_ALLOWLIST` but can never widen it.
-- **Legacy Data Portability route (hidden in app):** each OAuth scope maps 1:1
-  to a Data Portability resource:
+- **Data Portability route (Connect Google, eligible countries):** each OAuth
+  scope maps 1:1 to a Data Portability resource:
 
 | OAuth scope                                                           | Resource              | Status                                         |
 | --------------------------------------------------------------------- | --------------------- | ---------------------------------------------- |
@@ -65,7 +67,7 @@ the fallback and needs none of this.
   is cancelled, or fails. File ids are validated; tokens are never logged or
   included in responses.
 
-### Legacy Data Portability bridge (hidden)
+### Data Portability bridge (Connect Google in eligible countries)
 
 - `POST /api/import/google/initiate` — body:
   `{ code, codeVerifier, redirectUri, scopes?, resources?, startTime?, endTime? }`
@@ -133,7 +135,7 @@ startup line.
    no Google account or network access and remains available below the Drive
    card.
 
-### Legacy/hidden: Data Portability (reviews; restricted saved lists opt-in)
+### Data Portability bridge (Connect Google in eligible countries)
 
 1. Enable the **Data Portability API** (`dataportability.googleapis.com`) and
    billing (required for Data Portability). Confirm Data Portability is
@@ -143,8 +145,16 @@ startup line.
    scopes. Saved-list scopes (`maps.starred_places` + `maps.aliased_places`)
    are Restricted and require Google verification + a CASA security assessment
    before broad release; test users only while in Testing.
-3. Deploy the worker with the same client ID and redirect URI as the app. The
-   Data Portability flow is not shown in the shipped import UI.
+3. Deploy the worker with the same client ID and redirect URI as the app. On
+   Netlify, set `GOOGLE_IMPORT_ENABLE_RESTRICTED_SCOPES=1` and
+   `GOOGLE_IMPORT_SCOPE_ALLOWLIST` including the reviews, starred_places and
+   aliased_places scopes, then redeploy so the function picks up the change.
+4. Build the app with `EXPO_PUBLIC_ENABLE_GOOGLE_PORTABILITY_IMPORT=1`, the
+   matching `EXPO_PUBLIC_GOOGLE_IMPORT_ENABLE_RESTRICTED_SCOPES=1`, and the
+   scope allowlist. The Connect Google card is shown only when the device
+   resolves to one of Google's 29 supported countries (time zone first, locale
+   fallback when UTC-like) and `EXPO_PUBLIC_GOOGLE_IMPORT_API_URL` or
+   `EXPO_PUBLIC_GOOGLE_PORTABILITY_API_URL` is set.
 
 ## Deploying the worker
 

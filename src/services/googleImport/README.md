@@ -14,14 +14,21 @@ local Takeout / CSV / GeoJSON path works with no network or account.
 - `scopeGuard.ts` — compiled scope/resource allowlist and deployment allowlist
   guard. Drive import allows only the non-restricted
   `https://www.googleapis.com/auth/drive.file` scope; broader Drive scopes are
-  rejected. Legacy Data Portability scopes are hidden (reviews
-  `maps.reviews` is enabled by default; saved-list restricted scopes require
+  rejected. Data Portability reviews (`maps.reviews`) are enabled by default;
+  saved-list restricted scopes require
   `EXPO_PUBLIC_GOOGLE_IMPORT_ENABLE_RESTRICTED_SCOPES=1`, and the env allowlist
-  can only narrow, never widen). Each Data Portability scope maps 1:1 to its
+  can only narrow, never widen. Each Data Portability scope maps 1:1 to its
   resource.
-- `portabilityClient.ts` — legacy/hidden `GooglePortabilityClient` protocol +
-  polling, multi archive-part download, and post-import `resetAuthorization`.
-  Enabled only when `EXPO_PUBLIC_ENABLE_GOOGLE_PORTABILITY_IMPORT=1`.
+- `dataPortabilityAvailability.ts` — approximate device-country check for
+  Google's Data Portability feature. The **Connect Google** entry point is shown
+  only when the device time zone (or locale when the time zone is UTC-like)
+  maps to one of the 29 supported countries. Google remains the authority; the
+  Drive / Takeout wizard stays available everywhere.
+- `portabilityClient.ts` — `GooglePortabilityClient` protocol + polling,
+  multi archive-part download, and post-import `resetAuthorization`. Enabled
+  only when `EXPO_PUBLIC_ENABLE_GOOGLE_PORTABILITY_IMPORT=1`; uses
+  `EXPO_PUBLIC_GOOGLE_PORTABILITY_API_URL` or falls back to
+  `EXPO_PUBLIC_GOOGLE_IMPORT_API_URL`.
 - `googleOAuth.ts` — authorization-code consent URL (PKCE), reversed-client-id
   redirect derivation for iOS OAuth clients, Google Picker auth URL
   (`trigger_onepick=true`, `drive.file` alone), and custom-scheme redirect
@@ -56,15 +63,18 @@ local Takeout / CSV / GeoJSON path works with no network or account.
   revokes the Drive token immediately after streaming the file. The legacy
   Data Portability worker revokes the grant with `authorization:reset` after
   success, failure or cancellation.
-- Legacy restricted saved-list scopes are only requested when the build
-  explicitly opts in via `EXPO_PUBLIC_GOOGLE_IMPORT_ENABLE_RESTRICTED_SCOPES=1`
-  and the scopes survive the allowlist guard. Builds without the opt-in request
-  only non-restricted scopes. The shipped import UI uses the Drive route with
-  the local Takeout fallback.
+- Restricted saved-list scopes are only requested when the build explicitly
+  opts in via `EXPO_PUBLIC_GOOGLE_IMPORT_ENABLE_RESTRICTED_SCOPES=1` and the
+  scopes survive the allowlist guard. Builds without the opt-in request only
+  non-restricted scopes. The **Connect Google** card appears only in supported
+  countries and only when the Data Portability worker and scope guard are
+  configured; the Drive / Takeout route and local fallback remain available
+  everywhere.
 - No telemetry or third-party analytics are added.
 
 ## Tests
 
+- `__tests__/unit/googleDataPortabilityAvailability.test.ts`
 - `__tests__/unit/googleDriveImport.test.ts`
 - `__tests__/unit/googleImportGuideState.test.ts`
 - `__tests__/unit/googleMapsImport*.test.ts`
