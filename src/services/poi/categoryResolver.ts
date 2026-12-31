@@ -310,6 +310,18 @@ const CUISINE_KEYWORDS: Record<string, string> = {
 const normalizeCuisineText = (text: string): string =>
   text.toLowerCase().replace(/[_-]+/g, ' ').replace(/\s+/g, ' ').trim();
 
+function escapeRegex(value: string): string {
+  return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+/** Whole-token/phrase match so "pho" does not match "phone". */
+function containsWholePhrase(text: string, phrase: string): boolean {
+  if (!phrase) return false;
+  return new RegExp(`(^|[^\\p{L}\\p{N}])${escapeRegex(phrase)}(?=$|[^\\p{L}\\p{N}])`, 'u').test(
+    text,
+  );
+}
+
 /**
  * Extract every known cuisine mentioned in a piece of text (name, taxonomy
  * label, or OSM tag). Taxonomy labels are snake_case (`pizza_restaurant`),
@@ -321,7 +333,7 @@ export function extractCuisinesFromText(text: string): string[] {
 
   const cuisines = new Set<string>();
   for (const [keyword, cuisine] of Object.entries(CUISINE_KEYWORDS)) {
-    if (normalized.includes(normalizeCuisineText(keyword))) cuisines.add(cuisine);
+    if (containsWholePhrase(normalized, normalizeCuisineText(keyword))) cuisines.add(cuisine);
   }
   return Array.from(cuisines);
 }
@@ -394,6 +406,57 @@ const MODIFIER_WORDS = new Set([
   'food',
 ]);
 
+const CONNECTOR_WORDS = new Set(['and', 'or', '&', 'with']);
+
+function lookupWordCategories(word: string): PlaceCategory[] | null {
+  const exact = QUERY_TO_CATEGORIES[word];
+  if (exact) return exact;
+  if (word.endsWith('s')) return QUERY_TO_CATEGORIES[word.slice(0, -1)] ?? null;
+  return null;
+}
+
+function tokenIsCategoryOrCuisine(word: string): boolean {
+  return lookupWordCategories(word) !== null || CUISINE_KEYWORDS[word] !== undefined;
+}
+
+/** Multi-word category/cuisine keys; removed as a unit before token analysis. */
+const CATEGORY_PHRASES = Array.from(
+  new Set([...Object.keys(QUERY_TO_CATEGORIES), ...Object.keys(CUISINE_KEYWORDS)]),
+)
+  .filter((phrase) => /[\s_]/.test(phrase))
+  .map((phrase) => normalizeCuisineText(phrase))
+  .filter(Boolean)
+  .sort((a, b) => b.length - a.length);
+
+/**
+ * True when a multi-word query contains a content token that is neither a
+ * category/cuisine word nor a search modifier: a proper-name token such as
+ * "popup" in "popup bagels", "palace" in "pizza palace", or "h&h" in
+ * "h&h bagels". Those queries name a specific place, not a category.
+ */
+export function isNamedPlaceQuery(query: string): boolean {
+  const normalized = normalizeCuisineText(query);
+  const words = normalized.split(/\s+/).filter(Boolean);
+  if (words.length <= 1) return false;
+
+  let residual = normalized;
+  for (const phrase of CATEGORY_PHRASES) {
+    if (!residual.includes(phrase)) continue;
+    residual = residual.replace(
+      new RegExp(`(^|[^\\p{L}\\p{N}])${escapeRegex(phrase)}(?=$|[^\\p{L}\\p{N}])`, 'gu'),
+      ' ',
+    );
+  }
+
+  return residual
+    .split(/\s+/)
+    .filter(Boolean)
+    .some((word) => {
+      if (MODIFIER_WORDS.has(word) || CONNECTOR_WORDS.has(word)) return false;
+      return !tokenIsCategoryOrCuisine(word);
+    });
+}
+
 export function resolveSearchCategories(query: string): PlaceCategory[] | null {
   const normalized = query.trim().toLowerCase();
   if (!normalized) return null;
@@ -408,32 +471,24 @@ export function resolveSearchCategories(query: string): PlaceCategory[] | null {
     if (singular) return singular;
   }
 
-  // Try each word individually and collect unique categories
-  const words = normalized.split(/\s+/);
-  if (words.length > 1) {
-    const found = new Set<PlaceCategory>();
-    let matchedWordCount = 0;
-    // Count only content words (non-modifier) for the denominator
-    let contentWordCount = 0;
-    for (const word of words) {
-      const isModifier = MODIFIER_WORDS.has(word);
-      if (!isModifier) contentWordCount++;
-      const cats = QUERY_TO_CATEGORIES[word];
-      if (cats) {
-        cats.forEach((c) => found.add(c));
-        matchedWordCount++;
-      }
-    }
-    // Only treat as a category search if a significant portion of content
-    // words are category-related. Otherwise it's likely a proper name
-    // containing a common word (e.g. "Deer Park" is a place, not a park search).
-    const denom = Math.max(contentWordCount, 1);
-    if (found.size > 0 && matchedWordCount / denom >= 0.5) {
-      return [...found];
+  // A proper-name token means the query names a specific business/place even
+  // when it contains a category word ("popup bagels", "pizza palace").
+  if (isNamedPlaceQuery(normalized)) return null;
+
+  // From here every content word is category/cuisine or a modifier; collect
+  // both single-word and multi-word category phrases.
+  const found = new Set<PlaceCategory>();
+  for (const word of normalized.split(/\s+/)) {
+    const cats = lookupWordCategories(word);
+    if (cats) cats.forEach((category) => found.add(category));
+  }
+  for (const [phrase, cats] of Object.entries(QUERY_TO_CATEGORIES)) {
+    if (/[\s_]/.test(phrase) && containsWholePhrase(normalized, normalizeCuisineText(phrase))) {
+      cats.forEach((category) => found.add(category));
     }
   }
 
-  return null;
+  return found.size > 0 ? [...found] : null;
 }
 
 /**

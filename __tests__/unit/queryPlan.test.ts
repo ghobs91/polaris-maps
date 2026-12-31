@@ -14,9 +14,16 @@ describe('queryPlan', () => {
     });
 
     it('treats proper-name tokens as a place lookup', () => {
+      expect(createQueryPlan('popup bagels').intent).toBe('named-place');
       expect(createQueryPlan('h&h bagels').intent).toBe('named-place');
       expect(createQueryPlan('pizza palace').intent).toBe('named-place');
+      expect(createQueryPlan("joe's pizza").intent).toBe('named-place');
       expect(createQueryPlan('starbucks').intent).toBe('named-place');
+    });
+
+    it('still treats category phrases with connectors or modifiers as nearby', () => {
+      expect(createQueryPlan('coffee and food').intent).toBe('nearby');
+      expect(createQueryPlan('train station near me').intent).toBe('nearby');
     });
 
     it('allows distant framing for addresses and named places, not for nearby', () => {

@@ -5,7 +5,11 @@
  * cuisine hints, and the cleaned-up core query for text matching.
  */
 
-import { resolveSearchCategories, extractCuisineHint } from '../poi/categoryResolver';
+import {
+  resolveSearchCategories,
+  extractCuisineHint,
+  isNamedPlaceQuery,
+} from '../poi/categoryResolver';
 import type { PlaceCategory } from '../../models/poi';
 
 // ---------------------------------------------------------------------------
@@ -233,8 +237,11 @@ export function parseSearchQuery(query: string): ParsedSearchQuery {
   // 3. Resolve categories from the original query
   const categories = resolveSearchCategories(canonicalQuery);
 
-  // 4. Extract cuisine hint
-  const cuisineHint = extractCuisineHint(canonicalQuery);
+  // 4. Extract cuisine hint. A proper-name query like "Joe's Pizza" or
+  // "PopUp Bagels" is a name lookup, so its category word must not turn it
+  // into a cuisine filter. A recognized brand keeps its hint for ranking.
+  const cuisineHint =
+    brand || !isNamedPlaceQuery(canonicalQuery) ? extractCuisineHint(canonicalQuery) : null;
 
   // 5. Build core query by stripping modifiers
   let coreQuery = canonicalQuery.replace(STRIP_WORDS, '').replace(/\s+/g, ' ').trim();

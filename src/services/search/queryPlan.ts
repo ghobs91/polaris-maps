@@ -27,7 +27,11 @@
  */
 
 import { normalizeSearchText, isAddressQuery } from './queryParser';
-import { resolveSearchCategories } from '../poi/categoryResolver';
+import {
+  resolveSearchCategories,
+  extractCuisineHint,
+  isNamedPlaceQuery,
+} from '../poi/categoryResolver';
 import { HORIZON_POLICIES, type HorizonPolicy } from './searchHorizon';
 
 export type QueryIntent =
@@ -83,51 +87,17 @@ export interface QueryPlan {
   readonly horizon: HorizonPolicy;
 }
 
-/** Filler words that don't turn a category phrase into a place lookup. */
-const QUERY_MODIFIERS = new Set([
-  'near',
-  'nearby',
-  'me',
-  'my',
-  'here',
-  'around',
-  'open',
-  'now',
-  'late',
-  'best',
-  'top',
-  'rated',
-  'good',
-  'popular',
-  'cheap',
-  'closest',
-  'nearest',
-  'the',
-  'a',
-  'an',
-  'in',
-  'at',
-  'on',
-  'to',
-  'for',
-  'find',
-  'search',
-  'show',
-]);
-
 /**
- * True when the query is only a category phrase ("bagels", "coffee near me"),
- * i.e. the answer is expected around the user. A proper-name token ("h&h
- * bagels", "pizza palace") makes it a place lookup, which may frame a distant
- * match — Google pans to "H&H Bagels", but not to "bagels".
+ * True when the query is only a category/cuisine phrase ("bagels", "coffee
+ * near me"), i.e. the answer is expected around the user. A proper-name token
+ * ("popup bagels", "h&h bagels", "pizza palace") makes it a place lookup,
+ * which may frame a distant match — Google pans to "H&H Bagels", but not to
+ * "bagels".
  */
 function isGenericNearbyQuery(query: string): boolean {
-  const words = normalizeSearchText(query)
-    .toLowerCase()
-    .split(/\s+/)
-    .filter((word) => word.length >= 2 && !QUERY_MODIFIERS.has(word));
-  if (words.length === 0) return false;
-  return words.every((word) => resolveSearchCategories(word) !== null);
+  const normalized = normalizeSearchText(query).toLowerCase();
+  if (!normalized || isNamedPlaceQuery(normalized)) return false;
+  return resolveSearchCategories(normalized) !== null || extractCuisineHint(normalized) !== null;
 }
 
 /**

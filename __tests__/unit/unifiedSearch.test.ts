@@ -216,6 +216,34 @@ describe('unifiedSearch', () => {
     expect(results.some((r) => r.name === 'Java House')).toBe(true);
   });
 
+  it('does not fan a business name containing a category word into category search', async () => {
+    (poiService.searchPlacesFts as jest.Mock).mockResolvedValue([
+      makePlace({ name: 'PopUp Bagels', uuid: 'p-popup-bagels' }),
+    ]);
+    (categorySearchService.searchByCategory as jest.Mock).mockResolvedValue({
+      categories: ['deli', 'bakery'],
+      pois: [
+        {
+          id: 501,
+          lat: 40.749,
+          lng: -73.984,
+          name: 'Cherrywood Deli',
+          type: 'amenity',
+          subtype: 'fast_food',
+          tags: { name: 'Cherrywood Deli', shop: 'deli' },
+        },
+      ],
+      localPrimary: true,
+    });
+
+    const results = await unifiedSearch('popup bagels', defaultOpts);
+    const names = results.map((r) => r.name);
+
+    expect(categorySearchService.searchByCategory).not.toHaveBeenCalled();
+    expect(names).toContain('PopUp Bagels');
+    expect(names).not.toContain('Cherrywood Deli');
+  });
+
   it('includes Photon POI results', async () => {
     (photonGeocoder.searchPhoton as jest.Mock).mockResolvedValue([
       makePhotonResult('Café Roma', true),

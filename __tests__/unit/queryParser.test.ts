@@ -125,6 +125,29 @@ describe('parseSearchQuery', () => {
     expect(result.brand).toBeNull();
   });
 
+  it('treats business names containing a category word as name searches', () => {
+    for (const query of [
+      'popup bagels',
+      'h&h bagels',
+      'pizza palace',
+      "joe's pizza",
+      'coffee grind',
+      'chase bank',
+    ]) {
+      const result = parseSearchQuery(query);
+      expect(result.categories).toBeNull();
+      expect(result.cuisineHint).toBeNull();
+      expect(result.isNameSearch).toBe(true);
+    }
+  });
+
+  it('keeps a brand cuisine hint while treating the brand as a name search', () => {
+    const result = parseSearchQuery('pizza hut');
+    expect(result.brand).toBe('Pizza Hut');
+    expect(result.categories).toBeNull();
+    expect(result.cuisineHint).toBe('pizza');
+  });
+
   it('does not match a brand key inside a longer word', () => {
     // "mobil" must not match "mobile", "ups" must not match "upscale".
     expect(parseSearchQuery('mobile phone repair').brand).toBeNull();

@@ -118,6 +118,25 @@ describe('resolveSearchCategories', () => {
     expect(result).toContain('cafe');
     expect(result).toContain('restaurant');
   });
+
+  it('does not treat specific business names as category searches', () => {
+    // A business name can contain the thing it sells ("PopUp Bagels",
+    // "Pizza Palace", "Joe's Pizza"). The proper-name token makes it a name
+    // lookup, not a browse for every deli/bakery or restaurant in the area.
+    expect(resolveSearchCategories('popup bagels')).toBeNull();
+    expect(resolveSearchCategories('h&h bagels')).toBeNull();
+    expect(resolveSearchCategories('pizza palace')).toBeNull();
+    expect(resolveSearchCategories("joe's pizza")).toBeNull();
+    expect(resolveSearchCategories('coffee grind')).toBeNull();
+    expect(resolveSearchCategories('chase bank')).toBeNull();
+    expect(resolveSearchCategories('sushi palace')).toBeNull();
+  });
+
+  it('still resolves category phrases with modifiers and connectors', () => {
+    expect(resolveSearchCategories('pizza near me')).toContain('restaurant');
+    expect(resolveSearchCategories('train station near me')).toContain('train_station');
+    expect(resolveSearchCategories('coffee and food')).toContain('cafe');
+  });
 });
 
 // ---------------------------------------------------------------------------
@@ -206,5 +225,12 @@ describe('extractCuisineHint', () => {
 
   it('extracts cuisine from "middle eastern food"', () => {
     expect(extractCuisineHint('middle eastern food')).toBe('middle_eastern');
+  });
+
+  it('matches cuisine words only as whole words', () => {
+    // "pho" must not match "phone".
+    expect(extractCuisineHint('phone')).toBeNull();
+    expect(extractCuisineHint('phone repair')).toBeNull();
+    expect(extractCuisineHint('pho')).toBe('vietnamese');
   });
 });
