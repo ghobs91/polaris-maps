@@ -142,17 +142,46 @@ export const REGIONAL_ORTHOPHOTO_SOURCES: RegionalOrthophotoSource[] = [
     minzoom: 10,
   },
   {
+    id: 'ortho-at-wien',
+    label: 'Austria (Vienna) — Stadt Wien Orthofoto 2024 (15 cm)',
+    tiles: ['https://mapsneu.wien.gv.at/wmts/lb2024/farbe/google3857/{z}/{y}/{x}.jpeg'],
+    tileSize: 256,
+    maxzoom: 21,
+    resolutionM: 0.15,
+    acquiredAt: '2024-06-01',
+    attribution: '© Stadt Wien (MA 41)',
+    bounds: [16.17, 48.1, 16.58, 48.33],
+    minzoom: 6,
+  },
+  {
+    id: 'ortho-at-tirol',
+    label: 'Austria (Tirol) — Land Tirol Orthofoto aktuell (15 cm)',
+    tiles: [
+      'https://gis.tirol.gv.at/arcgis/services/Service_Public/orthofoto/MapServer/WMSServer' +
+        '?SERVICE=WMS&VERSION=1.1.1&REQUEST=GetMap&LAYERS=Aktuell_RGB&STYLES=' +
+        '&SRS=EPSG:3857&BBOX={bbox-epsg-3857}&WIDTH=256&HEIGHT=256&FORMAT=image/jpeg',
+    ],
+    tileSize: 256,
+    maxzoom: 20,
+    resolutionM: 0.15,
+    acquiredAt: '2023-06-01',
+    attribution: '© Land Tirol',
+    bounds: [10.45, 46.65, 12.96, 47.81],
+    minzoom: 10,
+  },
+  {
     id: 'ortho-es',
-    label: 'Spain — IGN PNOA (25–50 cm)',
+    label: 'Spain — IGN PNOA Máxima Actualidad (15–50 cm)',
     tiles: [
       'https://www.ign.es/wmts/pnoa-ma?SERVICE=WMTS&REQUEST=GetTile&VERSION=1.0.0' +
         '&LAYER=OI.OrthoimageCoverage&STYLE=default&TILEMATRIXSET=GoogleMapsCompatible' +
         '&TILEMATRIX={z}&TILEROW={y}&TILECOL={x}&FORMAT=image/jpeg',
     ],
     tileSize: 256,
-    maxzoom: 19,
-    resolutionM: 0.25,
-    acquiredAt: '2024-06-01',
+    maxzoom: 20,
+    // PNOA Máxima Actualidad: 15 cm in recently flown areas, 25–50 cm elsewhere.
+    resolutionM: 0.15,
+    acquiredAt: '2025-06-01',
     attribution: '© IGN/CNIG — PNOA',
     bounds: [-9.5, 35.9, 4.5, 43.9],
     // IGN PNOA serves the Iberian peninsula, so its rectangular bounds include
@@ -163,19 +192,102 @@ export const REGIONAL_ORTHOPHOTO_SOURCES: RegionalOrthophotoSource[] = [
     transparentBlank: true,
   },
   {
-    id: 'ortho-pt',
-    label: 'Portugal — DGT OrtoSat (30 cm)',
+    id: 'ortho-es-ct',
+    label: 'Spain (Catalunya) — ICGC current orthophoto (25 cm)',
+    // The atlas's 15 cm LiDAR-derived product is not exposed as a tile layer;
+    // this WMS serves ICGC's current 25 cm orthophoto (2025).
     tiles: [
-      'https://ogcapi.dgterritorio.gov.pt/collections/ortos-rgb/map?f=png' +
-        '&bbox={bbox-epsg-3857}&bbox-crs=http://www.opengis.net/def/crs/EPSG/0/3857' +
-        '&width=256&height=256',
+      'https://geoserveis.icgc.cat/servei/catalunya/orto-territorial-15/wms' +
+        '?SERVICE=WMS&VERSION=1.3.0&REQUEST=GetMap&LAYERS=ortofoto_color_vigent' +
+        '&STYLES=&CRS=EPSG:3857&BBOX={bbox-epsg-3857}&WIDTH=256&HEIGHT=256' +
+        '&FORMAT=image/png&TRANSPARENT=TRUE',
     ],
     tileSize: 256,
     maxzoom: 19,
-    resolutionM: 0.3,
+    resolutionM: 0.25,
+    acquiredAt: '2025-06-01',
+    attribution: '© Institut Cartogràfic i Geològic de Catalunya (ICGC)',
+    bounds: [0.108624, 40.47771, 3.378579, 42.90014],
+    // Real imagery at z8; fully transparent outside Catalunya (verified at
+    // Madrid), so it falls through to PNOA at the border.
+    minzoom: 8,
+  },
+  {
+    id: 'ortho-es-vc',
+    label: 'Spain (Comunitat Valenciana) — ICV orthophoto 2024–25 (25 cm)',
+    tiles: [
+      'https://terramapas.icv.gva.es/mapabase_ortofoto/wmts?SERVICE=WMTS' +
+        '&REQUEST=GetTile&VERSION=1.0.0&LAYER=01_8bits_01_RGB_05_PNG' +
+        '&STYLE=default&TILEMATRIXSET=GMEPSG3857&TILEMATRIX={z}&TILEROW={y}' +
+        '&TILECOL={x}&FORMAT=image/png',
+    ],
+    tileSize: 256,
+    maxzoom: 20,
+    resolutionM: 0.25,
+    acquiredAt: '2025-06-01',
+    attribution: '© Institut Cartogràfic Valencià (CC BY 4.0)',
+    bounds: [-1.6, 37.8, 0.9, 40.8],
+    // Palette PNG with alpha; outside the Comunitat the WMTS returns a
+    // transparent tile (verified from Milan), so it falls through to PNOA.
+    minzoom: 8,
+  },
+  {
+    id: 'ortho-es-nc',
+    label: 'Spain (Navarra) — IDENA PNOA 2026 (20 cm)',
+    tiles: [
+      'https://idena.navarra.es/ogc/wms?SERVICE=WMS&VERSION=1.3.0&REQUEST=GetMap' +
+        '&LAYERS=ortofoto_maxima_actualidad&STYLES=&CRS=EPSG:3857' +
+        '&BBOX={bbox-epsg-3857}&WIDTH=256&HEIGHT=256&FORMAT=image/jpeg',
+    ],
+    tileSize: 256,
+    maxzoom: 20,
+    resolutionM: 0.2,
+    acquiredAt: '2026-06-01',
+    attribution: '© Gobierno de Navarra / IDENA (CC BY 4.0)',
+    bounds: [-2.15, 41.9, -0.65, 43.35],
+    // The WMS returns transparent PNGs outside Navarra; use the transparent
+    // rewrite so it falls through to PNOA.
+    transparentBlank: true,
+    minzoom: 10,
+  },
+  {
+    id: 'ortho-pt',
+    label: 'Portugal — DGT Ortofotos 2025 (25 cm)',
+    // The 2025 OGC API collection currently answers 500; the official WMS
+    // serves the same 25 cm mainland mosaic.
+    tiles: [
+      'https://geo.dgterritorio.gov.pt/wms/ortos2025?SERVICE=WMS&VERSION=1.3.0' +
+        '&REQUEST=GetMap&LAYERS=Ortos2025-RGB&STYLES=&CRS=EPSG:3857' +
+        '&BBOX={bbox-epsg-3857}&WIDTH=256&HEIGHT=256&FORMAT=image/png&TRANSPARENT=TRUE',
+    ],
+    tileSize: 256,
+    maxzoom: 19,
+    resolutionM: 0.25,
+    acquiredAt: '2025-06-01',
+    attribution: '© DGT (CC BY 4.0)',
+    bounds: [-9.69, 36.9, -6.09, 42.2],
+    // The WMS returns transparent PNGs outside the mainland (verified on an
+    // Atlantic tile).
+    minzoom: 5,
+  },
+  {
+    id: 'ortho-pt-madeira',
+    label: 'Portugal (Madeira) — DROTE orthophoto 2023 (10 cm)',
+    tiles: [
+      'https://irig-sig.madeira.gov.pt/ows/pg/qwc_config/DIR_orto_mosaico' +
+        '?SERVICE=WMS&VERSION=1.3.0&REQUEST=GetMap&LAYERS=Ortos&STYLES=' +
+        '&CRS=EPSG:3857&BBOX={bbox-epsg-3857}&WIDTH=256&HEIGHT=256&FORMAT=image/jpeg',
+    ],
+    tileSize: 256,
+    maxzoom: 20,
+    resolutionM: 0.1,
     acquiredAt: '2023-06-01',
-    attribution: '© DGT',
-    bounds: [-10.19, 36.76, -5.71, 42.28],
+    attribution: '© DROTE, Governo Regional da Madeira',
+    bounds: [-17.281, 32.395, -16.274, 33.129],
+    // Madeira, Porto Santo and Desertas are covered; open ocean comes back
+    // transparent, and low zoom tiles are tiny.
+    transparentBlank: true,
+    minzoom: 9,
   },
   {
     id: 'ortho-be',
@@ -362,6 +474,159 @@ export const REGIONAL_ORTHOPHOTO_SOURCES: RegionalOrthophotoSource[] = [
     transparentBlank: true,
   },
   {
+    id: 'ortho-de-bb',
+    label: 'Germany (Brandenburg) — LGB BB-BE DOP20c (20 cm)',
+    tiles: [
+      'https://isk.geobasis-bb.de/mapproxy/dop20c/service/wms?service=WMS&version=1.3.0' +
+        '&request=GetMap&layers=bebb_dop20c&styles=&crs=EPSG:3857&bbox={bbox-epsg-3857}' +
+        '&width=256&height=256&format=image/jpeg',
+    ],
+    tileSize: 256,
+    maxzoom: 19,
+    resolutionM: 0.2,
+    acquiredAt: '2025-06-01',
+    attribution: '© GeoBasis-DE/LGB (BB-BE DOP20c), dl-de/by-2-0',
+    bounds: [11.26, 51.35, 15.04, 53.56],
+    minzoom: 7,
+    transparentBlank: true,
+  },
+  {
+    id: 'ortho-de-be',
+    label: 'Germany (Berlin) — Geoportal Berlin TrueDOP 2026 (20 cm)',
+    tiles: [
+      'https://gdi.berlin.de/services/wms/truedop_2026?service=WMS&version=1.3.0' +
+        '&request=GetMap&layers=truedop_2026&styles=&crs=EPSG:3857&bbox={bbox-epsg-3857}' +
+        '&width=256&height=256&format=image/jpeg',
+    ],
+    tileSize: 256,
+    maxzoom: 19,
+    resolutionM: 0.2,
+    acquiredAt: '2026-06-01',
+    attribution: '© Geoportal Berlin / DOP20RGBI',
+    bounds: [13.08, 52.33, 13.77, 52.68],
+    minzoom: 9,
+    transparentBlank: true,
+  },
+  {
+    id: 'ortho-de-he',
+    label: 'Germany (Hesse) — HVBG DOP20 RGB (20 cm)',
+    tiles: [
+      'https://www.gds-srv.hessen.de/cgi-bin/lika-services/ogc-free-images.ows' +
+        '?service=WMS&version=1.3.0&request=GetMap&layers=he_dop20_rgb&styles=default' +
+        '&crs=EPSG:3857&bbox={bbox-epsg-3857}&width=256&height=256&format=image/jpeg',
+    ],
+    tileSize: 256,
+    maxzoom: 19,
+    resolutionM: 0.2,
+    acquiredAt: '2024-06-01',
+    attribution: '© HVBG (Hessen DOP20)',
+    bounds: [7.77, 49.39, 10.24, 51.66],
+    minzoom: 16,
+    transparentBlank: true,
+  },
+  {
+    id: 'ortho-de-mv',
+    label: 'Germany (Mecklenburg-Vorpommern) — LAiV DOP20 (20 cm)',
+    tiles: [
+      'https://www.geodaten-mv.de/dienste/adv_dop?service=WMS&version=1.3.0' +
+        '&request=GetMap&layers=mv_dop&styles=&crs=EPSG:3857&bbox={bbox-epsg-3857}' +
+        '&width=256&height=256&format=image/jpeg',
+    ],
+    tileSize: 256,
+    maxzoom: 19,
+    resolutionM: 0.2,
+    acquiredAt: '2024-06-01',
+    attribution: '© LAiV M-V (MV DOP20), CC BY 4.0',
+    bounds: [10.59, 53.11, 14.41, 54.69],
+    minzoom: 11,
+    transparentBlank: true,
+  },
+  {
+    id: 'ortho-de-ni',
+    label: 'Germany (Lower Saxony) — LGLN DOP20 (20 cm)',
+    tiles: [
+      'https://opendata.lgln.niedersachsen.de/doorman/noauth/dop_wms?service=WMS&version=1.3.0' +
+        '&request=GetMap&layers=ni_dop20&styles=&crs=EPSG:3857&bbox={bbox-epsg-3857}' +
+        '&width=256&height=256&format=image/jpeg',
+    ],
+    tileSize: 256,
+    maxzoom: 19,
+    resolutionM: 0.2,
+    acquiredAt: '2024-06-01',
+    attribution: '© LGLN (Niedersachsen DOP20)',
+    bounds: [6.65, 51.29, 11.6, 53.9],
+    minzoom: 6,
+    transparentBlank: true,
+  },
+  {
+    id: 'ortho-de-rp',
+    label: 'Germany (Rhineland-Palatinate) — LVermGeo RP DOP20 (20 cm)',
+    tiles: [
+      'https://geo4.service24.rlp.de/wms/rp_dop20.fcgi?service=WMS&version=1.3.0' +
+        '&request=GetMap&layers=rp_dop20&styles=&crs=EPSG:3857&bbox={bbox-epsg-3857}' +
+        '&width=256&height=256&format=image/jpeg',
+    ],
+    tileSize: 256,
+    maxzoom: 19,
+    resolutionM: 0.2,
+    acquiredAt: '2024-06-01',
+    attribution: '© LVermGeo RP (DOP20), dl-de/by-2-0',
+    bounds: [6.11, 48.97, 8.51, 50.95],
+    minzoom: 7,
+    transparentBlank: true,
+  },
+  {
+    id: 'ortho-de-sl',
+    label: 'Germany (Saarland) — LVGL TrueDOP20 (20 cm)',
+    tiles: [
+      'https://geoportal.saarland.de/freewms/truedop?service=WMS&version=1.3.0' +
+        '&request=GetMap&layers=sl_dop20_rgb&styles=&crs=EPSG:3857&bbox={bbox-epsg-3857}' +
+        '&width=256&height=256&format=image/jpeg',
+    ],
+    tileSize: 256,
+    maxzoom: 19,
+    resolutionM: 0.2,
+    acquiredAt: '2020-06-01',
+    attribution: '© LVGL Saarland (DOP20), dl-de/by-2-0',
+    bounds: [6.35, 49.11, 7.42, 49.65],
+    minzoom: 9,
+    transparentBlank: true,
+  },
+  {
+    id: 'ortho-de-sh',
+    label: 'Germany (Schleswig-Holstein) — LVermGeo SH DOP20 (20 cm)',
+    tiles: [
+      'https://dienste.gdi-sh.de/WMS_SH_DOP20col_OpenGBD?service=WMS&version=1.3.0' +
+        '&request=GetMap&layers=sh_dop20_rgb&styles=&crs=EPSG:3857&bbox={bbox-epsg-3857}' +
+        '&width=256&height=256&format=image/jpeg',
+    ],
+    tileSize: 256,
+    maxzoom: 19,
+    resolutionM: 0.2,
+    acquiredAt: '2025-06-01',
+    attribution: '© GeoBasis-DE/LVermGeo SH/CC BY 4.0',
+    bounds: [7.83, 53.33, 11.35, 55.15],
+    minzoom: 7,
+    transparentBlank: true,
+  },
+  {
+    id: 'ortho-de-hh',
+    label: 'Germany (Hamburg) — LGV DOP Zeitreihe unbelaubt (20 cm)',
+    tiles: [
+      'https://geodienste.hamburg.de/wms_dop_zeitreihe_unbelaubt?service=WMS&version=1.3.0' +
+        '&request=GetMap&layers=dop_zeitreihe_unbelaubt&styles=&crs=EPSG:3857' +
+        '&bbox={bbox-epsg-3857}&width=256&height=256&format=image/jpeg',
+    ],
+    tileSize: 256,
+    maxzoom: 19,
+    resolutionM: 0.2,
+    acquiredAt: '2024-06-01',
+    attribution: '© Freie und Hansestadt Hamburg, LGV',
+    bounds: [9.7, 53.38, 10.36, 53.76],
+    minzoom: 10,
+    transparentBlank: true,
+  },
+  {
     id: 'ortho-fi',
     label: 'Finland — MML ortokuva (orthophoto)',
     tiles: [
@@ -472,6 +737,43 @@ export const REGIONAL_ORTHOPHOTO_SOURCES: RegionalOrthophotoSource[] = [
     minzoom: 15,
   },
   {
+    id: 'ortho-it-bz',
+    label: 'Italy (South Tyrol) — Aerial 2023 orthophoto (20 cm)',
+    tiles: [
+      'https://geoservices.buergernetz.bz.it/mapproxy/service?SERVICE=WMTS' +
+        '&REQUEST=GetTile&VERSION=1.0.0&LAYER=p_bz-Orthoimagery:Aerial-2023-RGB' +
+        '&STYLE=default&TILEMATRIXSET=EPSG_3857&TILEMATRIX={z}&TILEROW={y}' +
+        '&TILECOL={x}&FORMAT=image/png',
+    ],
+    tileSize: 256,
+    maxzoom: 20,
+    resolutionM: 0.2,
+    acquiredAt: '2023-06-01',
+    attribution: '© Autonome Provinz Bozen – Südtirol, Abteilung Kartographie',
+    bounds: [10.35, 46.18, 12.52, 47.14],
+    minzoom: 8,
+  },
+  {
+    id: 'ortho-it-er',
+    label: 'Italy (Emilia-Romagna) — RER2022 pilot orthophoto (20 cm)',
+    // RER2022 is a pilot: imagery is available in seven surveyed areas
+    // (around Imola/Faenza and parts of the Apennine ridge), not the whole
+    // region. Outside those areas the WMS returns transparency.
+    tiles: [
+      'https://servizigis.regione.emilia-romagna.it/wms/rer2022_rgb' +
+        '?SERVICE=WMS&VERSION=1.3.0&REQUEST=GetMap&LAYERS=RER2022_RGB&STYLES=' +
+        '&CRS=EPSG:3857&BBOX={bbox-epsg-3857}&WIDTH=256&HEIGHT=256&FORMAT=image/jpeg',
+    ],
+    tileSize: 256,
+    maxzoom: 20,
+    resolutionM: 0.2,
+    acquiredAt: '2022-06-01',
+    attribution: '© Regione Emilia-Romagna (CC BY 4.0)',
+    bounds: [10.32, 43.73, 12.54, 44.94],
+    transparentBlank: true,
+    minzoom: 13,
+  },
+  {
     id: 'ortho-mt',
     label: 'Malta — ERAPortal orthophoto 2012 (licence unverified)',
     tiles: [
@@ -550,6 +852,73 @@ export const REGIONAL_ORTHOPHOTO_SOURCES: RegionalOrthophotoSource[] = [
     // Standard access works keyless but is rate-limited; a free Developer key
     // (or the 90-day dynamic key) can be supplied to raise limits.
     auth: [{ name: 'api', envVar: 'EXPO_PUBLIC_LINZ_API_KEY' }],
+  },
+  // ── Oceania ──────────────────────────────────────────────────────────
+  {
+    id: 'ortho-au-qld',
+    label: 'Australia (Queensland) — State Program public basemap',
+    tiles: [
+      'https://spatial-img.information.qld.gov.au/arcgis/rest/services/Basemaps' +
+        '/LatestStateProgram_AllUsers/ImageServer/tile/{z}/{y}/{x}',
+    ],
+    tileSize: 256,
+    maxzoom: 20,
+    resolutionM: 0.15,
+    acquiredAt: '2023-06-01',
+    attribution: '© State of Queensland (DNRM), © Planet Labs',
+    bounds: [137.8, -29.5, 153.8, -9.0],
+    // The cached basemap starts at z0, but keep continental-scale requests out
+    // of the ArcGIS tile cache; z8 is the first level verified to return the
+    // public mosaic.
+    minzoom: 8,
+    // Note: dataset metadata lists CC BY-NC 4.0, not the CC BY 4.0 in the atlas.
+  },
+  {
+    id: 'ortho-au-nsw',
+    label: 'Australia (NSW) — Six Maps imagery (town 10 cm / standard 50 cm)',
+    tiles: [
+      'https://maps.six.nsw.gov.au/arcgis/rest/services/public/NSW_Imagery' +
+        '/MapServer/tile/{z}/{y}/{x}',
+    ],
+    tileSize: 256,
+    maxzoom: 20,
+    resolutionM: 0.1,
+    acquiredAt: '2021-01-22',
+    attribution: '© Spatial Services, NSW Department of Customer Service',
+    bounds: [141.0, -37.5, 159.3, -28.15],
+    // Out-of-state tiles are transparent or 404; z21 only works in Sydney
+    // metro (Dubbo returns 404), so cap at z20 for consistent coverage.
+    minzoom: 5,
+  },
+  // ── Asia ─────────────────────────────────────────────────────────────
+  {
+    id: 'ortho-jp',
+    label: 'Japan — GSI seamless aerial photograph (全国最新写真)',
+    tiles: ['https://cyberjapandata.gsi.go.jp/xyz/seamlessphoto/{z}/{x}/{y}.jpg'],
+    tileSize: 256,
+    maxzoom: 18,
+    resolutionM: 0.5,
+    acquiredAt: '2023-06-01',
+    attribution: '© Geospatial Information Authority of Japan (GSI)',
+    bounds: [122.93, 20.42, 153.99, 45.55],
+    // GSI's nearest-neighbour pyramid starts at z2; below z5 a single tile spans
+    // most of the country and the opaque JPEG hides the global base around it.
+    minzoom: 5,
+  },
+  {
+    id: 'ortho-hk',
+    label: 'Hong Kong — LandsD DOP5000 digital orthophoto (20 cm)',
+    tiles: ['https://mapapi.geodata.gov.hk/gs/api/v1.0.0/xyz/imagery/WGS84/{z}/{x}/{y}.png'],
+    tileSize: 256,
+    maxzoom: 20,
+    resolutionM: 0.2,
+    acquiredAt: '2023-06-01',
+    attribution: '© The Government of the Hong Kong SAR (Lands Department)',
+    bounds: [113.8, 22.1, 114.5, 22.6],
+    // Below z10 the service answers with a coarse global satellite mosaic
+    // rather than DOP5000; out-of-coverage tiles above z10 return 204 (no
+    // image), so the layer falls through to the global base cleanly.
+    minzoom: 10,
   },
   // ── Middle East ──────────────────────────────────────────────────────
   // Open high-resolution coverage here is sparse: most national geoportals are

@@ -52,8 +52,40 @@ describe('selectViewportRegionalSources', () => {
     expect(ids.indexOf('ortho-it')).toBeLessThan(ids.indexOf('ortho-it-lazio'));
   });
 
+  it('stacks the Berlin true-ortho above Brandenburg and gates Hesse at its native zoom', () => {
+    const berlin: BBox = [13.3, 52.45, 13.5, 52.55];
+    const berlinIds = viewportRegionalSourceIds(berlin, 14);
+    expect(berlinIds).toContain('ortho-de-bb');
+    expect(berlinIds).toContain('ortho-de-be');
+    expect(berlinIds.indexOf('ortho-de-bb')).toBeLessThan(berlinIds.indexOf('ortho-de-be'));
+
+    const hesse: BBox = [8.62, 50.08, 8.74, 50.14];
+    expect(
+      JSON.parse(buildViewportSatelliteStyle(hesse, 14)).sources['ortho-de-he'],
+    ).toBeUndefined();
+    const detail = JSON.parse(buildViewportSatelliteStyle(hesse, 16));
+    expect(detail.sources['ortho-de-he']).toBeDefined();
+    expect(detail.sources['ortho-de-he'].tiles[0]).toContain('format=image/png');
+    expect(detail.sources['ortho-de-he'].tiles[0]).toContain('TRANSPARENT=TRUE');
+  });
+
+  it('mounts the new regional orthophoto sources in their viewports', () => {
+    const expectProvider = (bbox: BBox, zoom: number, id: string) => {
+      expect(viewportRegionalSourceIds(bbox, zoom)).toContain(id);
+    };
+    expectProvider([16.35, 48.19, 16.4, 48.22], 14, 'ortho-at-wien');
+    expectProvider([11.38, 47.25, 11.43, 47.28], 14, 'ortho-at-tirol');
+    expectProvider([-0.41, 39.44, -0.33, 39.5], 14, 'ortho-es-vc');
+    expectProvider([-1.68, 42.79, -1.6, 42.84], 14, 'ortho-es-nc');
+    expectProvider([11.32, 46.47, 11.39, 46.52], 14, 'ortho-it-bz');
+    expectProvider([11.68, 44.32, 11.75, 44.38], 14, 'ortho-it-er');
+    expectProvider([152.99, -27.5, 153.06, -27.44], 14, 'ortho-au-qld');
+    expectProvider([151.18, -33.9, 151.24, -33.84], 14, 'ortho-au-nsw');
+    expectProvider([-17.0, 32.6, -16.85, 32.7], 12, 'ortho-pt-madeira');
+  });
+
   it('only promotes fall-through providers above their overlaps', () => {
-    // Spain (0.25 m) is finer than Portugal (0.3 m), but only Spain falls
+    // Spain (0.15 m) is finer than Portugal (0.25 m), but only Spain falls
     // through, so Spain draws on top of Portugal; an opaque provider is never
     // promoted above a neighbour it would mask.
     const ids = selectViewportRegionalSources([-8.7, 41.0, -8.5, 41.2], 14).map((s) => s.id);
