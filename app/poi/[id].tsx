@@ -25,7 +25,8 @@ import { getPendingEdits } from '../../src/services/poi/editService';
 import { attestPOI } from '../../src/services/poi/attestationService';
 import { getImageryNearby } from '../../src/services/imagery/browseService';
 import { ReviewCard } from '../../src/components/poi/ReviewCard';
-import { RatingWidget } from '../../src/components/poi/RatingWidget';
+import { ExternalRatingsSection } from '../../src/components/map/ExternalRatingsSection';
+import { HiddenRatingsBrowserHost } from '../../src/components/map/HiddenRatingsBrowserHost';
 import { Button, LoadingSpinner, ErrorBoundary, Modal } from '../../src/components/common';
 import { MatchScoreBadge } from '../../src/components/match/MatchScoreBadge';
 import { MatchBreakdown } from '../../src/components/match/MatchBreakdown';
@@ -37,7 +38,7 @@ import { SaveToListSheet } from '../../src/components/places';
 import { spacing, typography, borderRadius } from '../../src/constants/theme';
 import { useTheme } from '../../src/contexts/ThemeContext';
 import { useThemedStyles, type Theme } from '../../src/hooks/useThemedStyles';
-import { placeToOsmTags } from '../../src/utils/placeToOsmPoi';
+import { placeToOsmPoi, placeToOsmTags } from '../../src/utils/placeToOsmPoi';
 import {
   markPlaceHandled,
   placeSeedKey,
@@ -144,6 +145,12 @@ export default function POIDetailScreen() {
   const matchAttributes = React.useMemo(
     () => (selectedPlace ? getCachedPlaceMatchAttributes(selectedPlace.uuid) : null),
     [selectedPlace?.uuid],
+  );
+  // The Reviews section takes the rendered OsmPoi shape so it shares the
+  // three-source aggregate (Mangrove + TripAdvisor + Yelp) with the map card.
+  const detailOsmPoi = React.useMemo(
+    () => (selectedPlace ? placeToOsmPoi(selectedPlace) : null),
+    [selectedPlace],
   );
   const match = usePlaceMatch(matchAttributes);
   const setDomainVibe = useMatchPreferenceStore((state) => state.setDomainVibe);
@@ -338,6 +345,11 @@ export default function POIDetailScreen() {
     router.replace('/(tabs)');
   }, [selectedPlace, setPendingDirectionsTarget, router]);
 
+  const openReviews = useCallback(() => {
+    if (!selectedPlace) return;
+    router.push({ pathname: '/poi/reviews', params: reviewRouteParams(selectedPlace) });
+  }, [router, selectedPlace]);
+
   // Defined before the loading/empty early return so the hook order is stable
   // across renders (an extra hook after the return would violate the rules of
   // hooks and crash the screen).
@@ -396,6 +408,9 @@ export default function POIDetailScreen() {
 
   return (
     <ErrorBoundary>
+      {/* The hidden ratings browser lives outside the ScrollView so the provider
+          page load never blocks scrolling. */}
+      <HiddenRatingsBrowserHost />
       <ScrollView style={styles.container} contentContainerStyle={styles.content}>
         <Text style={styles.name}>{selectedPlace.name}</Text>
         {selectedPlace.brandName && selectedPlace.brandName !== selectedPlace.name && (
@@ -403,12 +418,18 @@ export default function POIDetailScreen() {
         )}
         <Text style={styles.category}>{categoryLabel}</Text>
 
-        <View style={styles.ratingRow}>
-          <RatingWidget value={Math.round(selectedPlace.avgRating ?? 0)} readonly size={24} />
-          <Text style={styles.ratingLabel}>
-            {selectedPlace.avgRating?.toFixed(1) ?? '—'} ({selectedPlace.reviewCount})
-          </Text>
-        </View>
+        {/* Reviews: count-weighted aggregate of Mangrove, TripAdvisor and Yelp.
+            Mangrove's pill opens the in-app review list; TripAdvisor and Yelp
+            pills open their public listings. */}
+        {detailOsmPoi ? (
+          <ExternalRatingsSection
+            poi={detailOsmPoi}
+            website={selectedPlace.website}
+            onWriteReview={openReviews}
+            onOpenMangrove={openReviews}
+            style={styles.reviewsSection}
+          />
+        ) : null}
 
         {match.hasScore && match.result ? (
           <View style={styles.matchRow}>
@@ -623,13 +644,7 @@ export default function POIDetailScreen() {
               variant="primary"
             />
           )}
-          <Button
-            title="Write Review"
-            onPress={() =>
-              router.push({ pathname: '/poi/reviews', params: reviewRouteParams(selectedPlace) })
-            }
-            variant="primary"
-          />
+          <Button title="Write Review" onPress={openReviews} variant="primary" />
           <Button
             title="Suggest Edit"
             onPress={() =>
@@ -744,15 +759,8 @@ export default function POIDetailScreen() {
         {selectedPlaceReviews.length > 0 && (
           <View style={styles.section}>
             <View style={styles.sectionHeader}>
-              <Text style={styles.sectionTitle}>Reviews</Text>
-              <Pressable
-                onPress={() =>
-                  router.push({
-                    pathname: '/poi/reviews',
-                    params: reviewRouteParams(selectedPlace),
-                  })
-                }
-              >
+              <Text style={styles.sectionTitle}>Mangrove Reviews</Text>
+              <Pressable onPress={openReviews}>
                 <Text style={styles.link}>See all</Text>
               </Pressable>
             </View>
@@ -770,6 +778,7 @@ const createStyles = ({ colors }: Theme) =>
   StyleSheet.create({
     container: { flex: 1, backgroundColor: colors.background },
     content: { padding: spacing.lg },
+    reviewsSection: { marginHorizontal: 0 },
     center: {
       flex: 1,
       justifyContent: 'center',
@@ -801,13 +810,6 @@ const createStyles = ({ colors }: Theme) =>
       textTransform: 'capitalize',
       marginBottom: spacing.sm,
     },
-    ratingRow: {
-      flexDirection: 'row',
-      alignItems: 'center',
-      marginBottom: spacing.sm,
-      gap: spacing.sm,
-    },
-    ratingLabel: { ...typography.body, color: colors.textSecondary },
     matchRow: {
       flexDirection: 'row',
       alignItems: 'center',

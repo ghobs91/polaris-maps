@@ -1,5 +1,13 @@
 import React, { useCallback, useEffect, useMemo, useRef } from 'react';
-import { ActivityIndicator, Pressable, StyleSheet, Text, View } from 'react-native';
+import {
+  ActivityIndicator,
+  Pressable,
+  StyleSheet,
+  Text,
+  View,
+  type StyleProp,
+  type ViewStyle,
+} from 'react-native';
 import { Ionicons, MaterialCommunityIcons } from '@expo/vector-icons';
 import { useTheme } from '../../contexts/ThemeContext';
 import { GlassView } from '../common/GlassView';
@@ -63,6 +71,7 @@ export function ExternalRatingsSection({
   onWriteReview,
   onOpenMangrove,
   enabled = true,
+  style,
 }: {
   poi: OsmPoi;
   enrichedFormattedAddress?: string | null;
@@ -78,6 +87,8 @@ export function ExternalRatingsSection({
    * page, so the sheet's spring animation is not competing with a page load.
    */
   enabled?: boolean;
+  /** Extra outer styles, e.g. removing the sheet's horizontal inset on a full screen. */
+  style?: StyleProp<ViewStyle>;
 }) {
   const { colors } = useTheme();
 
@@ -218,7 +229,7 @@ export function ExternalRatingsSection({
     <GlassView
       material="regular"
       testID="external-ratings-section"
-      style={[styles.section, { borderColor: colors.border }]}
+      style={[styles.section, { borderColor: colors.border }, style]}
     >
       <View style={styles.titleRow}>
         <MaterialCommunityIcons name="star-outline" size={16} color={colors.textSecondary} />
