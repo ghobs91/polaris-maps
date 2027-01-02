@@ -20,10 +20,21 @@ const DAY_INDEX: Record<string, number> = {
 };
 
 const DAY_SHORT = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+const DAY_LONG = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
+/** Monday-first order for canonical OSM output. */
+const DAY_ORDER_MONDAY_FIRST = [1, 2, 3, 4, 5, 6, 0];
+const DAY_OSM = ['Su', 'Mo', 'Tu', 'We', 'Th', 'Fr', 'Sa'];
 
 interface Interval {
   start: number;
   end: number;
+}
+
+export interface FormattedOpeningHourRow {
+  day: string;
+  /** e.g. "11:00 AM - 9:00 PM", "Closed", or "Open 24 hours". */
+  hours: string;
+  isToday: boolean;
 }
 
 export interface OpeningStatus {
@@ -92,6 +103,19 @@ export function formatClockTime(minutes: number): string {
     : `${hour12}:${String(mins).padStart(2, '0')} ${meridiem}`;
 }
 
+/**
+ * Minutes-since-midnight → "11:00 AM" / "12:00 AM"/"9:30 PM".
+ * Always includes minutes — the business-hours table format.
+ */
+export function formatTime12(minutes: number): string {
+  const normalized = ((minutes % (24 * 60)) + 24 * 60) % (24 * 60);
+  const hours = Math.floor(normalized / 60);
+  const mins = normalized % 60;
+  const meridiem = hours < 12 ? 'AM' : 'PM';
+  const hour12 = hours % 12 || 12;
+  return `${hour12}:${String(mins).padStart(2, '0')} ${meridiem}`;
+}
+
 function contains(interval: Interval, minutes: number): boolean {
   if (interval.start === interval.end) return false; // malformed / zero-length
   if (interval.start < interval.end) return minutes >= interval.start && minutes < interval.end;
@@ -103,7 +127,7 @@ function contains(interval: Interval, minutes: number): boolean {
  * Parse OSM opening hours into a per-weekday interval table.
  * Returns null when no usable rules were found.
  */
-function buildWeeklyIntervals(raw: string): Interval[][] | null {
+export function buildWeeklyIntervals(raw: string): Interval[][] | null {
   const weekly: Interval[][] = [[], [], [], [], [], [], []];
   let sawRule = false;
 
@@ -124,6 +148,119 @@ function buildWeeklyIntervals(raw: string): Interval[][] | null {
   }
 
   return sawRule ? weekly : null;
+}
+
+/**
+ * Parse any supported hours string into a per-weekday interval table.
+ * Handles `24/7` as well as the OSM subset. Returns null when unparseable.
+ */
+export function parseWeeklyHours(raw: string | null | undefined): Interval[][] | null {
+  const trimmed = raw?.trim();
+  if (!trimmed) return null;
+  if (/^24\s*\/\s*7$/.test(trimmed)) {
+    return Array.from({ length: 7 }, () => [{ start: 0, end: 24 * 60 }]);
+  }
+  return buildWeeklyIntervals(trimmed);
+}
+
+function formatDayIntervals(intervals: Interval[]): string {
+  if (intervals.length === 0) return 'Closed';
+  const sorted = intervals.slice().sort((a, b) => a.start - b.start);
+  return sorted
+    .map((interval) => {
+      if (interval.start === 0 && interval.end >= 24 * 60) return 'Open 24 hours';
+      return `${formatTime12(interval.start)} - ${formatTime12(interval.end)}`;
+    })
+    .join(', ');
+}
+
+/**
+ * Format any supported hours string into Sunday→Saturday rows matching the
+ * business-hours card layout ("11:00 AM - 9:00 PM", "Closed").
+ * Returns null when the hours are missing/unparseable.
+ */
+export function formatOpeningHoursRows(
+  raw: string | null | undefined,
+  at: Date = new Date(),
+): FormattedOpeningHourRow[] | null {
+  const weekly = parseWeeklyHours(raw);
+  if (!weekly) return null;
+  const today = at.getDay();
+  return DAY_LONG.map((day, index) => ({
+    day,
+    hours: formatDayIntervals(weekly[index]),
+    isToday: index === today,
+  }));
+}
+
+function formatOsmTime(minutes: number): string {
+  const total = Math.max(0, Math.min(24 * 60, Math.round(minutes)));
+  const hours = Math.floor(total / 60);
+  const mins = total % 60;
+  return `${String(hours).padStart(2, '0')}:${String(mins).padStart(2, '0')}`;
+}
+
+function intervalsSignature(intervals: Interval[]): string {
+  return intervals
+    .slice()
+    .sort((a, b) => a.start - b.start)
+    .map((i) => `${i.start}-${i.end}`)
+    .join(',');
+}
+
+/**
+ * Normalize a supported hours string into canonical OSM `opening_hours`
+ * syntax (grouped consecutive days, 24h times). Returns null when unparseable.
+ */
+export function openingHoursToOsm(raw: string | null | undefined): string | null {
+  const weekly = parseWeeklyHours(raw);
+  if (!weekly) return null;
+  const allDayAllWeek = weekly.every(
+    (intervals) => intervals.length === 1 && intervals[0].start === 0 && intervals[0].end >= 1440,
+  );
+  if (allDayAllWeek) return '24/7';
+
+  const dayParts: string[] = [];
+  let i = 0;
+  while (i < DAY_ORDER_MONDAY_FIRST.length) {
+    const day = DAY_ORDER_MONDAY_FIRST[i];
+    const intervals = weekly[day];
+    if (intervals.length === 0) {
+      i += 1;
+      continue;
+    }
+    const signature = intervalsSignature(intervals);
+    let j = i + 1;
+    while (
+      j < DAY_ORDER_MONDAY_FIRST.length &&
+      intervalsSignature(weekly[DAY_ORDER_MONDAY_FIRST[j]]) === signature
+    ) {
+      j += 1;
+    }
+    const run = DAY_ORDER_MONDAY_FIRST.slice(i, j);
+    const daySpec =
+      run.length === 1 ? DAY_OSM[run[0]] : `${DAY_OSM[run[0]]}-${DAY_OSM[run[run.length - 1]]}`;
+    const ranges = intervals
+      .slice()
+      .sort((a, b) => a.start - b.start)
+      .map((interval) => `${formatOsmTime(interval.start)}-${formatOsmTime(interval.end)}`)
+      .join(',');
+    dayParts.push(`${daySpec} ${ranges}`);
+    i = j;
+  }
+  return dayParts.length > 0 ? dayParts.join('; ') : null;
+}
+
+/** True when the stored OSM hours are missing, unparseable, or differ from provider hours. */
+export function needsOpeningHoursUpdate(
+  currentOsmHours: string | null | undefined,
+  providerHours: string | null | undefined,
+): boolean {
+  const provider = openingHoursToOsm(providerHours);
+  if (!provider) return false;
+  const current = openingHoursToOsm(currentOsmHours);
+  if (!current) return true;
+  return current !== provider;
 }
 
 /**

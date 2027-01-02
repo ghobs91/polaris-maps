@@ -18,6 +18,7 @@ import type {
   RatingSearchCandidate,
 } from './types';
 import { Platform } from 'react-native';
+import { openingHoursToOsm } from '../../../utils/openingStatus';
 
 // ---------------------------------------------------------------------------
 // Anti-bot challenge detection
@@ -314,6 +315,8 @@ export function validateExternalRating(
     observedAt: Date.now(),
   };
   if (listingAddress) summary.listingAddress = listingAddress;
+  const hours = openingHoursToOsm(raw.hours);
+  if (hours) summary.hours = hours;
   return summary;
 }
 
@@ -517,6 +520,7 @@ interface WebViewRatingMessage {
   ldCount?: unknown;
   ldName?: unknown;
   ldAddress?: unknown;
+  hours?: unknown;
   geo?: unknown;
   automation?: unknown;
   challenge?: unknown;
@@ -567,6 +571,7 @@ export function parseRatingMessageFromWebView(
     reviewCount: ldCount ?? automationCount ?? null,
     listingName: typeof msg.ldName === 'string' ? msg.ldName : null,
     listingAddress: typeof msg.ldAddress === 'string' ? msg.ldAddress : null,
+    hours: typeof msg.hours === 'string' ? msg.hours : null,
     geo: parseWebViewGeo(msg.geo),
     pageTitle: typeof msg.pageTitle === 'string' ? msg.pageTitle : null,
     challenge: msg.challenge === true,
@@ -645,6 +650,176 @@ export function parseSearchMessageFromWebView(
 export const COLLECTOR_INITIAL_DELAY_MS = 700;
 export const COLLECTOR_RETRY_INTERVAL_MS = 1_000;
 export const COLLECTOR_MAX_ATTEMPTS = 6;
+
+/**
+ * Shared ES5 snippet appended to every listing-stage collector. It reads the
+ * business hours from JSON-LD `openingHoursSpecification` first, then falls
+ * back to a generic visible-row scan ("Sunday 11:00 AM - 9:00 PM"), and
+ * serializes the result into canonical-ish OSM syntax on `out.hours`
+ * (e.g. "Su 11:00-21:00; Mo 10:00-21:00"). The TypeScript side normalizes it
+ * again through `openingHoursToOsm`.
+ */
+export const EXTERNAL_HOURS_COLLECTOR_JS = `    out.hours = null;
+    var __hoursRows = [];
+    function __hourPad(n) { return n < 10 ? '0' + n : String(n); }
+    function __hourDayIndex(str) {
+      var s = String(str || '').toLowerCase();
+      var m = /(sunday|monday|tuesday|wednesday|thursday|friday|saturday|sun|mon|tue|wed|thu|fri|sat)/.exec(s);
+      if (!m) return -1;
+      var key = m[1].slice(0, 3);
+      if (key === 'sun') return 0;
+      if (key === 'mon') return 1;
+      if (key === 'tue') return 2;
+      if (key === 'wed') return 3;
+      if (key === 'thu') return 4;
+      if (key === 'fri') return 5;
+      if (key === 'sat') return 6;
+      return -1;
+    }
+    function __hourToMinutes(str) {
+      var s = String(str || '').replace(/\\u00a0/g, ' ').trim().toLowerCase();
+      if (!s) return -1;
+      if (s === 'noon') return 12 * 60;
+      if (s === 'midnight') return 0;
+      if (s === '24:00') return 1440;
+      var m = /^(\\d{1,2})(?::(\\d{2}))?\\s*(am|pm|a|p)?$/.exec(s);
+      if (!m) {
+        var m4 = /^(\\d{3,4})$/.exec(s);
+        if (m4) {
+          var n = Number(s);
+          if (n % 100 > 59) return -1;
+          return Math.floor(n / 100) * 60 + (n % 100);
+        }
+        return -1;
+      }
+      if (m[2] == null && !m[3]) return -1;
+      var h = parseInt(m[1], 10);
+      var min = m[2] ? parseInt(m[2], 10) : 0;
+      if (h > 23 || min > 59) return -1;
+      if (m[3]) {
+        if (h < 1 || h > 12) return -1;
+        if (h === 12) h = 0;
+        if (m[3].charAt(0) === 'p') h += 12;
+      }
+      return h * 60 + min;
+    }
+    function __hourAdd(day, opens, closes) {
+      if (day < 0 || day > 6) return false;
+      var o = __hourToMinutes(opens);
+      var c = __hourToMinutes(closes);
+      if (o < 0 || o >= 1440 || c < 0) return false;
+      if (c === 0) c = 1440;
+      if (o === c) return false;
+      __hoursRows.push([day, o, c]);
+      return true;
+    }
+    function __hourRangeText(day, text) {
+      var t = String(text || '').replace(/[\\u2013\\u2014\\u2212]/g, '-').replace(/\\u00a0/g, ' ').replace(/\\s+/g, ' ').trim();
+      if (!t) return false;
+      if (/closed/i.test(t) && !/\\d/.test(t)) return true;
+      if (/24\\s*hours|open\\s*24|24\\s*\\/\\s*7/i.test(t)) {
+        __hoursRows.push([day, 0, 1440]);
+        return true;
+      }
+      t = t.replace(/^(sunday|monday|tuesday|wednesday|thursday|friday|saturday|sun|mon|tue|wed|thu|fri|sat)(?![a-z])\\.?,?\\s*/i, '');
+      var re = /(\\d{1,2}(?::\\d{2})?\\s*(?:am|pm|a|p)?)\\s*(?:-|to)\\s*(\\d{1,2}(?::\\d{2})?\\s*(?:am|pm|a|p)?)/gi;
+      var m;
+      var added = false;
+      while ((m = re.exec(t)) !== null) {
+        if (__hourAdd(day, m[1], m[2])) added = true;
+      }
+      return added;
+    }
+    function __hourAddSpec(spec) {
+      if (!spec || typeof spec !== 'object') return;
+      var opens = spec.opens || spec.start || spec.from || null;
+      var closes = spec.closes || spec.end || spec.to || null;
+      if (!opens || !closes) return;
+      var days = spec.dayOfWeek || spec.days || null;
+      if (days == null) return;
+      var list = Object.prototype.toString.call(days) === '[object Array]' ? days : String(days).split(',');
+      for (var hi = 0; hi < list.length; hi++) {
+        var hd = __hourDayIndex(list[hi]);
+        if (hd >= 0) __hourAdd(hd, opens, closes);
+      }
+    }
+    function __collectHoursFromJsonLd() {
+      var scripts = document.querySelectorAll('script[type="application/ld+json"]');
+      for (var hi = 0; hi < scripts.length; hi++) {
+        try {
+          var data = JSON.parse(scripts[hi].textContent || 'null');
+          var items = Object.prototype.toString.call(data) === '[object Array]' ? data : [data];
+          for (var hk = 0; hk < items.length; hk++) {
+            var it = items[hk];
+            if (!it || typeof it !== 'object') continue;
+            var specs = it.openingHoursSpecification;
+            if (!specs) continue;
+            var list = Object.prototype.toString.call(specs) === '[object Array]' ? specs : [specs];
+            for (var hs = 0; hs < list.length; hs++) __hourAddSpec(list[hs]);
+          }
+        } catch (e) {}
+      }
+    }
+    function __collectHoursFromDom() {
+      if (__hoursRows.length > 0) return;
+      try {
+        if (!document.body) return;
+        var walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT, null, false);
+        var seen = {};
+        var steps = 0;
+        while (walker.nextNode() && steps < 12000) {
+          steps++;
+          var rawText = String(walker.currentNode.nodeValue || '');
+          var text = rawText.replace(/\\u00a0/g, ' ').replace(/\\s+/g, ' ').trim();
+          if (!text || text.length > 120) continue;
+          var dm = /^(sunday|monday|tuesday|wednesday|thursday|friday|saturday|sun|mon|tue|wed|thu|fri|sat)(?![a-z])/i.exec(text);
+          if (!dm) continue;
+          var day = __hourDayIndex(dm[1]);
+          if (day < 0 || seen[day]) continue;
+          var candidate = text;
+          var el = walker.currentNode.parentElement;
+          for (var up = 0; up < 3 && el; up++) {
+            var et = String(el.textContent || '').replace(/\\u00a0/g, ' ').replace(/\\s+/g, ' ').trim();
+            if (et.length > candidate.length && et.length <= 160) {
+              var names = et.match(/sunday|monday|tuesday|wednesday|thursday|friday|saturday/gi);
+              if (names && names.length > 1) break;
+              candidate = et;
+            }
+            el = el.parentElement;
+          }
+          var hasRange = /(\\d{1,2}(?::\\d{2})?\\s*(?:am|pm|a|p)?)\\s*(?:-|to)\\s*(\\d{1,2}(?::\\d{2})?\\s*(?:am|pm|a|p)?)/i.test(candidate);
+          if (!hasRange && !/24\\s*hours|closed/i.test(candidate)) continue;
+          if (__hourRangeText(day, candidate)) seen[day] = true;
+        }
+      } catch (e) {}
+    }
+    __collectHoursFromJsonLd();
+    __collectHoursFromDom();
+    if (__hoursRows.length > 0) {
+      var __byDay = [[], [], [], [], [], [], []];
+      for (var __i = 0; __i < __hoursRows.length; __i++) {
+        var __r = __hoursRows[__i];
+        if (__r[0] >= 0 && __r[0] <= 6) __byDay[__r[0]].push(__r);
+      }
+      var __dayKeys = ['Su', 'Mo', 'Tu', 'We', 'Th', 'Fr', 'Sa'];
+      var __parts = [];
+      for (var __d = 0; __d < 7; __d++) {
+        if (!__byDay[__d].length) continue;
+        var __ranges = [];
+        var __seenRange = {};
+        for (var __j = 0; __j < __byDay[__d].length; __j++) {
+          var __row = __byDay[__d][__j];
+          var __o = __row[1];
+          var __c = __row[2];
+          var __key = __o + '-' + __c;
+          if (__seenRange[__key]) continue;
+          __seenRange[__key] = true;
+          __ranges.push(__hourPad(Math.floor(__o / 60)) + ':' + __hourPad(__o % 60) + '-' + __hourPad(Math.floor(__c / 60)) + ':' + __hourPad(__c % 60));
+        }
+        __parts.push(__dayKeys[__d] + ' ' + __ranges.join(','));
+      }
+      if (__parts.length > 0) out.hours = __parts.join('; ');
+    }`;
 
 /**
  * Build the standard injected-collector wrapper around a provider's `collect()`

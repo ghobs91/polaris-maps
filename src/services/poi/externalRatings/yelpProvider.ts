@@ -10,6 +10,7 @@
  */
 
 import {
+  EXTERNAL_HOURS_COLLECTOR_JS,
   EXTERNAL_RATINGS_USER_AGENT,
   buildCollectorScript,
   COLLECTOR_INITIAL_DELAY_MS,
@@ -605,7 +606,8 @@ export const YELP_RATING_JS = buildCollectorScript({
     if (out.ldCount == null) {
       var tm = /([0-9][0-9,]*)\\s*reviews?\\b/i.exec(document.title || '');
       if (tm) out.ldCount = parseInt(tm[1].replace(/,/g, ''), 10);
-    }`,
+    }
+${EXTERNAL_HOURS_COLLECTOR_JS}`,
 });
 
 /**

@@ -70,6 +70,7 @@ export function ExternalRatingsSection({
   website,
   onWriteReview,
   onOpenMangrove,
+  onHours,
   enabled = true,
   style,
 }: {
@@ -81,6 +82,8 @@ export function ExternalRatingsSection({
   onWriteReview?: () => void;
   /** Opens the place's Mangrove review list (the Mangrove pill). */
   onOpenMangrove?: () => void;
+  /** Receives business hours scraped from a TripAdvisor/Yelp listing page. */
+  onHours?: (hours: string) => void;
   /**
    * False while the card is still opening or already closing: the section
    * renders its loading placeholder but starts no fetch and loads no provider
@@ -105,7 +108,12 @@ export function ExternalRatingsSection({
     [poi, enrichedFormattedAddress, website],
   );
 
-  const { states, handleMessage, handleError } = useExternalRatings(query, poi.id, enabled);
+  const { states, handleMessage, handleError } = useExternalRatings(
+    query,
+    poi.id,
+    enabled,
+    onHours,
+  );
 
   // Mangrove answers over plain HTTP, so it resolves independently of the hidden
   // browser pass and contributes even when both scraped providers fail.

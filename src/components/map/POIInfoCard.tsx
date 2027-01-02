@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   View,
   Text,
@@ -46,8 +46,15 @@ import { isMapSelectionPoi } from '../../services/poi/mapSelectionPoi';
 import { findPlaceIdNear, getPlaceById } from '../../services/poi/poiService';
 import { markPlaceHandled, seedPlaceToOsm } from '../../services/osm/placeSeedService';
 import { syncOsmWebsiteFromRedirect } from '../../services/osm/websiteRedirectService';
+import { fetchOsmNode, submitOsmNodeEdit } from '../../services/osm/osmEditService';
 import { findOsmPlaceMatch } from '../../services/poi/osmFetcher';
 import { isOsmNodePoi, osmTagsFromPoi, placeToOsmTags } from '../../utils/placeToOsmPoi';
+import {
+  describeOpeningStatus,
+  formatOpeningHoursRows,
+  needsOpeningHoursUpdate,
+  openingHoursToOsm,
+} from '../../utils/openingStatus';
 import { groupChargingConnections, isChargingPoi } from '../../utils/chargingPoi';
 import { isParkingPoi } from '../../utils/parkingPoi';
 import { resolveOsmEditAction } from '../../utils/osmEditAction';
@@ -612,11 +619,32 @@ export function POIInfoCard() {
   const [chargingData, setChargingData] = useState<ChargingStation | null>(null);
   // True while "Update Place Info" is resolving a non-OSM place's OSM element.
   const [resolvingOsm, setResolvingOsm] = useState(false);
+  // Business hours scraped from TripAdvisor/Yelp for the selected place.
+  const [providerHours, setProviderHours] = useState<string | null>(null);
+  const hoursEditKeyRef = useRef<string | null>(null);
+  const scrollRef = useRef<ScrollView>(null);
+  const hoursSectionYRef = useRef(0);
+  // Keep the open/closed label fresh without re-rendering every second.
+  const [now, setNow] = useState(() => new Date());
+  useEffect(() => {
+    const timer = setInterval(() => setNow(new Date()), 30_000);
+    return () => clearInterval(timer);
+  }, []);
 
   // Reset to peek whenever a new POI is selected.
   useEffect(() => {
     setSnapIndex(0);
   }, [selectedPoi]);
+
+  // Provider hours belong to one place — drop them when the card switches.
+  useEffect(() => {
+    setProviderHours(null);
+    hoursEditKeyRef.current = null;
+  }, [selectedPoi?.id]);
+
+  const handleProviderHours = useCallback((hours: string) => {
+    setProviderHours(openingHoursToOsm(hours) ?? hours);
+  }, []);
 
   // Automatically seed Overture-sourced places into OpenStreetMap when they're
   // actively selected and the user is signed in. Silent; the shared seed
@@ -857,6 +885,81 @@ export function POIInfoCard() {
       hours: rawParsed.hours ?? enrichedData.openingHours ?? null,
     };
   }, [rawParsed, enrichedData, poi]);
+
+  const effectiveHours = providerHours ?? parsed?.hours ?? null;
+  const formattedHours = useMemo(
+    () => formatOpeningHoursRows(effectiveHours, now),
+    [effectiveHours, now],
+  );
+  const openingStatus = useMemo(
+    () => describeOpeningStatus(effectiveHours, now),
+    [effectiveHours, now],
+  );
+
+  // When TripAdvisor/Yelp publish hours for this business, push them to the
+  // matching OSM node when it has none or its hours disagree. Only when the
+  // user has an OSM session and contributions enabled — same gate as auto-seed.
+  useEffect(() => {
+    if (!providerHours || !canAutoSeedOsm || !osmAccessToken || !selectedPoi) return;
+    const target = selectedPoi;
+    const key = `${target.id}|${target.lat}|${target.lng}|${providerHours}`;
+    if (hoursEditKeyRef.current === key) return;
+    hoursEditKeyRef.current = key;
+
+    let cancelled = false;
+    void (async () => {
+      try {
+        let nodeId: number | null = null;
+        let existingHours: string | null = null;
+        if (isOsmNodePoi(target)) {
+          nodeId = target.id;
+          existingHours = target.tags['opening_hours'] ?? target.tags['hours'] ?? null;
+        } else {
+          const uuid = target.tags['polaris:uuid'];
+          const place = uuid ? await getPlaceById(uuid).catch(() => null) : null;
+          if (cancelled) return;
+          const tags = place ? placeToOsmTags(place) : osmTagsFromPoi(target);
+          const match = await findOsmPlaceMatch(
+            target.lat,
+            target.lng,
+            target.name,
+            tags,
+            uuid || undefined,
+          );
+          if (cancelled || match?.type !== 'node') return;
+          nodeId = match.id;
+          const node = await fetchOsmNode(nodeId);
+          if (cancelled) return;
+          existingHours = node.tags?.['opening_hours'] ?? node.tags?.['hours'] ?? null;
+        }
+        if (nodeId == null || !needsOpeningHoursUpdate(existingHours, providerHours)) return;
+        if (cancelled) return;
+        await submitOsmNodeEdit(
+          osmAccessToken,
+          nodeId,
+          { opening_hours: providerHours },
+          `Update opening hours for ${target.name} from TripAdvisor/Yelp`,
+        );
+        if (cancelled) return;
+        const currentSelected = useOsmPoiStore.getState().selectedPoi;
+        if (currentSelected && isOsmNodePoi(currentSelected) && currentSelected.id === nodeId) {
+          setSelectedPoi({
+            ...currentSelected,
+            tags: { ...currentSelected.tags, opening_hours: providerHours },
+          });
+        }
+      } catch (error) {
+        console.warn('[openingHours] OSM outline update failed', error);
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [providerHours, selectedPoi, canAutoSeedOsm, osmAccessToken, setSelectedPoi]);
+
+  const scrollToHours = useCallback(() => {
+    scrollRef.current?.scrollTo({ y: Math.max(0, hoursSectionYRef.current - 12), animated: true });
+  }, []);
 
   const category = cardPoi ? getPoiCategory(cardPoi.type, cardPoi.subtype) : null;
 
@@ -1275,10 +1378,11 @@ export function POIInfoCard() {
           icon: 'location-outline' as const,
           label: parsed.address,
         },
-        parsed.hours && {
-          icon: 'time-outline' as const,
-          label: parsed.hours,
-        },
+        !formattedHours &&
+          effectiveHours && {
+            icon: 'time-outline' as const,
+            label: effectiveHours,
+          },
         parsed.phone && {
           icon: 'call-outline' as const,
           label: parsed.phone,
@@ -1593,6 +1697,24 @@ export function POIInfoCard() {
                   {parsed?.cuisine ? ` · ${parsed.cuisine}` : ''}
                   {parsed?.stars ? ` · ${parsed.stars}` : ''}
                 </Text>
+                {openingStatus.open !== null && (
+                  <TouchableOpacity
+                    onPress={scrollToHours}
+                    hitSlop={{ top: 8, bottom: 8, left: 12, right: 12 }}
+                    accessibilityRole="button"
+                    accessibilityLabel={`${openingStatus.open ? 'Open' : 'Closed'}. Show opening hours`}
+                    testID="opening-status-label"
+                  >
+                    <Text
+                      style={[
+                        styles.openStatusLabel,
+                        { color: openingStatus.open ? colors.success : colors.error },
+                      ]}
+                    >
+                      {openingStatus.open ? 'Open' : 'Closed'}
+                    </Text>
+                  </TouchableOpacity>
+                )}
               </View>
               <TouchableOpacity
                 onPress={() => setSelectedPoi(null)}
@@ -1611,6 +1733,7 @@ export function POIInfoCard() {
 
           {cardPoi && parsed && category && (
             <ScrollView
+              ref={scrollRef}
               style={styles.scroll}
               contentContainerStyle={styles.scrollContent}
               showsVerticalScrollIndicator={false}
@@ -1696,8 +1819,47 @@ export function POIInfoCard() {
                 website={parsed.website}
                 onWriteReview={handleWriteReview}
                 onOpenMangrove={handleWriteReview}
+                onHours={handleProviderHours}
                 enabled={heavySectionsEnabled}
               />
+
+              {/* ── Opening hours: Sunday→Saturday table ──────────────────── */}
+              {formattedHours && (
+                <GlassView
+                  material="regular"
+                  testID="opening-hours-section"
+                  onLayout={(event) => {
+                    hoursSectionYRef.current = event.nativeEvent.layout.y;
+                  }}
+                  style={[styles.section, { borderColor }]}
+                >
+                  <View style={styles.hoursHeader}>
+                    <Ionicons name="time-outline" size={17} color={subtextColor} />
+                    <Text style={[styles.hoursTitle, { color: textColor }]}>Opening hours</Text>
+                  </View>
+                  <View style={[styles.hoursDivider, { backgroundColor: borderColor }]} />
+                  {formattedHours.map((row) => (
+                    <View key={row.day} style={styles.hoursRow}>
+                      <Text
+                        style={[
+                          styles.hoursDay,
+                          { color: textColor, fontWeight: row.isToday ? '700' : '500' },
+                        ]}
+                      >
+                        {row.day}
+                      </Text>
+                      <Text
+                        style={[
+                          styles.hoursHours,
+                          { color: textColor, fontWeight: row.isToday ? '700' : '500' },
+                        ]}
+                      >
+                        {row.hours}
+                      </Text>
+                    </View>
+                  ))}
+                </GlassView>
+              )}
 
               {/* ── Photos: POI website + open-licensed supplements (Wikimedia) ── */}
               <PlaceMediaCarousel
@@ -1950,6 +2112,45 @@ const styles = StyleSheet.create({
     ...typography.bodySmall,
     textAlign: 'center',
     marginTop: 1,
+  },
+  openStatusLabel: {
+    fontSize: 14,
+    fontWeight: '700' as const,
+    marginTop: 3,
+  },
+  hoursHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: spacing.sm,
+    paddingHorizontal: spacing.md,
+    paddingTop: spacing.md,
+    paddingBottom: spacing.sm,
+  },
+  hoursTitle: {
+    fontSize: 16,
+    fontWeight: '600' as const,
+    lineHeight: 22,
+  },
+  hoursDivider: {
+    height: StyleSheet.hairlineWidth,
+    marginHorizontal: spacing.md,
+    opacity: 0.6,
+  },
+  hoursRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    paddingHorizontal: spacing.md,
+    paddingVertical: 7,
+  },
+  hoursDay: {
+    width: 112,
+    fontSize: 15,
+    lineHeight: 21,
+  },
+  hoursHours: {
+    flex: 1,
+    fontSize: 15,
+    lineHeight: 21,
   },
   cuisineRow: {
     flexDirection: 'row',

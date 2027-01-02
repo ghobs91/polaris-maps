@@ -38,6 +38,7 @@ import {
   validateExternalRating,
 } from '../services/poi/externalRatings/core';
 import { matchIdentity, titleConfirmsCity } from '../services/poi/identity';
+import { openingHoursToOsm } from '../utils/openingStatus';
 import {
   isExternalRatingMiss,
   markExternalRatingMiss,
@@ -224,7 +225,22 @@ export function useExternalRatings(
    * made the place card stutter while its sheet animated in.
    */
   enabled = true,
+  /**
+   * Receives business hours scraped from a provider listing page (canonical
+   * OSM `opening_hours` syntax) whenever a provider resolves for this place.
+   */
+  onHours?: (hours: string) => void,
 ): UseExternalRatingsResult {
+  const onHoursRef = useRef(onHours);
+  onHoursRef.current = onHours;
+  const reportRawHours = useCallback((hours: string | null | undefined) => {
+    const normalized = openingHoursToOsm(hours);
+    if (normalized) onHoursRef.current?.(normalized);
+  }, []);
+  const reportHours = useCallback(
+    (summary: ExternalRatingSummary) => reportRawHours(summary.hours),
+    [reportRawHours],
+  );
   const [states, setStates] = useState<InternalState[]>(() =>
     EXTERNAL_RATING_PROVIDERS.map((p) => blankState(p.id)),
   );
@@ -449,6 +465,7 @@ export function useExternalRatings(
             if (summary) {
               log(id, 'fetch hit', summary.rating, summary.reviewCount);
               clearBudget(id);
+              reportHours(summary);
               update(id, { status: 'loaded', summary, listingUrl, webView: null, origin });
               return;
             }
@@ -580,6 +597,7 @@ export function useExternalRatings(
             clearTimer(id);
             clearBudget(id);
             log(id, 'loaded (inline search card)', summary.rating, summary.reviewCount);
+            reportHours(summary);
             update(id, { status: 'loaded', summary, listingUrl: inlineListingUrl, webView: null });
             return;
           }
@@ -651,6 +669,7 @@ export function useExternalRatings(
           if (summary) {
             clearBudget(id);
             log(id, 'loaded (search → fetch)', summary.rating, summary.reviewCount, chosen.url);
+            reportHours(summary);
             update(id, { status: 'loaded', summary, listingUrl: chosen.url, webView: null });
             return;
           }
@@ -744,6 +763,9 @@ export function useExternalRatings(
       }
 
       const listingUrl = current.listingUrl ?? current.webView.uri;
+      // Hours are useful even when the page publishes no rating — report them
+      // after identity is confirmed (or the listing URL came from a trusted tag).
+      reportRawHours(raw.hours);
       const summary = validateExternalRating(raw, listingUrl, id, { expectedName: q.name });
       if (!summary) {
         clearTimer(id);
@@ -765,9 +787,10 @@ export function useExternalRatings(
       clearTimer(id);
       clearBudget(id);
       log(id, 'loaded', summary.rating, summary.reviewCount, listingUrl);
+      reportHours(summary);
       update(id, { status: 'loaded', summary, webView: null });
     },
-    [armTimeout, blockProvider, clearBudget, clearTimer, fail],
+    [armTimeout, blockProvider, clearBudget, clearTimer, fail, reportHours, reportRawHours],
   );
 
   const handleError = useCallback(

@@ -14,6 +14,7 @@ import {
   COLLECTOR_INITIAL_DELAY_MS,
   COLLECTOR_MAX_ATTEMPTS,
   COLLECTOR_RETRY_INTERVAL_MS,
+  EXTERNAL_HOURS_COLLECTOR_JS,
   EXTERNAL_RATINGS_USER_AGENT,
   discoverListingFromAnchors,
   extractLdBlocks,
@@ -279,7 +280,8 @@ export const TRIPADVISOR_RATING_JS = buildCollectorScript({
           if (txt) out.automation.push(txt);
         }
       }
-    }`,
+    }
+${EXTERNAL_HOURS_COLLECTOR_JS}`,
 });
 
 /**

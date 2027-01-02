@@ -34,6 +34,11 @@ export interface ExternalRatingSummary {
   rating: number;
   /** Exact, non-negative review count. */
   reviewCount: number;
+  /**
+   * Business hours scraped from the same listing page, normalized to canonical
+   * OSM `opening_hours` syntax (e.g. "Mo-Fr 10:00-21:00; Sa 10:30-22:00").
+   */
+  hours?: string;
   /** When the rating was observed (ms epoch). */
   observedAt: number;
 }
@@ -48,6 +53,11 @@ export interface RawExternalRating {
   listingAddress: string | null;
   /** Optional listing coordinates, used for identity confirmation. */
   geo?: GeoPoint | null;
+  /**
+   * Opening hours scraped from the listing page (canonical OSM syntax), when
+   * the page publishes a weekly schedule.
+   */
+  hours?: string | null;
   /**
    * The provider page's own document title.
    *
