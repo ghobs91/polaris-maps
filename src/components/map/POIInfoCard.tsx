@@ -1823,6 +1823,20 @@ export function POIInfoCard() {
                 enabled={heavySectionsEnabled}
               />
 
+              {/* ── Photos: POI website + open-licensed supplements (Wikimedia) ── */}
+              <PlaceMediaCarousel
+                lat={cardPoi.lat}
+                lng={cardPoi.lng}
+                name={cardPoi.name}
+                osmId={String(cardPoi.id)}
+                websiteUrl={parsed.website}
+                tags={cardPoi.tags}
+                resetKey={cardPoi.id}
+                online={isOnline}
+                enabled={heavySectionsEnabled}
+                onWebsiteResolved={handleWebsiteResolved}
+              />
+
               {/* ── Opening hours: Sunday→Saturday table ──────────────────── */}
               {formattedHours && (
                 <GlassView
@@ -1860,20 +1874,6 @@ export function POIInfoCard() {
                   ))}
                 </GlassView>
               )}
-
-              {/* ── Photos: POI website + open-licensed supplements (Wikimedia) ── */}
-              <PlaceMediaCarousel
-                lat={cardPoi.lat}
-                lng={cardPoi.lng}
-                name={cardPoi.name}
-                osmId={String(cardPoi.id)}
-                websiteUrl={parsed.website}
-                tags={cardPoi.tags}
-                resetKey={cardPoi.id}
-                online={isOnline}
-                enabled={heavySectionsEnabled}
-                onWebsiteResolved={handleWebsiteResolved}
-              />
 
               <Modal
                 visible={showMatchSheet}
